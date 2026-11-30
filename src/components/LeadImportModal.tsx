@@ -23,6 +23,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
 import { Lead } from '@/types';
 import { GoogleSheetsService } from '@/core/services/GoogleSheetsService';
+import MarketReviewNotice from './MarketReviewNotice';
 
 interface LeadImportModalProps {
   isOpen: boolean;
@@ -35,6 +36,7 @@ interface SyncSummary {
   newAddedCount: number;
   updatedPendingCount: number;
   skippedSentCount: number;
+  skippedSuppressedCount: number;
   totalProcessed: number;
   selectedColumns: string[];
 }
@@ -66,6 +68,11 @@ export default function LeadImportModal({
   const [detectedColumns, setDetectedColumns] = useState<string[]>([]);
   const [emailColumn, setEmailColumn] = useState<string>('');
   const [selectedColumns, setSelectedColumns] = useState<string[]>([]);
+  const [countryCode, setCountryCode] = useState('');
+  const [audienceType, setAudienceType] = useState('');
+  const [sourceDescription, setSourceDescription] = useState('');
+  const [collectedAt, setCollectedAt] = useState('');
+  const [evidenceNote, setEvidenceNote] = useState('');
 
   // Status states
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
@@ -81,6 +88,11 @@ export default function LeadImportModal({
     setDetectedColumns([]);
     setSelectedColumns([]);
     setEmailColumn('');
+    setCountryCode('');
+    setAudienceType('');
+    setSourceDescription('');
+    setCollectedAt('');
+    setEvidenceNote('');
   }, []);
 
   const handleClose = useCallback(() => {
@@ -105,7 +117,8 @@ export default function LeadImportModal({
   const prepareColumnSelection = (
     rows: Record<string, string>[],
     cols: string[],
-    suggestedEmailCol?: string
+    suggestedEmailCol?: string,
+    source?: string
   ) => {
     const sheetsService = new GoogleSheetsService();
     const finalCols = cols.length > 0 ? cols : sheetsService.getDetectedColumns(rows);
@@ -115,6 +128,7 @@ export default function LeadImportModal({
     setDetectedColumns(finalCols);
     setEmailColumn(detectedEmail);
     setSelectedColumns(finalCols);
+    setSourceDescription(source || '');
     setErrorMsg(null);
     setWizardStep('columns');
   };
@@ -151,7 +165,8 @@ export default function LeadImportModal({
       prepareColumnSelection(
         data.rows || [],
         data.detectedColumns || [],
-        data.suggestedEmailColumn
+        data.suggestedEmailColumn,
+        isEs ? 'Importación de Google Sheets' : 'Google Sheets import'
       );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Error leyendo Google Sheet');
@@ -176,7 +191,12 @@ export default function LeadImportModal({
       const cols = sheetsService.getDetectedColumns(rows);
       if (fileName) setUploadedFileName(fileName);
       setCsvText(rawContent);
-      prepareColumnSelection(rows, cols);
+      prepareColumnSelection(
+        rows,
+        cols,
+        undefined,
+        fileName || (isEs ? 'Importación CSV' : 'CSV import')
+      );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Error al procesar el archivo CSV');
     }
@@ -251,6 +271,13 @@ export default function LeadImportModal({
           rows: parsedRows,
           emailColumn,
           selectedColumns,
+          processingContext: {
+            countryCode,
+            audienceType,
+            source: sourceDescription,
+            collectedAt,
+            evidenceNote,
+          },
         }),
       });
 
@@ -263,6 +290,7 @@ export default function LeadImportModal({
         newAddedCount: data.newAddedCount ?? 0,
         updatedPendingCount: data.updatedPendingCount ?? 0,
         skippedSentCount: data.skippedSentCount ?? 0,
+        skippedSuppressedCount: data.skippedSuppressedCount ?? 0,
         totalProcessed: data.totalProcessed ?? 0,
         selectedColumns: data.selectedColumns || selectedColumns,
       };
@@ -272,8 +300,8 @@ export default function LeadImportModal({
       showToast({
         title: isEs ? 'Contactos sincronizados' : 'Contacts synchronized',
         description: isEs
-          ? `+${summary.newAddedCount} nuevos, ${summary.updatedPendingCount} actualizados`
-          : `+${summary.newAddedCount} added, ${summary.updatedPendingCount} updated`,
+          ? `+${summary.newAddedCount} nuevos, ${summary.updatedPendingCount} actualizados, ${summary.skippedSuppressedCount} excluidos`
+          : `+${summary.newAddedCount} added, ${summary.updatedPendingCount} updated, ${summary.skippedSuppressedCount} excluded`,
         variant: 'success',
       });
 
@@ -587,6 +615,10 @@ export default function LeadImportModal({
                   onClick={() => {
                     setWizardStep('source');
                     setErrorMsg(null);
+                    setCountryCode('');
+                    setAudienceType('');
+                    setCollectedAt('');
+                    setEvidenceNote('');
                   }}
                   className="flex items-center gap-1.5 text-xs text-[#14213D] bg-white hover:bg-[#F4F7F5] border border-[#DCE3DF] px-3 py-1.5 rounded-lg transition cursor-pointer"
                 >
@@ -614,11 +646,116 @@ export default function LeadImportModal({
                 <ShieldCheck className="w-4 h-4 text-[#14213D]" />
                 <span>
                   {isEs
-                    ? 'Los contactos ya enviados se protegerán automáticamente'
-                    : 'Already sent contacts will be protected automatically'}
+                    ? 'Los contactos ya enviados y los de la lista global de exclusión no se reactivarán'
+                    : "Already sent contacts and contacts in MiSender's global suppression list will not be reactivated"}
                 </span>
               </div>
             </div>
+
+            <section className="bg-white border border-[#DCE3DF] rounded-xl p-4 space-y-3">
+              <div>
+                <h3 className="text-xs font-bold text-[#14213D]">
+                  {isEs ? 'Contexto del lote (opcional)' : 'Import batch context (optional)'}
+                </h3>
+                <p className="text-[11px] leading-relaxed text-[#5C6F68] mt-1">
+                  {isEs
+                    ? 'Estos datos se aplican a todos los contactos del lote. Si mezclas países o audiencias, sepáralos en lotes distintos.'
+                    : 'These values apply to every contact in this batch. Split mixed countries or audiences into separate batches.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="lead-import-country" className="text-[11px] font-semibold text-[#14213D]">
+                    {isEs ? 'País del destinatario' : 'Recipient country'}
+                  </label>
+                  <select
+                    id="lead-import-country"
+                    value={countryCode}
+                    onChange={(e) => setCountryCode(e.target.value)}
+                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                  >
+                    <option value="">{isEs ? 'Sin indicar' : 'Not specified'}</option>
+                    <option value="AR">Argentina</option>
+                    <option value="BR">Brasil / Brazil</option>
+                    <option value="CL">Chile</option>
+                    <option value="CO">Colombia</option>
+                    <option value="MX">México / Mexico</option>
+                    <option value="PE">Perú / Peru</option>
+                    <option value="OTHER">{isEs ? 'Otro país' : 'Other country'}</option>
+                    <option value="UNKNOWN">{isEs ? 'Desconocido' : 'Unknown'}</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="lead-import-audience" className="text-[11px] font-semibold text-[#14213D]">
+                    {isEs ? 'Tipo de audiencia' : 'Audience type'}
+                  </label>
+                  <select
+                    id="lead-import-audience"
+                    value={audienceType}
+                    onChange={(e) => setAudienceType(e.target.value)}
+                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                  >
+                    <option value="">{isEs ? 'Sin indicar' : 'Not specified'}</option>
+                    <option value="business">{isEs ? 'Empresas (B2B)' : 'Businesses (B2B)'}</option>
+                    <option value="consumer">{isEs ? 'Personas consumidoras (B2C)' : 'Consumers (B2C)'}</option>
+                    <option value="unknown">{isEs ? 'Desconocido' : 'Unknown'}</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="lead-import-source" className="text-[11px] font-semibold text-[#14213D]">
+                    {isEs ? 'Origen de los datos' : 'Data source'}
+                  </label>
+                  <input
+                    id="lead-import-source"
+                    type="text"
+                    maxLength={200}
+                    value={sourceDescription}
+                    onChange={(e) => setSourceDescription(e.target.value)}
+                    placeholder={isEs ? 'CRM, evento, formulario...' : 'CRM, event, form...'}
+                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="lead-import-collected-at" className="text-[11px] font-semibold text-[#14213D]">
+                    {isEs ? 'Fecha de obtención (si se conoce)' : 'Date collected (if known)'}
+                  </label>
+                  <input
+                    id="lead-import-collected-at"
+                    type="date"
+                    value={collectedAt}
+                    onChange={(e) => setCollectedAt(e.target.value)}
+                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1 sm:col-span-2">
+                  <label htmlFor="lead-import-evidence-note" className="text-[11px] font-semibold text-[#14213D]">
+                    {isEs ? 'Nota o referencia de procedencia (opcional)' : 'Source note or reference (optional)'}
+                  </label>
+                  <textarea
+                    id="lead-import-evidence-note"
+                    rows={2}
+                    maxLength={1000}
+                    value={evidenceNote}
+                    onChange={(e) => setEvidenceNote(e.target.value)}
+                    placeholder={isEs ? 'Identificador interno o enlace a documentación de origen' : 'Internal reference or link to source documentation'}
+                    className="w-full resize-y bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {countryCode && <MarketReviewNotice countryCodes={[countryCode]} isEs={isEs} />}
+
+              <p className="text-[10px] leading-relaxed text-[#5C6F68]">
+                {isEs
+                  ? 'Este registro aporta contexto; no determina la base jurídica ni confirma que el uso esté permitido.'
+                  : 'This records context only; it does not determine a legal basis or confirm that the use is permitted.'}
+              </p>
+            </section>
 
             {/* 1. Mandatory Email Column Selector */}
             <div className="bg-[#F4F7F5] border border-[#DCE3DF] rounded-xl p-4 space-y-2.5">
@@ -857,7 +994,7 @@ export default function LeadImportModal({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                 <div className="bg-white border border-[#C3DAC3] p-3.5 rounded-xl">
                   <div className="text-[10px] uppercase text-[#5C6F68] font-semibold">
                     {isEs ? 'Nuevos (Pendientes de envío)' : 'New (Pending send)'}
@@ -882,6 +1019,15 @@ export default function LeadImportModal({
                   </div>
                   <div className="text-xl font-bold text-amber-800 mt-1 font-mono tabular-nums">
                     {syncSummary.skippedSentCount}
+                  </div>
+                </div>
+
+                <div className="bg-rose-50 border border-rose-200 p-3.5 rounded-xl">
+                  <div className="text-[10px] uppercase text-rose-800 font-semibold">
+                    {isEs ? 'Excluidos (lista global)' : 'Excluded (global list)'}
+                  </div>
+                  <div className="text-xl font-bold text-rose-800 mt-1 font-mono tabular-nums">
+                    {syncSummary.skippedSuppressedCount}
                   </div>
                 </div>
               </div>

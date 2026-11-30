@@ -1,7 +1,23 @@
 import { SupabaseClient } from '@supabase/supabase-js';
-import { Lead } from '@/types';
+import { Lead, LeadProcessingContext, LeadStatus } from '@/types';
 import { ILeadRepository } from '../../interfaces/storage';
 import { supabase as defaultClient } from '../../supabase/client';
+
+interface SupabaseLeadRow {
+  id: string;
+  workspace_id?: string | null;
+  campaign_id: string;
+  email: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  company_name?: string | null;
+  website?: string | null;
+  status?: LeadStatus | null;
+  current_step?: number | null;
+  last_contacted_at?: string | null;
+  custom_variables?: Record<string, string> | null;
+  processing_context?: LeadProcessingContext | null;
+}
 
 export class SupabaseLeadRepository implements ILeadRepository {
   private client: SupabaseClient;
@@ -95,7 +111,7 @@ export class SupabaseLeadRepository implements ILeadRepository {
     }
   }
 
-  private mapToDomain(row: any): Lead {
+  private mapToDomain(row: SupabaseLeadRow): Lead {
     return {
       id: row.id,
       workspaceId: row.workspace_id || 'ws-primary',
@@ -107,12 +123,13 @@ export class SupabaseLeadRepository implements ILeadRepository {
       website: row.website || '',
       status: row.status || 'pending',
       currentStep: row.current_step || 1,
-      lastContactedAt: row.last_contacted_at,
-      customVariables: row.custom_variables || {}
+      lastContactedAt: row.last_contacted_at || undefined,
+      customVariables: row.custom_variables || {},
+      processingContext: row.processing_context || {}
     };
   }
 
-  private mapToDb(lead: Lead): any {
+  private mapToDb(lead: Lead): Record<string, unknown> {
     return {
       id: lead.id,
       workspace_id: lead.workspaceId || 'ws-primary',
@@ -126,6 +143,7 @@ export class SupabaseLeadRepository implements ILeadRepository {
       current_step: lead.currentStep || 1,
       last_contacted_at: lead.lastContactedAt || null,
       custom_variables: lead.customVariables || {},
+      processing_context: lead.processingContext || {},
       updated_at: new Date().toISOString()
     };
   }

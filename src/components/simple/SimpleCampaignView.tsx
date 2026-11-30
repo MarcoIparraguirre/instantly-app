@@ -29,6 +29,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
 import LeadImportModal from '../LeadImportModal';
 import SendTestEmailModal from '../SendTestEmailModal';
+import { getMarketReviewWarning } from '../MarketReviewNotice';
 
 interface SimpleCampaignViewProps {
   campaign: Campaign;
@@ -356,8 +357,24 @@ export default function SimpleCampaignView({
     });
   };
 
+  const confirmMarketReview = async () => {
+    const pendingLeads = campaignLeads.filter((lead) => lead.status === 'pending');
+    if (pendingLeads.length === 0) return true;
+
+    return confirm({
+      title: isEs ? 'Revisión del mercado pendiente' : 'Market review pending',
+      description: getMarketReviewWarning(
+        pendingLeads.map((lead) => lead.processingContext?.countryCode || 'UNKNOWN'),
+        isEs
+      ),
+      confirmLabel: isEs ? 'Continuar al envío' : 'Continue to send',
+      cancelLabel: isEs ? 'Revisar primero' : 'Review first',
+    });
+  };
+
   const handleRunCampaign = async (simulationOnly: boolean = false) => {
     if (isReadOnly) return;
+    if (!simulationOnly && !(await confirmMarketReview())) return;
     setIsSending(true);
     setDispatchResult(null);
     const pendingTotal = campaignLeads.filter((l) => l.status === 'pending').length;

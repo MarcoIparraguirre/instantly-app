@@ -20,6 +20,7 @@ import { v4 as uuidv4 } from 'uuid';
 import LeadImportModal from './LeadImportModal';
 import SendTestEmailModal from './SendTestEmailModal';
 import EditLeadModal from './EditLeadModal';
+import { getMarketReviewWarning } from './MarketReviewNotice';
 
 interface CampaignEditorProps {
   campaign: Campaign;
@@ -430,9 +431,28 @@ export default function CampaignEditor({
     setPreviewSpintaxModal(true);
   };
 
+  const confirmMarketReview = async () => {
+    const pendingLeads = campaignLeads.filter((lead) => lead.status === 'pending');
+    if (pendingLeads.length === 0) return true;
+
+    return confirm({
+      title: isEs ? 'Revisión del mercado pendiente' : 'Market review pending',
+      description: getMarketReviewWarning(
+        pendingLeads.map((lead) => lead.processingContext?.countryCode || 'UNKNOWN'),
+        isEs
+      ),
+      confirmLabel: isEs ? 'Continuar al envío' : 'Continue to send',
+      cancelLabel: isEs ? 'Revisar primero' : 'Review first',
+    });
+  };
+
   const toggleCampaignStatus = async () => {
     if (isReadOnly) return;
     const nextStatus: Campaign['status'] = campaign.status === 'active' ? 'paused' : 'active';
+    const marketReviewConfirmed =
+      nextStatus !== 'active' || (await confirmMarketReview());
+    if (!marketReviewConfirmed) return;
+
     const updated: Campaign = { ...campaign, status: nextStatus };
     onUpdateCampaign(updated);
     await saveToServer(updated);
@@ -448,7 +468,7 @@ export default function CampaignEditor({
       variant: 'success'
     });
     if (nextStatus === 'active') {
-      await handleRunCampaign(false, true);
+      await handleRunCampaign(false, true, true);
     }
   };
 
@@ -456,9 +476,11 @@ export default function CampaignEditor({
 
   const handleRunCampaign = async (
     simulationOnly: boolean = false,
-    respectSchedule: boolean = false
+    respectSchedule: boolean = false,
+    marketReviewConfirmed: boolean = false
   ) => {
     if (isReadOnly) return;
+    if (!simulationOnly && !marketReviewConfirmed && !(await confirmMarketReview())) return;
     setIsSending(true);
     setDispatchResult(null);
     const pendingTotal = campaignLeads.filter(l => l.status === 'pending').length;

@@ -4,6 +4,15 @@ import { IBlocklistRepository } from '../../interfaces/storage';
 import { supabase as defaultClient } from '../../supabase/client';
 import { v4 as uuidv4 } from 'uuid';
 
+interface SupabaseBlocklistRow {
+  id: string;
+  workspace_id?: string | null;
+  type?: string | null;
+  value: string;
+  reason?: string | null;
+  created_at?: string | null;
+}
+
 export class SupabaseBlocklistRepository implements IBlocklistRepository {
   private client: SupabaseClient;
 
@@ -19,7 +28,7 @@ export class SupabaseBlocklistRepository implements IBlocklistRepository {
 
     if (error) {
       console.error('SupabaseBlocklistRepository getBlocklist error:', error);
-      return [];
+      throw new Error(`Failed to load blocklist: ${error.message}`);
     }
 
     return (data || []).map(this.mapToDomain);
@@ -41,7 +50,7 @@ export class SupabaseBlocklistRepository implements IBlocklistRepository {
 
     if (error) {
       console.error('SupabaseBlocklistRepository isBlocked error:', error);
-      return false;
+      throw new Error(`Failed to check blocklist: ${error.message}`);
     }
 
     return Boolean(data && data.length > 0);
@@ -84,13 +93,18 @@ export class SupabaseBlocklistRepository implements IBlocklistRepository {
     }
   }
 
-  private mapToDomain(row: any): BlocklistItem {
+  private mapToDomain(row: SupabaseBlocklistRow): BlocklistItem {
     return {
       id: row.id,
-      workspaceId: row.workspace_id,
-      type: row.type || 'email',
+      workspaceId: row.workspace_id || undefined,
+      type: row.type === 'domain' ? 'domain' : 'email',
       value: row.value,
-      reason: row.reason || 'manual',
+      reason:
+        row.reason === 'unsubscribed' ||
+        row.reason === 'bounced' ||
+        row.reason === 'spam_complaint'
+          ? row.reason
+          : 'manual',
       createdAt: row.created_at || new Date().toISOString()
     };
   }

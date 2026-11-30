@@ -104,7 +104,8 @@ export async function PUT(req: NextRequest) {
 
     if (body.action === 'reset_status') {
       const leads = await container.leadRepo.getLeads(campaignId, workspaceId || body.workspaceId || undefined);
-      const updated = leads.map(l => {
+      const protectedLeads = leads.filter(l => l.status === 'unsubscribed');
+      const updated = leads.filter(l => l.status !== 'unsubscribed').map(l => {
         const nextCustomVars = l.customVariables ? { ...l.customVariables } : {};
         if ('ESTADO' in nextCustomVars) nextCustomVars.ESTADO = 'Pendiente';
         return {
@@ -116,7 +117,11 @@ export async function PUT(req: NextRequest) {
         };
       });
       await container.leadRepo.addLeads(updated);
-      return NextResponse.json({ success: true, count: updated.length });
+      return NextResponse.json({
+        success: true,
+        count: updated.length,
+        skippedUnsubscribedCount: protectedLeads.length
+      });
     }
 
     if (body.action === 'update_lead' && body.lead) {
@@ -129,6 +134,14 @@ export async function PUT(req: NextRequest) {
         ...body.lead,
         workspaceId: leadWorkspaceId || 'ws-primary'
       };
+      if (updatedLead.status === 'unsubscribed' && !(await container.blocklistRepo.isBlocked(updatedLead.email))) {
+        await container.blocklistRepo.addToBlocklist({
+          workspaceId: updatedLead.workspaceId,
+          type: 'email',
+          value: updatedLead.email,
+          reason: 'unsubscribed'
+        });
+      }
       await container.leadRepo.updateLead(updatedLead);
       return NextResponse.json({ success: true, lead: updatedLead });
     }

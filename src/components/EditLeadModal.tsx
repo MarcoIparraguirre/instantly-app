@@ -51,7 +51,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
       opened: 'Abierto',
       replied: 'Respondido',
       bounced: 'Rebotado',
-      unsubscribed: 'Desuscripto',
+      unsubscribed: 'Desuscrito',
       completed: 'Secuencia Completa',
     };
     setCustomVars((prev) =>
@@ -212,9 +212,16 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
               <option value="bounced">
                 {isEs ? 'Rebotado (Error de entrega)' : 'Bounced (Delivery error)'}
               </option>
-              <option value="unsubscribed">{isEs ? 'Desuscripto' : 'Unsubscribed'}</option>
+              <option value="unsubscribed">{isEs ? 'Desuscrito' : 'Unsubscribed'}</option>
               <option value="completed">{isEs ? 'Secuencia Completa' : 'Completed'}</option>
             </select>
+            {status === 'unsubscribed' && (
+              <p className="text-[11px] leading-relaxed text-rose-700">
+                {isEs
+                  ? 'Se añadirá a la lista global de exclusión de MiSender; reiniciar la campaña no lo reactivará.'
+                  : "This contact will be added to MiSender's global suppression list; resetting the campaign will not reactivate it."}
+              </p>
+            )}
           </div>
 
           <div className="space-y-1">
