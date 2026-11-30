@@ -280,7 +280,7 @@ export class CampaignDispatcher implements ICampaignDispatcher {
           : '';
 
         const unsubFooter = unsubUrl
-          ? `<div style="margin-top:28px;font-size:11px;color:#94a3b8;border-top:1px solid #f1f5f9;padding-top:10px;"><a href="${unsubUrl}" style="color:#64748b;text-decoration:underline;">Desuscribirme de estos correos</a></div>`
+          ? `<div style="margin-top:28px;font-size:11px;color:#94a3b8;border-top:1px solid #f1f5f9;padding-top:10px;"><a href="${unsubUrl}" style="color:#64748b;text-decoration:underline;">Dejar de recibir correos</a></div>`
           : '';
 
         htmlBody = `<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:14px;line-height:1.6;color:#1e293b;">${formattedHtml}${unsubFooter}</div>${trackPixel}`;

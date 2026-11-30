@@ -284,6 +284,14 @@ export interface Campaign {
 
 export type LeadStatus = 'pending' | 'sent' | 'opened' | 'replied' | 'bounced' | 'unsubscribed' | 'completed';
 
+export interface LeadProcessingContext {
+  countryCode?: string;
+  audienceType?: 'business' | 'consumer' | 'unknown';
+  source?: string;
+  collectedAt?: string;
+  evidenceNote?: string;
+}
+
 export interface Lead {
   id: string;
   workspaceId?: string;
@@ -295,6 +303,7 @@ export interface Lead {
   website?: string;
   title?: string;
   customVariables?: Record<string, string>;
+  processingContext?: LeadProcessingContext;
   status: LeadStatus;
   currentStep: number;
   lastContactedAt?: string;
