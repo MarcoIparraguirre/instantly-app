@@ -704,7 +704,7 @@ function HomeContent() {
 
         {/* Persistent Slim Vectra Systems Footer */}
         <footer className="h-8 px-5 border-t border-[#DCE3DF] bg-white flex items-center justify-between text-[11px] text-[#5C6F68] shrink-0 select-none">
-          <span>MiSender · Outbound OS</span>
+          <span>MiSender</span>
           <span>
             {language === 'es'
               ? 'Software creado por Vectra Systems · '

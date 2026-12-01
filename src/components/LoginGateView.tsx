@@ -8,6 +8,8 @@ import {
   User,
   ArrowRight,
   AlertCircle,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -25,12 +27,14 @@ export default function LoginGateView() {
   // Sign In form
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
 
   // Sign Up form
   const [fullName, setFullName] = useState('');
   const [company, setCompany] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [signupPlan, setSignupPlan] = useState<WorkspacePlan>('growth');
 
   const [submitting, setSubmitting] = useState(false);
@@ -86,9 +90,6 @@ export default function LoginGateView() {
           <div className="flex items-center gap-2">
             <span className="font-bold text-[#14213D] text-sm tracking-tight">
               MiSender
-            </span>
-            <span className="text-[10px] uppercase font-mono font-bold px-1.5 py-0.5 rounded-lg bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3] whitespace-nowrap shrink-0">
-              Outbound OS
             </span>
           </div>
         </div>
@@ -198,16 +199,39 @@ export default function LoginGateView() {
                       <Lock className="w-3.5 h-3.5 text-[#5C6F68]" />
                       <span>{isEs ? 'Contraseña' : 'Password'}</span>
                     </label>
-                    <input
-                      id="login-password"
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full min-h-[44px] bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2.5 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none transition"
-                    />
+                    <div className="relative">
+                      <input
+                        id="login-password"
+                        type={showLoginPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full min-h-[44px] bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg pl-3.5 pr-11 py-2.5 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none transition"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowLoginPassword((prev) => !prev)}
+                        aria-label={
+                          isEs
+                            ? showLoginPassword
+                              ? 'Ocultar contraseña'
+                              : 'Mostrar contraseña'
+                            : showLoginPassword
+                              ? 'Hide password'
+                              : 'Show password'
+                        }
+                        aria-pressed={showLoginPassword}
+                        className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5C6F68] hover:text-[#14213D] transition cursor-pointer"
+                      >
+                        {showLoginPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   <button
@@ -307,17 +331,40 @@ export default function LoginGateView() {
                     >
                       {isEs ? 'Contraseña (mín. 6)' : 'Password (min 6)'}
                     </label>
-                    <input
-                      id="signup-password"
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      minLength={6}
-                      value={signupPassword}
-                      onChange={(e) => setSignupPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full min-h-[44px] bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none transition"
-                    />
+                    <div className="relative">
+                      <input
+                        id="signup-password"
+                        type={showSignupPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        minLength={6}
+                        value={signupPassword}
+                        onChange={(e) => setSignupPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full min-h-[44px] bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg pl-3.5 pr-11 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none transition"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSignupPassword((prev) => !prev)}
+                        aria-label={
+                          isEs
+                            ? showSignupPassword
+                              ? 'Ocultar contraseña'
+                              : 'Mostrar contraseña'
+                            : showSignupPassword
+                              ? 'Hide password'
+                              : 'Show password'
+                        }
+                        aria-pressed={showSignupPassword}
+                        className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5C6F68] hover:text-[#14213D] transition cursor-pointer"
+                      >
+                        {showSignupPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   <div>

@@ -13,6 +13,8 @@ import {
   ArrowRight,
   AlertCircle,
   CheckCircle2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -37,12 +39,14 @@ export default function AuthModal() {
   // Sign In form state
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
 
   // Sign Up SaaS form state
   const [fullName, setFullName] = useState('');
   const [company, setCompany] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [signupPlan, setSignupPlan] = useState<WorkspacePlan>('growth');
 
   // New Workspace (Agency) form state — shown ONLY inside the app for authenticated admins
@@ -332,18 +336,45 @@ export default function AuthModal() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#5C6F68] mb-1 flex items-center gap-1.5">
+                  <label
+                    htmlFor="modal-login-password"
+                    className="block text-xs font-semibold text-[#5C6F68] mb-1 flex items-center gap-1.5"
+                  >
                     <Lock className="w-3.5 h-3.5 text-[#5C6F68]" />
                     <span>{isEs ? 'Contraseña' : 'Password'}</span>
                   </label>
-                  <input
-                    type="password"
-                    required
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
-                  />
+                  <div className="relative">
+                    <input
+                      id="modal-login-password"
+                      type={showLoginPassword ? 'text' : 'password'}
+                      required
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full min-h-[44px] bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg pl-3.5 pr-11 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((prev) => !prev)}
+                      aria-label={
+                        isEs
+                          ? showLoginPassword
+                            ? 'Ocultar contraseña'
+                            : 'Mostrar contraseña'
+                          : showLoginPassword
+                            ? 'Hide password'
+                            : 'Show password'
+                      }
+                      aria-pressed={showLoginPassword}
+                      className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5C6F68] hover:text-[#14213D] transition cursor-pointer"
+                    >
+                      {showLoginPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 <button
@@ -431,18 +462,45 @@ export default function AuthModal() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#5C6F68] mb-1">
+                  <label
+                    htmlFor="modal-signup-password"
+                    className="block text-xs font-semibold text-[#5C6F68] mb-1"
+                  >
                     {isEs ? 'Contraseña (mín. 6)' : 'Password (min 6)'}
                   </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={signupPassword}
-                    onChange={(e) => setSignupPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
-                  />
+                  <div className="relative">
+                    <input
+                      id="modal-signup-password"
+                      type={showSignupPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={signupPassword}
+                      onChange={(e) => setSignupPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full min-h-[44px] bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg pl-3.5 pr-11 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSignupPassword((prev) => !prev)}
+                      aria-label={
+                        isEs
+                          ? showSignupPassword
+                            ? 'Ocultar contraseña'
+                            : 'Mostrar contraseña'
+                          : showSignupPassword
+                            ? 'Hide password'
+                            : 'Show password'
+                      }
+                      aria-pressed={showSignupPassword}
+                      className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5C6F68] hover:text-[#14213D] transition cursor-pointer"
+                    >
+                      {showSignupPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 <div>

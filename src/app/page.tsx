@@ -12,9 +12,6 @@ export default function LandingPage() {
             <span className="font-bold text-base tracking-tight text-[#14213D]">
               MiSender
             </span>
-            <span className="text-[10px] uppercase font-mono font-bold px-1.5 py-0.5 rounded-lg bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3]">
-              Outbound OS
-            </span>
           </div>
 
           <Link
@@ -53,7 +50,7 @@ export default function LandingPage() {
 
       <footer className="border-t border-[#DCE3DF] bg-white">
         <div className="max-w-6xl mx-auto px-6 h-12 flex items-center justify-between text-xs text-[#5C6F68]">
-          <span>MiSender · Outbound OS</span>
+          <span>MiSender</span>
           <span>Vectra Systems</span>
         </div>
       </footer>
