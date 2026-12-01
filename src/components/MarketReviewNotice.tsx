@@ -1,4 +1,10 @@
 import { AlertTriangle } from 'lucide-react';
+import { Campaign, Lead } from '@/types';
+import {
+  collectCampaignCountryCodes,
+  getEligibleLeadsForDispatch,
+  REVIEW_STATUS_DATE,
+} from '@/core/services/MarketReviewGuard';
 
 const COUNTRY_NAMES: Record<string, { es: string; en: string }> = {
   AR: { es: 'Argentina', en: 'Argentina' },
@@ -9,55 +15,116 @@ const COUNTRY_NAMES: Record<string, { es: string; en: string }> = {
   PE: { es: 'Perú', en: 'Peru' },
 };
 
-const UNVERIFIED_COUNTRIES = new Set(['BR', 'MX', 'PE']);
-const PRELIMINARY_COUNTRIES = new Set(['AR', 'CL', 'CO']);
-const REVIEW_STATUS_DATE = '2026-11-28';
+const PRELIMINARY_OFFICIAL_COUNTRIES = new Set(['AR', 'BR', 'CL', 'CO', 'MX', 'PE']);
 
-export function getMarketReviewWarning(countryCodes: string[], isEs: boolean): string {
-  const countries = Array.from(new Set(countryCodes.map((code) => code.trim().toUpperCase())));
-  const unverified = countries
-    .filter((code) => UNVERIFIED_COUNTRIES.has(code))
-    .map((code) => COUNTRY_NAMES[code][isEs ? 'es' : 'en']);
+export interface MarketReviewSummary {
+  statusLine: string;
+  consequencesLine: string;
+  disclaimerLine: string;
+  bullets: string[];
+}
+
+export function getMarketReviewSummary(countryCodes: string[], isEs: boolean): MarketReviewSummary {
+  const countries = Array.from(
+    new Set(
+      countryCodes
+        .map((code) => code.trim().toUpperCase())
+        .filter(Boolean)
+    )
+  );
   const preliminary = countries
-    .filter((code) => PRELIMINARY_COUNTRIES.has(code))
+    .filter((code) => PRELIMINARY_OFFICIAL_COUNTRIES.has(code))
     .map((code) => COUNTRY_NAMES[code][isEs ? 'es' : 'en']);
   const unassessed = countries.filter(
     (code) => code === 'OTHER' || code === 'UNKNOWN' || !COUNTRY_NAMES[code]
   );
+
   const statusMessages: string[] = [];
+  const bullets: string[] = [];
 
-  if (unverified.length > 0) {
-    statusMessages.push(
-      isEs
-        ? `No se pudieron verificar fuentes oficiales vigentes para ${unverified.join(', ')} en esta revisión.`
-        : `Current official sources could not be verified for ${unverified.join(', ')} in this review.`
-    );
-  }
   if (preliminary.length > 0) {
+    const names = preliminary.join(', ');
     statusMessages.push(
       isEs
-        ? `La revisión de ${preliminary.join(', ')} es preliminar y no equivale a validación legal local.`
-        : `The review for ${preliminary.join(', ')} is preliminary and is not local legal validation.`
+        ? `La revisión de fuentes oficiales para ${names} es preliminar y no equivale a validación legal local.`
+        : `The official-source review for ${names} is preliminary and is not local legal validation.`
     );
-  }
-  if (unassessed.length > 0 || countries.length === 0) {
-    statusMessages.push(
+    bullets.push(
       isEs
-        ? 'No hay una revisión documentada para uno o más países o la ubicación del destinatario es desconocida.'
-        : 'No documented review is available for one or more countries, or the recipient location is unknown.'
+        ? `Cobertura preliminar (${names}): se identificaron normas vigentes y reformas recientes en fuentes oficiales (incluyendo LFPDPPP 2025 en México, D.S. 016-2024-JUS y Ley 32323 en Perú, y transición de Ley 21.719/21.855 en Chile), pendientes de criterio legal local.`
+        : `Preliminary coverage (${names}): official primary frameworks and recent reforms were identified (including Mexico LFPDPPP 2025, Peru D.S. 016-2024-JUS and Law 32323, and Chile Law 21.719/21.855 transition), still requiring local legal counsel.`
     );
   }
 
-  const reviewDate = isEs ? '28/11/2026' : REVIEW_STATUS_DATE;
-  const status = `${isEs ? 'Estado de revisión al' : 'Review status as of'} ${reviewDate}: ${statusMessages.join(' ')}`;
-  const consequences = isEs
+  if (unassessed.length > 0 || countries.length === 0) {
+    const msg = isEs
+      ? 'No hay una revisión documentada para uno o más países o la ubicación del destinatario es desconocida.'
+      : 'No documented review is available for one or more countries, or the recipient location is unknown.';
+    statusMessages.push(msg);
+    bullets.push(msg);
+  }
+
+  const reviewDate = isEs ? '01/12/2026' : REVIEW_STATUS_DATE;
+  const statusLine = `${isEs ? 'Estado de revisión al' : 'Review status as of'} ${reviewDate}: ${statusMessages.join(' ')}`;
+  const consequencesLine = isEs
     ? 'Si se incumplen requisitos aplicables, las consecuencias podrían incluir investigaciones o medidas administrativas, multas, órdenes de cesar contactos o tratamientos, reclamaciones y costos legales o reputacionales. Dependen del país, los hechos, la escala y el rol de cada parte.'
     : "If applicable requirements are violated, consequences could include regulatory inquiries or measures, fines, orders to stop outreach or processing, claims, and legal or reputational costs. Outcomes depend on the country, facts, scale, and each party's role.";
-  const disclaimer = isEs
+  const disclaimerLine = isEs
     ? 'Esta advertencia no determina que exista una infracción ni reemplaza el asesoramiento jurídico. Valida localmente el origen y uso de los datos, los avisos, las exclusiones y las reglas de contacto antes de enviar.'
     : 'This warning does not determine that a violation has occurred and is not legal advice. Confirm locally the data source and use, notices, suppression controls, and contact rules before sending.';
 
-  return [status, consequences, disclaimer].filter(Boolean).join(' ');
+  return {
+    statusLine,
+    consequencesLine,
+    disclaimerLine,
+    bullets,
+  };
+}
+
+export function getMarketReviewWarning(countryCodes: string[], isEs: boolean): string {
+  const { statusLine, consequencesLine, disclaimerLine } = getMarketReviewSummary(countryCodes, isEs);
+  return [statusLine, consequencesLine, disclaimerLine].filter(Boolean).join(' ');
+}
+
+/**
+ * Builds consistent, cancel-first confirmation options for activating or sending a campaign.
+ */
+export function buildMarketReviewConfirmOptions(
+  campaign: Campaign,
+  leads: Lead[],
+  isEs: boolean,
+  mode: 'activate' | 'send' = 'send'
+) {
+  const campaignLeads = leads.filter((l) => l.campaignId === campaign.id);
+  const eligibleLeads = getEligibleLeadsForDispatch(campaign, campaignLeads);
+  const countryCodes = collectCampaignCountryCodes(eligibleLeads);
+  const warningText = getMarketReviewWarning(countryCodes, isEs);
+  const count = eligibleLeads.length;
+
+  const scopePrefix = isEs
+    ? `Destinatarios elegibles en este envío/activación: ${count}. `
+    : `Eligible recipients for this action: ${count}. `;
+
+  return {
+    eligibleLeads,
+    countryCodes,
+    confirmOptions: {
+      title: isEs ? 'Revisión del mercado pendiente' : 'Market review pending',
+      description: `${scopePrefix}${warningText}`,
+      confirmLabel:
+        mode === 'activate'
+          ? isEs
+            ? 'Confirmar y activar'
+            : 'Confirm and activate'
+          : isEs
+            ? 'Continuar al envío'
+            : 'Continue to send',
+      cancelLabel: isEs ? 'Revisar primero' : 'Review first',
+      closeLabel: isEs ? 'Cerrar diálogo' : 'Close dialog',
+      variant: 'primary' as const,
+      initialFocus: 'cancel' as const,
+    },
+  };
 }
 
 export default function MarketReviewNotice({
@@ -67,6 +134,8 @@ export default function MarketReviewNotice({
   countryCodes: string[];
   isEs: boolean;
 }) {
+  const summary = getMarketReviewSummary(countryCodes, isEs);
+
   return (
     <aside
       role="note"
@@ -74,13 +143,20 @@ export default function MarketReviewNotice({
       className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950"
     >
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-      <div className="space-y-1">
+      <div className="space-y-1.5 text-[11px] leading-relaxed">
         <h3 id="market-review-notice-title" className="text-xs font-bold">
           {isEs ? 'Revisión del mercado pendiente' : 'Market review pending'}
         </h3>
-        <p className="text-[11px] leading-relaxed">
-          {getMarketReviewWarning(countryCodes, isEs)}
-        </p>
+        <p className="font-medium">{summary.statusLine}</p>
+        {summary.bullets.length > 0 && (
+          <ul className="list-disc pl-4 space-y-1">
+            {summary.bullets.map((bullet, idx) => (
+              <li key={idx}>{bullet}</li>
+            ))}
+          </ul>
+        )}
+        <p>{summary.consequencesLine}</p>
+        <p className="font-medium">{summary.disclaimerLine}</p>
       </div>
     </aside>
   );

@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { X, Save, UserCheck, Plus, Trash2, RefreshCw } from 'lucide-react';
-import { Lead, LeadStatus } from '@/types';
+import { Lead, LeadProcessingContext, LeadStatus } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -25,6 +25,10 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
   const { currentWorkspace } = useAuth();
   const { showToast } = useFeedback();
   const isEs = language === 'es';
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  const isLockedUnsubscribed = lead.status === 'unsubscribed';
 
   const [email, setEmail] = useState(lead.email || '');
   const [firstName, setFirstName] = useState(lead.firstName || '');
@@ -32,6 +36,13 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
   const [companyName, setCompanyName] = useState(lead.companyName || '');
   const [website] = useState(lead.website || '');
   const [status, setStatus] = useState<LeadStatus>(lead.status || 'pending');
+  const [countryCode, setCountryCode] = useState(lead.processingContext?.countryCode || '');
+  const [audienceType, setAudienceType] = useState<string>(
+    lead.processingContext?.audienceType || ''
+  );
+  const [contextSource, setContextSource] = useState(lead.processingContext?.source || '');
+  const [collectedAt, setCollectedAt] = useState(lead.processingContext?.collectedAt || '');
+  const [evidenceNote, setEvidenceNote] = useState(lead.processingContext?.evidenceNote || '');
   const [customVars, setCustomVars] = useState<{ key: string; value: string }[]>(() =>
     Object.entries(lead.customVariables || {}).map(([key, value]) => ({
       key,
@@ -43,7 +54,39 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const closeBtn = dialogRef.current?.querySelector<HTMLElement>('button[data-close-dialog="true"]');
+    closeBtn?.focus();
+
+    const handleTabTrap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !dialogRef.current) return;
+      const focusable = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener('keydown', handleTabTrap);
+    return () => {
+      window.removeEventListener('keydown', handleTabTrap);
+      previous?.focus?.();
+    };
+  }, []);
+
   const handleStatusChange = (nextStatus: LeadStatus) => {
+    if (isLockedUnsubscribed) return;
     setStatus(nextStatus);
     const labelMap: Record<LeadStatus, string> = {
       pending: 'Pendiente',
@@ -96,6 +139,16 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
       }
     }
 
+    const nextProcessingContext: LeadProcessingContext = {
+      ...(countryCode ? { countryCode } : {}),
+      ...(audienceType
+        ? { audienceType: audienceType as LeadProcessingContext['audienceType'] }
+        : {}),
+      ...(contextSource.trim() ? { source: contextSource.trim() } : {}),
+      ...(collectedAt ? { collectedAt } : {}),
+      ...(evidenceNote.trim() ? { evidenceNote: evidenceNote.trim() } : {}),
+    };
+
     const updatedLead: Lead = {
       ...lead,
       workspaceId: lead.workspaceId || currentWorkspace.id,
@@ -106,6 +159,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
       website: website.trim(),
       status,
       customVariables: rebuiltCustomVars,
+      processingContext: nextProcessingContext,
     };
 
     try {
@@ -153,6 +207,10 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
 
   return (
     <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
       className="bg-white border border-[#DCE3DF] text-[#14213D] rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
       onClick={(e) => e.stopPropagation()}
     >
@@ -163,7 +221,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
             <UserCheck className="w-4 h-4" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-[#14213D]">
+            <h2 id={titleId} className="text-sm font-bold text-[#14213D]">
               {isEs ? 'Editar Datos del Contacto (Lead)' : 'Edit Contact Data'}
             </h2>
             <p className="text-[11px] text-[#5C6F68] font-mono">{lead.email}</p>
@@ -171,8 +229,10 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
         </div>
         <button
           type="button"
+          data-close-dialog="true"
+          aria-label={isEs ? 'Cerrar modal' : 'Close modal'}
           onClick={onClose}
-          className="text-[#5C6F68] hover:text-[#14213D] p-1.5 rounded-lg hover:bg-[#EEF3F0] transition cursor-pointer"
+          className="text-[#5C6F68] hover:text-[#14213D] p-2 rounded-lg hover:bg-[#EEF3F0] transition cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -182,24 +242,30 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
         {/* Basic Fields & Status */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1">
-            <label className="text-[#14213D] font-semibold">Email *</label>
+            <label htmlFor="edit-lead-email" className="text-[#14213D] font-semibold">
+              Email *
+            </label>
             <input
+              id="edit-lead-email"
               type="email"
               required
+              disabled={isLockedUnsubscribed}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] font-mono focus:outline-none transition"
+              className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] font-mono focus:outline-none transition disabled:opacity-60 disabled:cursor-not-allowed"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[#14213D] font-semibold">
+            <label htmlFor="edit-lead-status" className="text-[#14213D] font-semibold">
               {isEs ? 'Estado del Contacto' : 'Contact Status'}
             </label>
             <select
+              id="edit-lead-status"
+              disabled={isLockedUnsubscribed}
               value={status}
               onChange={(e) => handleStatusChange(e.target.value as LeadStatus)}
-              className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] font-semibold focus:outline-none transition"
+              className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] font-semibold focus:outline-none transition disabled:opacity-60 disabled:cursor-not-allowed"
             >
               <option value="pending">
                 {isEs ? 'Pendiente (Por enviar)' : 'Pending (To send)'}
@@ -217,18 +283,23 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
             </select>
             {status === 'unsubscribed' && (
               <p className="text-[11px] leading-relaxed text-rose-700">
-                {isEs
-                  ? 'Se añadirá a la lista global de exclusión de MiSender; reiniciar la campaña no lo reactivará.'
-                  : "This contact will be added to MiSender's global suppression list; resetting the campaign will not reactivate it."}
+                {isLockedUnsubscribed
+                  ? isEs
+                    ? 'Contacto dado de baja: ni su estado ni su email pueden reactivarse desde aquí.'
+                    : 'Unsubscribed contact: status and email are locked to preserve suppression.'
+                  : isEs
+                    ? 'Se añadirá a la lista global de exclusión de MiSender; reiniciar la campaña no lo reactivará.'
+                    : "This contact will be added to MiSender's global suppression list; resetting the campaign will not reactivate it."}
               </p>
             )}
           </div>
 
           <div className="space-y-1">
-            <label className="text-[#14213D] font-semibold">
+            <label htmlFor="edit-lead-firstname" className="text-[#14213D] font-semibold">
               {isEs ? 'Nombre' : 'First Name'}
             </label>
             <input
+              id="edit-lead-firstname"
               type="text"
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
@@ -237,15 +308,107 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
           </div>
 
           <div className="space-y-1">
-            <label className="text-[#14213D] font-semibold">
+            <label htmlFor="edit-lead-company" className="text-[#14213D] font-semibold">
               {isEs ? 'Empresa / Sitio Web' : 'Company / Website'}
             </label>
             <input
+              id="edit-lead-company"
               type="text"
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
               className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] focus:outline-none transition"
             />
+          </div>
+        </div>
+
+        {/* Declared Processing Context */}
+        <div className="space-y-3 pt-3 border-t border-[#DCE3DF]">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-[#14213D]">
+              {isEs ? 'Contexto declarado de origen' : 'Declared processing context'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label htmlFor="edit-lead-country" className="text-[11px] font-semibold text-[#14213D]">
+                {isEs ? 'País del destinatario' : 'Recipient country'}
+              </label>
+              <select
+                id="edit-lead-country"
+                value={countryCode}
+                onChange={(e) => setCountryCode(e.target.value)}
+                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+              >
+                <option value="">{isEs ? 'Sin indicar' : 'Not specified'}</option>
+                <option value="AR">Argentina</option>
+                <option value="BR">Brasil / Brazil</option>
+                <option value="CL">Chile</option>
+                <option value="CO">Colombia</option>
+                <option value="MX">México / Mexico</option>
+                <option value="PE">Perú / Peru</option>
+                <option value="OTHER">{isEs ? 'Otro país' : 'Other country'}</option>
+                <option value="UNKNOWN">{isEs ? 'Desconocido' : 'Unknown'}</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="edit-lead-audience" className="text-[11px] font-semibold text-[#14213D]">
+                {isEs ? 'Tipo de audiencia' : 'Audience type'}
+              </label>
+              <select
+                id="edit-lead-audience"
+                value={audienceType}
+                onChange={(e) => setAudienceType(e.target.value)}
+                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+              >
+                <option value="">{isEs ? 'Sin indicar' : 'Not specified'}</option>
+                <option value="business">{isEs ? 'Empresas (B2B)' : 'Businesses (B2B)'}</option>
+                <option value="consumer">{isEs ? 'Personas consumidoras (B2C)' : 'Consumers (B2C)'}</option>
+                <option value="unknown">{isEs ? 'Desconocido' : 'Unknown'}</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="edit-lead-source" className="text-[11px] font-semibold text-[#14213D]">
+                {isEs ? 'Origen de los datos' : 'Data source'}
+              </label>
+              <input
+                id="edit-lead-source"
+                type="text"
+                maxLength={200}
+                value={contextSource}
+                onChange={(e) => setContextSource(e.target.value)}
+                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="edit-lead-collected" className="text-[11px] font-semibold text-[#14213D]">
+                {isEs ? 'Fecha de obtención' : 'Date collected'}
+              </label>
+              <input
+                id="edit-lead-collected"
+                type="date"
+                value={collectedAt}
+                onChange={(e) => setCollectedAt(e.target.value)}
+                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1 sm:col-span-2">
+              <label htmlFor="edit-lead-note" className="text-[11px] font-semibold text-[#14213D]">
+                {isEs ? 'Nota de procedencia' : 'Source reference note'}
+              </label>
+              <input
+                id="edit-lead-note"
+                type="text"
+                maxLength={1000}
+                value={evidenceNote}
+                onChange={(e) => setEvidenceNote(e.target.value)}
+                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+              />
+            </div>
           </div>
         </div>
 

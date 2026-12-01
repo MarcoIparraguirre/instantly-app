@@ -3,6 +3,7 @@ import path from 'path';
 
 export interface IJsonStorageDriver {
   read<T>(filename: string, defaultValue: T): T;
+  readStrict?<T>(filename: string, defaultValue: T): T;
   write<T>(filename: string, data: T): void;
 }
 
@@ -41,6 +42,20 @@ export class JsonStorageDriver implements IJsonStorageDriver {
       console.error(`Error reading ${fullPath}:`, err);
       return defaultValue;
     }
+  }
+
+  /**
+   * Fail-closed read for safety-critical files such as blocklists:
+   * initializes missing files, but throws on I/O or JSON parse errors.
+   */
+  readStrict<T>(filename: string, defaultValue: T): T {
+    const fullPath = this.resolvePath(filename);
+    if (!fs.existsSync(fullPath)) {
+      this.write(filename, defaultValue);
+      return defaultValue;
+    }
+    const raw = fs.readFileSync(fullPath, 'utf-8');
+    return JSON.parse(raw) as T;
   }
 
   write<T>(filename: string, data: T): void {

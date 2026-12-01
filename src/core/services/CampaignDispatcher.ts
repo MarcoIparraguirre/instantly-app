@@ -10,7 +10,7 @@ import { IAccountRotator } from './AccountRotator';
 import { IMailer } from '../mailers/interfaces';
 import { WebhookDispatcherService } from './WebhookDispatcherService';
 import { CampaignRunResult, DispatchLog } from '@/lib/emailEngine';
-import { generateTrackingSignature } from '../security/crypto';
+import { generateTrackingSignature, generateUnsubscribeSignature } from '../security/crypto';
 
 export interface DispatchOptions {
   simulationOnly?: boolean;
@@ -157,6 +157,7 @@ export class CampaignDispatcher implements ICampaignDispatcher {
     const logs: DispatchLog[] = [];
     let sentCount = 0;
     let bouncedCount = 0;
+    let suppressedCount = 0;
     const baseUrl = options?.baseUrl || process.env.NEXT_PUBLIC_APP_URL || '';
 
     // Precompute replied domains if stopOnDomainReply is enabled
@@ -174,14 +175,22 @@ export class CampaignDispatcher implements ICampaignDispatcher {
       // 1. Check Global Blocklist
       if (this.blocklistRepo && (await this.blocklistRepo.isBlocked(lead.email))) {
         lead.status = 'unsubscribed';
+        if (lead.customVariables) {
+          if ('ESTADO' in lead.customVariables) {
+            lead.customVariables = { ...lead.customVariables, ESTADO: 'Desuscrito' };
+          } else if ('Estado' in lead.customVariables) {
+            lead.customVariables = { ...lead.customVariables, Estado: 'Desuscrito' };
+          }
+        }
         await this.leadRepo.updateLead(lead);
+        suppressedCount++;
         logs.push({
           timestamp: new Date().toISOString(),
           leadEmail: lead.email,
           senderEmail: 'N/A',
-          subject: 'Bloqueado por lista negra global',
+          subject: 'Omitido por lista global de exclusión',
           stepNumber: lead.currentStep,
-          status: 'error',
+          status: 'suppressed',
           error: 'Email or domain is in global blocklist suppression'
         });
         continue;
@@ -252,8 +261,9 @@ export class CampaignDispatcher implements ICampaignDispatcher {
 
       const mailer = isMockAccount ? this.simulatedMailer : this.smtpMailer;
 
+      const unsubSig = generateUnsubscribeSignature(lead.id, campaign.id);
       const unsubUrl = baseUrl
-        ? `${baseUrl.replace(/\/$/, '')}/api/track/unsubscribe?leadId=${encodeURIComponent(lead.id)}&campaignId=${encodeURIComponent(campaign.id)}`
+        ? `${baseUrl.replace(/\/$/, '')}/api/track/unsubscribe?leadId=${encodeURIComponent(lead.id)}&campaignId=${encodeURIComponent(campaign.id)}&sig=${encodeURIComponent(unsubSig)}`
         : '';
 
       let htmlBody: string | undefined;
@@ -402,7 +412,8 @@ export class CampaignDispatcher implements ICampaignDispatcher {
       processed: leads.length,
       sentCount,
       bouncedCount,
-      remainingPending: Math.max(0, readyLeads.length - sentCount - bouncedCount),
+      suppressedCount,
+      remainingPending: Math.max(0, readyLeads.length - sentCount - bouncedCount - suppressedCount),
       logs
     };
   }

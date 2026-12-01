@@ -37,10 +37,18 @@ import {
 import { useViewMode } from '@/context/ViewModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { useFeedback } from '@/context/FeedbackContext';
+import { buildMarketReviewConfirmOptions } from '@/components/MarketReviewNotice';
+import {
+  applyMarketReviewAckToOptions,
+  getEligibleLeadsForDispatch,
+  getMissingMarketReviewCountries,
+} from '@/core/services/MarketReviewGuard';
 
 function HomeContent() {
   const { mode } = useViewMode();
   const { language } = useLanguage();
+  const { showToast, confirm } = useFeedback();
   const {
     user,
     loading: authLoading,
@@ -64,6 +72,7 @@ function HomeContent() {
   const [accounts, setAccounts] = useState<SenderAccount[]>([]);
   const [uniboxUnreadCount, setUniboxUnreadCount] = useState<number>(0);
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isCreateCampaignModalOpen, setIsCreateCampaignModalOpen] = useState(false);
   const [isTourOpen, setIsTourOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -214,21 +223,25 @@ function HomeContent() {
       if (activeCamps.length === 0) return;
 
       for (const camp of activeCamps) {
-        const pendingForCamp = leads.filter(
-          l => l.campaignId === camp.id && l.status === 'pending'
-        );
-        if (pendingForCamp.length === 0) continue;
+        const campLeads = leads.filter(l => l.campaignId === camp.id);
+        const eligibleForCamp = getEligibleLeadsForDispatch(camp, campLeads);
+        if (eligibleForCamp.length === 0) continue;
+        if (getMissingMarketReviewCountries(camp, eligibleForCamp).length > 0) continue;
 
         try {
-          const res = await fetch(`/api/campaigns/${camp.id}/send`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              simulationOnly: false,
-              respectSchedule: true,
-              batchSize: 5
-            })
-          });
+          const res = await fetch(
+            `/api/campaigns/${camp.id}/send?workspaceId=${encodeURIComponent(currentWorkspace.id)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                workspaceId: currentWorkspace.id,
+                simulationOnly: false,
+                respectSchedule: true,
+                batchSize: 5
+              })
+            }
+          );
           const data = await res.json();
           if (res.ok && data.sentCount > 0) {
             fetchInitialData();
@@ -302,10 +315,16 @@ function HomeContent() {
           if (canAccessTab(userRole, tab)) {
             setCurrentTab(tab);
           }
+          setIsMobileSidebarOpen(false);
         }}
-        openCopilot={() => setIsCopilotOpen(true)}
+        openCopilot={() => {
+          setIsCopilotOpen(true);
+          setIsMobileSidebarOpen(false);
+        }}
         isCopilotOpen={isCopilotOpen}
         unreadCount={uniboxUnreadCount}
+        mobileOpen={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
 
       {/* Main Workspace Frame */}
@@ -318,6 +337,7 @@ function HomeContent() {
           onUpdateWorkspaces={updateWorkspaces}
           openCopilot={() => setIsCopilotOpen(true)}
           onOpenTour={() => setIsTourOpen(true)}
+          onOpenMobileMenu={() => setIsMobileSidebarOpen(true)}
           onNavigate={(tab, campId) => {
             if (canAccessTab(userRole, tab)) {
               setCurrentTab(tab);
@@ -461,15 +481,65 @@ function HomeContent() {
                           onClick={async () => {
                             if (rolePerms.isReadOnly) return;
                             const nextStatus: Campaign['status'] = campaign.status === 'active' ? 'paused' : 'active';
-                            const updated: Campaign = { ...campaign, status: nextStatus };
-                            handleCampaignUpdated(updated);
+                            let nextOptions = campaign.options;
+                            let acknowledged = false;
+
+                            if (nextStatus === 'active') {
+                              const { eligibleLeads, countryCodes, confirmOptions } =
+                                buildMarketReviewConfirmOptions(
+                                  campaign,
+                                  leads,
+                                  language === 'es',
+                                  'activate'
+                                );
+                              if (eligibleLeads.length > 0) {
+                                const confirmed = await confirm(confirmOptions);
+                                if (!confirmed) return;
+                                acknowledged = true;
+                                nextOptions = applyMarketReviewAckToOptions(
+                                  campaign,
+                                  countryCodes,
+                                  user?.email
+                                );
+                              }
+                            }
+
+                            const updated: Campaign = {
+                              ...campaign,
+                              status: nextStatus,
+                              ...(nextOptions ? { options: nextOptions } : {}),
+                            };
+
                             try {
-                              await fetch(`/api/campaigns/${campaign.id}`, {
-                                method: 'PUT',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify(updated)
+                              const res = await fetch(
+                                `/api/campaigns/${campaign.id}?workspaceId=${encodeURIComponent(currentWorkspace.id)}`,
+                                {
+                                  method: 'PUT',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({
+                                    ...updated,
+                                    workspaceId: updated.workspaceId || currentWorkspace.id,
+                                    marketReviewAcknowledged: acknowledged,
+                                  }),
+                                }
+                              );
+                              if (!res.ok) {
+                                const errData = await res.json().catch(() => ({}));
+                                showToast({
+                                  title: language === 'es' ? 'No se pudo actualizar el estado' : 'Could not update campaign status',
+                                  description: errData?.error,
+                                  variant: 'error',
+                                });
+                                return;
+                              }
+                              const saved = await res.json().catch(() => updated);
+                              handleCampaignUpdated(saved?.id ? saved : updated);
+                            } catch {
+                              showToast({
+                                title: language === 'es' ? 'Error de red al guardar' : 'Network error while saving',
+                                variant: 'error',
                               });
-                            } catch {}
+                            }
                           }}
                           className={`flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-lg uppercase border transition shadow-sm ${
                             rolePerms.isReadOnly ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'
@@ -582,6 +652,15 @@ function HomeContent() {
               {effectiveTab === 'analytics' && (
                 <AnalyticsView
                   campaign={campaign}
+                  campaigns={allCampaigns}
+                  onSelectCampaign={(campId) => {
+                    if (!campId) {
+                      setCampaign(null);
+                      return;
+                    }
+                    const found = allCampaigns.find(c => c.id === campId);
+                    if (found) setCampaign(found);
+                  }}
                   leads={leads}
                   onRefreshData={fetchInitialData}
                 />

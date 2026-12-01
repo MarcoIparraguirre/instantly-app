@@ -3,17 +3,23 @@ import { CampaignDispatcher } from '@/core/services/CampaignDispatcher';
 import { CampaignRepository } from '@/core/storage/CampaignRepository';
 import { LeadRepository } from '@/core/storage/LeadRepository';
 import { AccountRepository } from '@/core/storage/AccountRepository';
+import { BlocklistRepository } from '@/core/storage/BlocklistRepository';
 import { TemplateRenderer } from '@/core/services/TemplateRenderer';
 import { SpintaxService } from '@/core/services/SpintaxService';
 import { RoundRobinAccountRotator } from '@/core/services/AccountRotator';
 import { SimulatedMailer } from '@/core/mailers/SimulatedMailer';
 import { IJsonStorageDriver } from '@/core/storage/JsonDriver';
+import { verifyUnsubscribeSignature } from '@/core/security/crypto';
+import { hashSuppressedEmail } from '@/core/security/suppression';
 import { Campaign, Lead, SenderAccount } from '@/types';
 
 class MemoryDriver implements IJsonStorageDriver {
   private data = new Map<string, any>();
   read<T>(filename: string, defaultValue: T): T {
     return this.data.has(filename) ? JSON.parse(JSON.stringify(this.data.get(filename))) : defaultValue;
+  }
+  readStrict<T>(filename: string, defaultValue: T): T {
+    return this.read(filename, defaultValue);
   }
   write<T>(filename: string, val: T): void {
     this.data.set(filename, JSON.parse(JSON.stringify(val)));
@@ -442,5 +448,133 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     expect(result.sentCount).toBe(1);
     expect(mockMailer.send).toHaveBeenCalledTimes(1);
     expect(mockMailer.send.mock.calls[0][1].to).toBe('bob@target.com');
+  });
+
+  it('skips email, domain, and GDPR sha256 suppressed leads, signs List-Unsubscribe, and fails closed on blocklist errors', async () => {
+    const blocklistRepo = new BlocklistRepository(driver);
+    await blocklistRepo.addToBlocklist({
+      workspaceId: 'ws-other',
+      type: 'email',
+      value: 'blocked@other.io',
+      reason: 'unsubscribed'
+    });
+    await blocklistRepo.addToBlocklist({
+      workspaceId: 'ws-other',
+      type: 'domain',
+      value: 'suppressed-domain.com',
+      reason: 'manual'
+    });
+    await blocklistRepo.addToBlocklist({
+      workspaceId: 'ws-other',
+      type: 'email',
+      value: hashSuppressedEmail('hashed@gdpr.io'),
+      reason: 'manual'
+    });
+
+    const mockMailer = {
+      send: vi.fn().mockResolvedValue({ success: true })
+    };
+
+    const testLeads: Lead[] = [
+      {
+        id: 'l-email',
+        campaignId: testCampaignId,
+        email: 'blocked@other.io',
+        firstName: 'EmailBlocked',
+        lastName: 'Test',
+        companyName: 'BlockedCo',
+        status: 'pending',
+        currentStep: 1,
+        customVariables: { ESTADO: 'Pendiente' }
+      },
+      {
+        id: 'l-domain',
+        campaignId: testCampaignId,
+        email: 'anyone@suppressed-domain.com',
+        firstName: 'DomainBlocked',
+        lastName: 'Test',
+        companyName: 'DomainCo',
+        status: 'pending',
+        currentStep: 1,
+        customVariables: {}
+      },
+      {
+        id: 'l-hash',
+        campaignId: testCampaignId,
+        email: 'HASHED@gdpr.io',
+        firstName: 'HashBlocked',
+        lastName: 'Test',
+        companyName: 'HashCo',
+        status: 'pending',
+        currentStep: 1,
+        customVariables: {}
+      },
+      {
+        id: 'l-allowed',
+        campaignId: testCampaignId,
+        email: 'allowed@valid.io',
+        firstName: 'Allowed',
+        lastName: 'Lead',
+        companyName: 'ValidCo',
+        status: 'pending',
+        currentStep: 1,
+        customVariables: {}
+      }
+    ];
+    leadRepo.saveLeads(testLeads);
+
+    const testDispatcher = new CampaignDispatcher(
+      campaignRepo,
+      leadRepo,
+      accountRepo,
+      new TemplateRenderer(),
+      new SpintaxService(),
+      new RoundRobinAccountRotator(),
+      mockMailer as any,
+      mockMailer as any,
+      blocklistRepo
+    );
+
+    const result = await testDispatcher.dispatchStep(testCampaignId, {
+      simulationOnly: true,
+      baseUrl: 'https://app.misender.test'
+    });
+
+    expect(result.sentCount).toBe(1);
+    expect(result.suppressedCount).toBe(3);
+    expect(result.logs.filter(l => l.status === 'suppressed')).toHaveLength(3);
+    expect(mockMailer.send).toHaveBeenCalledTimes(1);
+    expect(mockMailer.send.mock.calls[0][1].to).toBe('allowed@valid.io');
+
+    // Check List-Unsubscribe HMAC signature
+    const headers = mockMailer.send.mock.calls[0][1].headers as Record<string, string>;
+    const match = headers['List-Unsubscribe']?.match(/sig=([a-f0-9]+)/i);
+    expect(match?.[1]).toBeTruthy();
+    expect(verifyUnsubscribeSignature(match![1], 'l-allowed', testCampaignId)).toBe(true);
+
+    // Check suppressed leads updated to unsubscribed + ESTADO: Desuscrito
+    const updatedBlocked = await leadRepo.getLeadById('l-email');
+    expect(updatedBlocked?.status).toBe('unsubscribed');
+    expect(updatedBlocked?.customVariables?.ESTADO).toBe('Desuscrito');
+
+    // Fail-closed: if blocklist check throws, dispatch must throw and NOT send
+    mockMailer.send.mockClear();
+    leadRepo.saveLeads([
+      {
+        id: 'l-failclosed',
+        campaignId: testCampaignId,
+        email: 'safe@valid.io',
+        firstName: 'Safe',
+        lastName: 'Lead',
+        companyName: 'SafeCo',
+        status: 'pending',
+        currentStep: 1
+      }
+    ]);
+    vi.spyOn(blocklistRepo, 'isBlocked').mockRejectedValueOnce(new Error('Blocklist store unavailable'));
+    await expect(
+      testDispatcher.dispatchStep(testCampaignId, { simulationOnly: true })
+    ).rejects.toThrow('Blocklist store unavailable');
+    expect(mockMailer.send).not.toHaveBeenCalled();
   });
 });

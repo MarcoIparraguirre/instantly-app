@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useId } from 'react';
 import {
   X,
   FileSpreadsheet,
@@ -51,6 +51,9 @@ export default function LeadImportModal({
   const { currentWorkspace } = useAuth();
   const { showToast } = useFeedback();
   const isEs = language === 'es';
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<'sheets' | 'csv'>('sheets');
   const [wizardStep, setWizardStep] = useState<'source' | 'columns' | 'done'>('source');
@@ -67,6 +70,7 @@ export default function LeadImportModal({
   const [parsedRows, setParsedRows] = useState<Record<string, string>[]>([]);
   const [detectedColumns, setDetectedColumns] = useState<string[]>([]);
   const [emailColumn, setEmailColumn] = useState<string>('');
+  const [countryColumn, setCountryColumn] = useState<string>('');
   const [selectedColumns, setSelectedColumns] = useState<string[]>([]);
   const [countryCode, setCountryCode] = useState('');
   const [audienceType, setAudienceType] = useState('');
@@ -88,6 +92,7 @@ export default function LeadImportModal({
     setDetectedColumns([]);
     setSelectedColumns([]);
     setEmailColumn('');
+    setCountryColumn('');
     setCountryCode('');
     setAudienceType('');
     setSourceDescription('');
@@ -102,13 +107,38 @@ export default function LeadImportModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    const closeBtn = dialogRef.current?.querySelector<HTMLElement>('button[data-close-dialog="true"]');
+    closeBtn?.focus();
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         handleClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus?.();
+    };
   }, [isOpen, handleClose]);
 
   if (!isOpen) return null;
@@ -271,6 +301,7 @@ export default function LeadImportModal({
           rows: parsedRows,
           emailColumn,
           selectedColumns,
+          ...(countryColumn ? { countryColumn } : {}),
           processingContext: {
             countryCode,
             audienceType,
@@ -332,6 +363,10 @@ export default function LeadImportModal({
       onClick={handleClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className="bg-white border border-[#DCE3DF] text-[#14213D] rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -343,7 +378,7 @@ export default function LeadImportModal({
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base font-bold text-[#14213D]">
+                <h2 id={titleId} className="text-base font-bold text-[#14213D]">
                   {isEs
                     ? 'Importar y Sincronizar Contactos'
                     : 'Import & Sync Contacts Database'}
@@ -371,6 +406,8 @@ export default function LeadImportModal({
           </div>
           <button
             type="button"
+            data-close-dialog="true"
+            aria-label={isEs ? 'Cerrar modal' : 'Close modal'}
             onClick={handleClose}
             className="text-[#5C6F68] hover:text-[#14213D] p-2 rounded-lg hover:bg-[#EEF3F0] transition cursor-pointer"
           >
@@ -733,6 +770,27 @@ export default function LeadImportModal({
                 </div>
 
                 <div className="space-y-1 sm:col-span-2">
+                  <label htmlFor="lead-import-country-column" className="text-[11px] font-semibold text-[#14213D]">
+                    {isEs ? 'Columna de país por fila (opcional, para lotes mixtos)' : 'Per-row country column (optional, for mixed batches)'}
+                  </label>
+                  <select
+                    id="lead-import-country-column"
+                    value={countryColumn}
+                    onChange={(e) => setCountryColumn(e.target.value)}
+                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none font-mono"
+                  >
+                    <option value="">
+                      {isEs ? 'Usar país único del lote para todas las filas' : 'Use batch country above for all rows'}
+                    </option>
+                    {detectedColumns.map((col) => (
+                      <option key={col} value={col}>
+                        {col}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1 sm:col-span-2">
                   <label htmlFor="lead-import-evidence-note" className="text-[11px] font-semibold text-[#14213D]">
                     {isEs ? 'Nota o referencia de procedencia (opcional)' : 'Source note or reference (optional)'}
                   </label>
@@ -748,7 +806,7 @@ export default function LeadImportModal({
                 </div>
               </div>
 
-              {countryCode && <MarketReviewNotice countryCodes={[countryCode]} isEs={isEs} />}
+              <MarketReviewNotice countryCodes={[countryCode || 'UNKNOWN']} isEs={isEs} />
 
               <p className="text-[10px] leading-relaxed text-[#5C6F68]">
                 {isEs

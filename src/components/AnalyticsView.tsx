@@ -19,6 +19,8 @@ import { useFeedback } from '@/context/FeedbackContext';
 
 interface AnalyticsViewProps {
   campaign: Campaign | null;
+  campaigns?: Campaign[];
+  onSelectCampaign?: (campaignId: string | null) => void;
   leads?: Lead[];
   accounts?: SenderAccount[];
   onRefreshData?: () => void;
@@ -47,6 +49,8 @@ function AnalyticsViewContent({
   workspaceId,
   isReadOnly,
   campaign,
+  campaigns = [],
+  onSelectCampaign,
   leads = [],
   accounts: propAccounts,
   onRefreshData
@@ -144,15 +148,18 @@ function AnalyticsViewContent({
     }
   };
 
-  // Compute real live metrics from leads & campaign stats
+  // Compute real live metrics from leads & campaign stats (excluding unsubscribed from sent)
   const relevantLeads = campaign ? leads.filter((l) => l.campaignId === campaign.id) : leads;
 
-  const sentFromLeads = relevantLeads.filter((l) => l.status !== 'pending').length;
+  const sentFromLeads = relevantLeads.filter(
+    (l) => l.status !== 'pending' && l.status !== 'unsubscribed'
+  ).length;
   const openedFromLeads = relevantLeads.filter(
     (l) => l.status === 'opened' || l.status === 'replied'
   ).length;
   const repliedFromLeads = relevantLeads.filter((l) => l.status === 'replied').length;
   const bouncedFromLeads = relevantLeads.filter((l) => l.status === 'bounced').length;
+  const unsubscribedFromLeads = relevantLeads.filter((l) => l.status === 'unsubscribed').length;
 
   const stats = {
     sent: Math.max(campaign?.stats?.sent || 0, sentFromLeads),
@@ -186,7 +193,24 @@ function AnalyticsViewContent({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          {campaigns.length > 0 && onSelectCampaign && (
+            <select
+              aria-label={language === 'es' ? 'Filtrar por campaña' : 'Filter by campaign'}
+              value={campaign?.id || ''}
+              onChange={(e) => onSelectCampaign(e.target.value || null)}
+              className="bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] font-semibold focus:outline-none cursor-pointer"
+            >
+              <option value="">
+                {language === 'es' ? 'Todas las campañas' : 'All campaigns'}
+              </option>
+              {campaigns.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={handleSyncImapAnalytics}
@@ -232,7 +256,9 @@ function AnalyticsViewContent({
           </div>
           <div className="text-[11px] text-[#5C6F68] font-mono tabular-nums">
             {relevantLeads.filter((l) => l.status === 'pending').length}{' '}
-            {language === 'es' ? 'pendientes en cola' : 'pending in queue'}
+            {language === 'es' ? 'pendientes' : 'pending'}
+            {unsubscribedFromLeads > 0 &&
+              ` • ${unsubscribedFromLeads} ${language === 'es' ? 'bajas' : 'unsub'}`}
           </div>
         </div>
 
@@ -421,6 +447,11 @@ function AnalyticsViewContent({
                 accounts.map((acc) => {
                   const health = acc.healthScore ?? 98;
                   const isHealthy = health >= 90;
+                  const totalSent = acc.totalSent || 0;
+                  const accBounceRate =
+                    totalSent > 0
+                      ? (((acc.bounceCount || 0) / totalSent) * 100).toFixed(1)
+                      : '0.0';
                   return (
                     <tr key={acc.id} className="hover:bg-[#F4F7F5] transition">
                       <td className="py-3 px-4 font-mono text-[#14213D] font-medium">
@@ -433,7 +464,7 @@ function AnalyticsViewContent({
                         {acc.sentToday} {language === 'es' ? 'enviados' : 'sent'}
                       </td>
                       <td className="py-3 px-4 font-mono tabular-nums text-[#5C6F68]">
-                        {bounceRate}%
+                        {accBounceRate}%
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">

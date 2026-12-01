@@ -6,6 +6,7 @@ import { CampaignRepository } from '@/core/storage/CampaignRepository';
 import { LeadRepository } from '@/core/storage/LeadRepository';
 import { AccountRepository } from '@/core/storage/AccountRepository';
 import { DealRepository } from '@/core/storage/DealRepository';
+import { BlocklistRepository } from '@/core/storage/BlocklistRepository';
 import { ThreadRepository } from '@/core/storage/ThreadRepository';
 import { SupabaseCampaignRepository } from '@/core/storage/supabase/SupabaseCampaignRepository';
 import { SupabaseLeadRepository } from '@/core/storage/supabase/SupabaseLeadRepository';
@@ -23,6 +24,10 @@ class InMemoryJsonDriver implements IJsonStorageDriver {
     }
     this.write(filename, defaultValue);
     return JSON.parse(JSON.stringify(defaultValue)) as T;
+  }
+
+  readStrict<T>(filename: string, defaultValue: T): T {
+    return this.read(filename, defaultValue);
   }
 
   write<T>(filename: string, data: T): void {
@@ -109,11 +114,13 @@ import {
   normalizeAllowedWorkspaceIds,
 } from '@/app/api/team/route';
 import { GET as getCampaigns, POST as postCampaign } from '@/app/api/campaigns/route';
+import { GET as getCampaignById, PUT as putCampaignById } from '@/app/api/campaigns/[id]/route';
 import { GET as getLeads, POST as postLeads } from '@/app/api/leads/route';
 import { POST as postLeadsSync } from '@/app/api/leads/sync/route';
 import { GET as getAccounts, POST as postAccount } from '@/app/api/accounts/route';
 import { POST as postAccountOAuth } from '@/app/api/accounts/oauth/route';
 import { GET as getDeals, POST as postDeal, PUT as putDeal } from '@/app/api/deals/route';
+import { GET as getBlocklist, POST as postBlocklist, DELETE as deleteBlocklist } from '@/app/api/blocklist/route';
 import { GET as getUniboxSync, POST as postUniboxSync } from '@/app/api/unibox/sync/route';
 
 function makeCampaign(id: string, workspaceId?: string): Campaign {
@@ -209,6 +216,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
   let leadRepo: LeadRepository;
   let accountRepo: AccountRepository;
   let dealRepo: DealRepository;
+  let blocklistRepo: BlocklistRepository;
   let threadRepo: ThreadRepository;
 
   beforeEach(() => {
@@ -223,12 +231,14 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
     leadRepo = new LeadRepository(driver);
     accountRepo = new AccountRepository(driver);
     dealRepo = new DealRepository(driver);
+    blocklistRepo = new BlocklistRepository(driver);
     threadRepo = new ThreadRepository(driver);
 
     mockContainer.campaignRepo = campaignRepo;
     mockContainer.leadRepo = leadRepo;
     mockContainer.accountRepo = accountRepo;
     mockContainer.dealRepo = dealRepo;
+    mockContainer.blocklistRepo = blocklistRepo;
     mockContainer.threadRepo = threadRepo;
     mockContainer.dnsChecker = {
       auditDomain: vi.fn().mockRejectedValue(new Error('DNS offline in unit test')),
@@ -751,6 +761,49 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
       expect(uniboxPostRes.status).toBe(200);
       const uniboxPostData = await uniboxPostRes.json();
       expect(uniboxPostData.threads.map((t: EmailThread) => t.id)).toEqual(['th-c2-api']);
+
+      // Blocklist CRUD isolation by workspaceId (even though matching in dispatch is global)
+      const blCreateRes = await postBlocklist(
+        new NextRequest('http://localhost:3000/api/blocklist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ workspaceId: 'ws-client-2', value: 'blocked@client2.io', reason: 'manual' }),
+        })
+      );
+      expect(blCreateRes.status).toBe(201);
+      const createdEntry = await blCreateRes.json();
+      const ws2Blocklist = await (
+        await getBlocklist(new NextRequest('http://localhost:3000/api/blocklist?workspaceId=ws-client-2'))
+      ).json();
+      const ws1Blocklist = await (
+        await getBlocklist(new NextRequest('http://localhost:3000/api/blocklist?workspaceId=ws-primary'))
+      ).json();
+      expect(ws2Blocklist).toHaveLength(1);
+      expect(ws1Blocklist).toHaveLength(0);
+
+      const crossDeleteRes = await deleteBlocklist(
+        new NextRequest(`http://localhost:3000/api/blocklist?id=${createdEntry.id}&workspaceId=ws-primary`, {
+          method: 'DELETE',
+        })
+      );
+      expect(crossDeleteRes.status).toBe(404);
+
+      // /api/campaigns/[id] workspace mismatch guard
+      const crossCampGet = await getCampaignById(
+        new NextRequest(`http://localhost:3000/api/campaigns/${createdCamp.id}?workspaceId=ws-primary`),
+        { params: Promise.resolve({ id: createdCamp.id }) }
+      );
+      expect(crossCampGet.status).toBe(404);
+
+      const crossCampPut = await putCampaignById(
+        new NextRequest(`http://localhost:3000/api/campaigns/${createdCamp.id}?workspaceId=ws-primary`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...createdCamp, name: 'Hijacked' }),
+        }),
+        { params: Promise.resolve({ id: createdCamp.id }) }
+      );
+      expect(crossCampPut.status).toBe(403);
     });
   });
 });

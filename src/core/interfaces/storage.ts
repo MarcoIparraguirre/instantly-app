@@ -57,10 +57,10 @@ export interface IDealRepository {
 }
 
 export interface IBlocklistRepository {
-  getBlocklist(): Promise<BlocklistItem[]>;
+  getBlocklist(workspaceId?: string): Promise<BlocklistItem[]>;
   isBlocked(email: string): Promise<boolean>;
   addToBlocklist(item: Omit<BlocklistItem, 'id' | 'createdAt'>): Promise<BlocklistItem>;
-  removeFromBlocklist(id: string): Promise<void>;
+  removeFromBlocklist(id: string, workspaceId?: string): Promise<void>;
 }
 
 export interface IWebhookRepository {

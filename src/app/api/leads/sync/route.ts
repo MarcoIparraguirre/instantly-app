@@ -4,64 +4,8 @@ import { container } from '@/core/container';
 import { v4 as uuidv4 } from 'uuid';
 import { Lead, LeadProcessingContext } from '@/types';
 import { checkLeadQuota } from '@/core/services/WorkspaceQuotaService';
-
-function parseProcessingContext(value: unknown): { context?: LeadProcessingContext; error?: string } {
-  if (value === undefined) return { context: {} };
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return { error: 'Import context must be an object.' };
-  }
-
-  const input = value as Record<string, unknown>;
-  const context: LeadProcessingContext = {};
-
-  if (input.countryCode !== undefined) {
-    if (typeof input.countryCode !== 'string') return { error: 'Country must be a string.' };
-    const countryCode = input.countryCode.trim().toUpperCase();
-    if (countryCode && !/^[A-Z]{2}$|^(OTHER|UNKNOWN)$/.test(countryCode)) {
-      return { error: 'Country must be an ISO 3166-1 alpha-2 code, OTHER, or UNKNOWN.' };
-    }
-    if (countryCode) context.countryCode = countryCode;
-  }
-
-  if (input.audienceType !== undefined) {
-    if (
-      input.audienceType !== 'business' &&
-      input.audienceType !== 'consumer' &&
-      input.audienceType !== 'unknown' &&
-      input.audienceType !== ''
-    ) {
-      return { error: 'Audience type is invalid.' };
-    }
-    if (input.audienceType) context.audienceType = input.audienceType;
-  }
-
-  for (const field of ['source', 'evidenceNote'] as const) {
-    const fieldValue = input[field];
-    if (fieldValue !== undefined) {
-      if (typeof fieldValue !== 'string') return { error: `${field} must be a string.` };
-      const maxLength = field === 'source' ? 200 : 1000;
-      if (fieldValue.length > maxLength) {
-        return { error: `${field} must be ${maxLength} characters or fewer.` };
-      }
-      if (fieldValue.trim()) context[field] = fieldValue.trim();
-    }
-  }
-
-  if (input.collectedAt !== undefined) {
-    if (
-      typeof input.collectedAt !== 'string' ||
-      (input.collectedAt &&
-        (!/^\d{4}-\d{2}-\d{2}$/.test(input.collectedAt) ||
-          Number.isNaN(Date.parse(`${input.collectedAt}T00:00:00Z`)) ||
-          new Date(`${input.collectedAt}T00:00:00Z`).toISOString().slice(0, 10) !== input.collectedAt))
-    ) {
-      return { error: 'Collection date must use YYYY-MM-DD format.' };
-    }
-    if (input.collectedAt) context.collectedAt = input.collectedAt;
-  }
-
-  return { context };
-}
+import { buildBlocklistMatcher, normalizeEmail } from '@/core/security/suppression';
+import { normalizeCountryInput, parseProcessingContext } from '@/core/services/LeadContextValidator';
 
 export async function POST(req: NextRequest) {
   try {
@@ -72,6 +16,7 @@ export async function POST(req: NextRequest) {
       rows,
       emailColumn,
       selectedColumns,
+      countryColumn,
       processingContext: rawProcessingContext
     }: {
       campaignId?: string;
@@ -79,6 +24,7 @@ export async function POST(req: NextRequest) {
       rows?: Record<string, string>[];
       emailColumn?: string;
       selectedColumns?: string[];
+      countryColumn?: string;
       processingContext?: unknown;
     } = body;
 
@@ -86,7 +32,7 @@ export async function POST(req: NextRequest) {
     if (parsedProcessingContext.error) {
       return NextResponse.json({ error: parsedProcessingContext.error }, { status: 400 });
     }
-    const processingContext = parsedProcessingContext.context || {};
+    const baseProcessingContext = parsedProcessingContext.context || {};
 
     if (!rows || !Array.isArray(rows) || rows.length === 0) {
       return NextResponse.json(
@@ -121,32 +67,30 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Index raw rows by lowercase email so optional per-row countryColumn works even if not selected as a template variable
+    const rawRowByEmail = new Map<string, Record<string, string>>();
+    for (const row of rows) {
+      const rawEmail = row[activeEmailCol];
+      if (typeof rawEmail === 'string' && rawEmail.includes('@')) {
+        rawRowByEmail.set(normalizeEmail(rawEmail), row);
+      }
+    }
+
     // Deduplicate incoming rows by lowercase email (keep latest row in file if duplicated)
     const uniqueIncomingMap = new Map<string, (typeof mappedRows)[0]>();
     for (const item of mappedRows) {
-      const normEmail = item.email.toLowerCase().trim();
-      uniqueIncomingMap.set(normEmail, item);
+      uniqueIncomingMap.set(normalizeEmail(item.email), item);
     }
 
     const blocklistItems = await container.blocklistRepo.getBlocklist();
-    const blockedEmails = new Set(
-      blocklistItems.filter(item => item.type === 'email').map(item => item.value.toLowerCase().trim())
-    );
-    const blockedDomains = new Set(
-      blocklistItems.filter(item => item.type === 'domain').map(item => item.value.toLowerCase().trim())
-    );
-    const isSuppressed = (email: string) => {
-      const normalizedEmail = email.toLowerCase().trim();
-      const domain = normalizedEmail.split('@')[1];
-      return blockedEmails.has(normalizedEmail) || Boolean(domain && blockedDomains.has(domain));
-    };
+    const isSuppressed = buildBlocklistMatcher(blocklistItems);
 
     // Load existing leads for this campaign & workspace to perform incremental sync
     const existingLeads = await container.leadRepo.getLeads(targetCampaignId, targetWorkspaceId);
     const existingByEmail = new Map<string, Lead>();
     for (const lead of existingLeads) {
       if (lead.email) {
-        existingByEmail.set(lead.email.toLowerCase().trim(), lead);
+        existingByEmail.set(normalizeEmail(lead.email), lead);
       }
     }
 
@@ -157,18 +101,42 @@ export async function POST(req: NextRequest) {
     const leadsToUpsert: Lead[] = [];
     const selectedSet = new Set(activeSelectedCols);
 
+    const resolveRowContext = (normEmail: string): LeadProcessingContext => {
+      if (typeof countryColumn === 'string' && countryColumn.trim()) {
+        const rawRow = rawRowByEmail.get(normEmail);
+        const rawCountry = rawRow?.[countryColumn.trim()];
+        if (typeof rawCountry === 'string' && rawCountry.trim()) {
+          const normalizedCountry = normalizeCountryInput(rawCountry);
+          if (normalizedCountry) {
+            return { ...baseProcessingContext, countryCode: normalizedCountry };
+          }
+        }
+      }
+      return { ...baseProcessingContext };
+    };
+
     for (const [normEmail, item] of uniqueIncomingMap.entries()) {
       const existing = existingByEmail.get(normEmail);
 
-      if (isSuppressed(normEmail)) {
+      if (isSuppressed(normEmail) || existing?.status === 'unsubscribed') {
         skippedSuppressedCount++;
+        if (existing && existing.status !== 'unsubscribed') {
+          const nextVars = existing.customVariables ? { ...existing.customVariables } : {};
+          if ('ESTADO' in nextVars) nextVars.ESTADO = 'Desuscrito';
+          if ('Estado' in nextVars) nextVars.Estado = 'Desuscrito';
+          leadsToUpsert.push({
+            ...existing,
+            status: 'unsubscribed',
+            customVariables: nextVars
+          });
+        }
         existingByEmail.delete(normEmail);
         continue;
       }
 
+      const rowContext = resolveRowContext(normEmail);
+
       if (existing) {
-        // Lead already exists in this campaign!
-        // Preserve status ('sent', 'replied', 'opened', 'pending') and lastContactedAt
         const updatedLead: Lead = {
           ...existing,
           workspaceId: existing.workspaceId || targetWorkspaceId,
@@ -179,7 +147,7 @@ export async function POST(req: NextRequest) {
           customVariables: item.customVariables || {},
           processingContext: {
             ...existing.processingContext,
-            ...processingContext
+            ...rowContext
           }
         };
 
@@ -192,7 +160,6 @@ export async function POST(req: NextRequest) {
         leadsToUpsert.push(updatedLead);
         existingByEmail.delete(normEmail);
       } else {
-        // Brand new lead -> insert as 'pending'
         const newLead: Lead = {
           id: uuidv4(),
           workspaceId: targetWorkspaceId,
@@ -205,15 +172,14 @@ export async function POST(req: NextRequest) {
           status: 'pending',
           currentStep: 1,
           customVariables: item.customVariables || {},
-          processingContext
+          processingContext: rowContext
         };
         newAddedCount++;
         leadsToUpsert.push(newLead);
       }
     }
 
-    // Also prune unselected customVariables from any remaining existing leads in the campaign
-    // so only the user's selected columns appear in the editor
+    // Prune unselected customVariables from remaining existing leads in the campaign
     for (const remainingLead of existingByEmail.values()) {
       if (remainingLead.customVariables) {
         const filteredVars: Record<string, string> = {};
@@ -247,7 +213,7 @@ export async function POST(req: NextRequest) {
       skippedSuppressedCount,
       totalProcessed: uniqueIncomingMap.size,
       selectedColumns: activeSelectedCols,
-      leads: leadsToUpsert
+      leads: leadsToUpsert.filter(l => l.status !== 'unsubscribed')
     });
   } catch (err: unknown) {
     console.error('Error syncing leads:', err);

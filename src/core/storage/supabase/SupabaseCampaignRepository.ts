@@ -1,7 +1,23 @@
 import { SupabaseClient } from '@supabase/supabase-js';
-import { Campaign } from '@/types';
+import { Campaign, CampaignOptions } from '@/types';
 import { ICampaignRepository } from '../../interfaces/storage';
 import { supabase as defaultClient } from '../../supabase/client';
+
+interface SupabaseCampaignRow {
+  id: string;
+  workspace_id?: string | null;
+  name: string;
+  status: Campaign['status'];
+  steps?: Campaign['steps'] | null;
+  schedule?: Campaign['schedule'] | null;
+  sender_account_ids?: string[] | null;
+  open_tracking?: boolean | null;
+  click_tracking?: boolean | null;
+  options?: Partial<CampaignOptions> | null;
+  stats?: Campaign['stats'] | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
 
 export class SupabaseCampaignRepository implements ICampaignRepository {
   private client: SupabaseClient;
@@ -80,10 +96,11 @@ export class SupabaseCampaignRepository implements ICampaignRepository {
     }
   }
 
-  private mapToDomain(row: any): Campaign {
+  private mapToDomain(row: SupabaseCampaignRow): Campaign {
     const openTracking = row.open_tracking ?? row.options?.openTracking ?? true;
     const clickTracking = row.click_tracking ?? row.options?.clickTracking ?? false;
-    const rawOptions = row.options && typeof row.options === 'object' ? row.options : {};
+    const rawOptions: Partial<CampaignOptions> =
+      row.options && typeof row.options === 'object' ? row.options : {};
 
     return {
       id: row.id,
@@ -107,6 +124,9 @@ export class SupabaseCampaignRepository implements ICampaignRepository {
         plainTextMode: rawOptions.plainTextMode ?? false,
         openTracking: rawOptions.openTracking ?? openTracking,
         clickTracking: rawOptions.clickTracking ?? clickTracking,
+        ...(rawOptions.marketReviewAck && typeof rawOptions.marketReviewAck === 'object'
+          ? { marketReviewAck: rawOptions.marketReviewAck }
+          : {}),
       },
       stats: row.stats || { sent: 0, opened: 0, replied: 0, bounced: 0, opportunities: 0 },
       createdAt: row.created_at || new Date().toISOString(),
@@ -114,7 +134,7 @@ export class SupabaseCampaignRepository implements ICampaignRepository {
     };
   }
 
-  private mapToDb(campaign: Campaign): any {
+  private mapToDb(campaign: Campaign): SupabaseCampaignRow {
     const openTracking = campaign.openTracking ?? campaign.options?.openTracking ?? true;
     const clickTracking = campaign.clickTracking ?? campaign.options?.clickTracking ?? false;
     const options = {
@@ -123,6 +143,9 @@ export class SupabaseCampaignRepository implements ICampaignRepository {
       plainTextMode: campaign.options?.plainTextMode ?? false,
       openTracking: campaign.options?.openTracking ?? openTracking,
       clickTracking: campaign.options?.clickTracking ?? clickTracking,
+      ...(campaign.options?.marketReviewAck
+        ? { marketReviewAck: campaign.options.marketReviewAck }
+        : {}),
     };
 
     return {

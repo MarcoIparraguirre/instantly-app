@@ -33,8 +33,8 @@ export default function LanguageToggle({
         type="button"
         onClick={() => setLanguage('en')}
         aria-pressed={language === 'en'}
-        className={`flex items-center justify-center ${
-          isFull ? 'px-3 py-1' : 'px-2 py-1'
+        className={`flex items-center justify-center min-h-[44px] ${
+          isFull ? 'px-3.5 py-1.5' : 'px-2.5 py-1.5'
         } rounded-lg transition font-mono font-bold tracking-wider cursor-pointer ${
           language === 'en'
             ? 'bg-[#14213D] text-white shadow-sm'
@@ -49,8 +49,8 @@ export default function LanguageToggle({
         type="button"
         onClick={() => setLanguage('es')}
         aria-pressed={language === 'es'}
-        className={`flex items-center justify-center ${
-          isFull ? 'px-3 py-1' : 'px-2 py-1'
+        className={`flex items-center justify-center min-h-[44px] ${
+          isFull ? 'px-3.5 py-1.5' : 'px-2.5 py-1.5'
         } rounded-lg transition font-mono font-bold tracking-wider cursor-pointer ${
           language === 'es'
             ? 'bg-[#14213D] text-white shadow-sm'

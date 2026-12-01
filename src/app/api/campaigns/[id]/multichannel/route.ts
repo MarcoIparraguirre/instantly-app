@@ -5,6 +5,11 @@ import {
   MultichannelDispatcherService,
   SalesTask
 } from '@/core/services/MultichannelDispatcherService';
+import { buildBlocklistMatcher } from '@/core/security/suppression';
+import {
+  applyMarketReviewAckToOptions,
+  getMissingMarketReviewCountries
+} from '@/core/services/MarketReviewGuard';
 
 function getExplicitWorkspaceId(req: NextRequest, bodyWorkspaceId?: unknown): string | undefined {
   const { searchParams } = new URL(req.url);
@@ -204,9 +209,52 @@ export async function POST(
       ? new Set(body.leadIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))
       : null;
 
-    const targetLeads = requestedLeadIds
-      ? allLeads.filter(l => requestedLeadIds.has(l.id))
-      : allLeads.filter(l => l.status !== 'unsubscribed' && l.status !== 'bounced');
+    const blocklistItems =
+      typeof container.blocklistRepo?.getBlocklist === 'function'
+        ? await container.blocklistRepo.getBlocklist()
+        : [];
+    const isSuppressed = buildBlocklistMatcher(blocklistItems);
+
+    let skippedSuppressedCount = 0;
+    const targetLeads = allLeads.filter(l => {
+      if (requestedLeadIds && !requestedLeadIds.has(l.id)) return false;
+      if (l.status === 'unsubscribed' || l.status === 'bounced' || isSuppressed(l.email || '')) {
+        skippedSuppressedCount++;
+        return false;
+      }
+      return true;
+    });
+
+    const isLiveWhatsApp =
+      body.channel === 'whatsapp' &&
+      Boolean(
+        (typeof body.whatsappAccessToken === 'string' && body.whatsappAccessToken.trim()) ||
+          (typeof body.whatsappWebhookUrl === 'string' && body.whatsappWebhookUrl.trim()) ||
+          process.env.WHATSAPP_ACCESS_TOKEN?.trim() ||
+          process.env.WHATSAPP_WEBHOOK_URL?.trim()
+      );
+
+    if (isLiveWhatsApp && campaign && targetLeads.length > 0) {
+      const missingCountries = getMissingMarketReviewCountries(campaign, targetLeads);
+      if (missingCountries.length > 0) {
+        if (body.marketReviewAcknowledged === true) {
+          const actorEmail = req.headers.get('x-user-email')?.trim() || undefined;
+          await container.campaignRepo.saveCampaign({
+            ...campaign,
+            options: applyMarketReviewAckToOptions(campaign, missingCountries, actorEmail)
+          });
+        } else {
+          return NextResponse.json(
+            {
+              error: 'Market review confirmation required before live WhatsApp dispatch.',
+              code: 'MARKET_REVIEW_REQUIRED',
+              pendingCountries: missingCountries
+            },
+            { status: 428 }
+          );
+        }
+      }
+    }
 
     const results = await MultichannelDispatcherService.dispatchBatch({
       channel: body.channel,
@@ -238,6 +286,7 @@ export async function POST(
       simulatedCount: results.filter(r => r.status === 'simulated').length,
       taskCreatedCount: tasksCreated.length,
       skippedCount: results.filter(r => r.status === 'skipped').length,
+      skippedSuppressedCount,
       errorCount: results.filter(r => r.status === 'error').length,
       results,
       tasksCreated,

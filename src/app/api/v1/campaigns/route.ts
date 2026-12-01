@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { container } from '@/core/container';
 import { Campaign } from '@/types';
+import {
+  applyMarketReviewAckToOptions,
+  getEligibleLeadsForDispatch,
+  getMissingMarketReviewCountries
+} from '@/core/services/MarketReviewGuard';
 
 function resolveWorkspaceId(req: NextRequest, body?: Record<string, unknown>): string {
   const { searchParams } = new URL(req.url);
@@ -80,6 +85,38 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const simulationOnly = Boolean(body.simulationOnly ?? false);
+      const marketReviewAcknowledged = body.marketReviewAcknowledged === true;
+
+      if (action === 'activate' || (action === 'dispatch' && !simulationOnly)) {
+        const leads =
+          typeof container.leadRepo?.getLeads === 'function'
+            ? await container.leadRepo.getLeads(campaign.id, campaignWs)
+            : [];
+        const eligibleLeads = getEligibleLeadsForDispatch(campaign, leads);
+        const missingCountries = getMissingMarketReviewCountries(campaign, eligibleLeads);
+
+        if (missingCountries.length > 0) {
+          if (marketReviewAcknowledged) {
+            const actorEmail = req.headers.get('x-user-email')?.trim() || undefined;
+            campaign.options = applyMarketReviewAckToOptions(campaign, missingCountries, actorEmail);
+            await container.campaignRepo.saveCampaign(campaign);
+          } else {
+            return NextResponse.json(
+              {
+                error:
+                  action === 'activate'
+                    ? 'Market review confirmation required before activating campaign.'
+                    : 'Market review confirmation required before live dispatch.',
+                code: 'MARKET_REVIEW_REQUIRED',
+                pendingCountries: missingCountries
+              },
+              { status: 428 }
+            );
+          }
+        }
+      }
+
       if (action === 'activate') {
         const updated: Campaign = {
           ...campaign,
@@ -114,7 +151,6 @@ export async function POST(req: NextRequest) {
       const batchSize =
         typeof body.batchSize === 'number' && body.batchSize > 0 ? body.batchSize : 15;
       const respectSchedule = Boolean(body.respectSchedule ?? false);
-      const simulationOnly = Boolean(body.simulationOnly ?? false);
 
       const result = await container.dispatcher.dispatchStep(campaign.id, {
         batchSize,

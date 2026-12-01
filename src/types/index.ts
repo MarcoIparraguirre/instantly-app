@@ -258,12 +258,20 @@ export interface CampaignStats {
   opportunities: number;
 }
 
+export interface MarketReviewAcknowledgement {
+  acknowledgedAt: string;
+  countries: string[];
+  reviewStatusDate: string;
+  acknowledgedBy?: string;
+}
+
 export interface CampaignOptions {
   stopOnReply: boolean;
   stopOnDomainReply: boolean;
   plainTextMode: boolean;
   openTracking: boolean;
   clickTracking: boolean;
+  marketReviewAck?: MarketReviewAcknowledgement;
 }
 
 export interface Campaign {

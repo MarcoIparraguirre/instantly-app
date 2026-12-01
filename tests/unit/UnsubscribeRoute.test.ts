@@ -12,14 +12,21 @@ const { mockContainer } = vi.hoisted(() => ({
 vi.mock('@/core/container', () => ({ container: mockContainer }));
 
 import { GET as getUnsubscribe, POST as postUnsubscribe } from '@/app/api/track/unsubscribe/route';
-import { PUT as putLeads } from '@/app/api/leads/route';
+import { POST as postLeads, PUT as putLeads } from '@/app/api/leads/route';
 import { POST as syncLeads } from '@/app/api/leads/sync/route';
+import { POST as postV1Leads } from '@/app/api/v1/leads/route';
+import { generateUnsubscribeSignature } from '@/core/security/crypto';
+import { hashSuppressedEmail } from '@/core/security/suppression';
 
 class MemoryDriver implements IJsonStorageDriver {
   private data = new Map<string, unknown>();
 
   read<T>(key: string, defaultValue: T): T {
     return this.data.has(key) ? structuredClone(this.data.get(key)) as T : defaultValue;
+  }
+
+  readStrict<T>(key: string, defaultValue: T): T {
+    return this.read(key, defaultValue);
   }
 
   write<T>(key: string, value: T): void {
@@ -56,8 +63,9 @@ describe('unsubscribe and suppression protections', () => {
   });
 
   it('shows a confirmation page on GET without changing contact status', async () => {
+    const sig = generateUnsubscribeSignature(lead.id, lead.campaignId);
     const request = new NextRequest(
-      'http://localhost/api/track/unsubscribe?leadId=lead-unsubscribe-1&campaignId=campaign-unsubscribe-1'
+      `http://localhost/api/track/unsubscribe?leadId=${lead.id}&campaignId=${lead.campaignId}&sig=${sig}`
     );
 
     const response = await getUnsubscribe(request);
@@ -69,20 +77,46 @@ describe('unsubscribe and suppression protections', () => {
     expect(await blocklistRepo.getBlocklist()).toHaveLength(0);
   });
 
-  it('applies the unsubscribe on POST and records suppression with workspace context', async () => {
-    const request = new NextRequest(
-      'http://localhost/api/track/unsubscribe?leadId=lead-unsubscribe-1&campaignId=campaign-unsubscribe-1',
-      {
+  it('rejects GET and POST unsubscribe with 403 when signature is missing or invalid and 400 when campaignId is missing', async () => {
+    const missingSigRes = await getUnsubscribe(
+      new NextRequest(
+        `http://localhost/api/track/unsubscribe?leadId=${lead.id}&campaignId=${lead.campaignId}`
+      )
+    );
+    expect(missingSigRes.status).toBe(403);
+
+    const invalidSigRes = await postUnsubscribe(
+      new NextRequest(
+        `http://localhost/api/track/unsubscribe?leadId=${lead.id}&campaignId=${lead.campaignId}&sig=bad-signature`,
+        {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.14' }
+        }
+      )
+    );
+    expect(invalidSigRes.status).toBe(403);
+    expect((await leadRepo.getLeadById(lead.id))?.status).toBe('pending');
+
+    const missingCampaignRes = await getUnsubscribe(
+      new NextRequest(`http://localhost/api/track/unsubscribe?leadId=${lead.id}&sig=anything`)
+    );
+    expect(missingCampaignRes.status).toBe(400);
+  });
+
+  it('applies the unsubscribe on POST, is idempotent on repeat POST, and records suppression with workspace context', async () => {
+    const sig = generateUnsubscribeSignature(lead.id, lead.campaignId);
+    const url = `http://localhost/api/track/unsubscribe?leadId=${lead.id}&campaignId=${lead.campaignId}&sig=${sig}`;
+
+    const response = await postUnsubscribe(
+      new NextRequest(url, {
         method: 'POST',
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
           'x-forwarded-for': '198.51.100.15'
         },
         body: 'List-Unsubscribe=One-Click'
-      }
+      })
     );
-
-    const response = await postUnsubscribe(request);
     const updatedLead = await leadRepo.getLeadById(lead.id);
     const blocklist = await blocklistRepo.getBlocklist();
 
@@ -94,11 +128,43 @@ describe('unsubscribe and suppression protections', () => {
       value: lead.email,
       reason: 'unsubscribed'
     });
+
+    const repeatResponse = await postUnsubscribe(
+      new NextRequest(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'x-forwarded-for': '198.51.100.15'
+        },
+        body: 'List-Unsubscribe=One-Click'
+      })
+    );
+    expect(repeatResponse.status).toBe(200);
+    expect(await blocklistRepo.getBlocklist()).toHaveLength(1);
+  });
+
+  it('returns 500 HTML and keeps lead unchanged when blocklist persistence fails on POST', async () => {
+    vi.spyOn(blocklistRepo, 'addToBlocklist').mockRejectedValueOnce(new Error('DB write error'));
+    const sig = generateUnsubscribeSignature(lead.id, lead.campaignId);
+    const response = await postUnsubscribe(
+      new NextRequest(
+        `http://localhost/api/track/unsubscribe?leadId=${lead.id}&campaignId=${lead.campaignId}&sig=${sig}`,
+        {
+          method: 'POST',
+          headers: { 'x-forwarded-for': '198.51.100.17' }
+        }
+      )
+    );
+
+    expect(response.status).toBe(500);
+    expect(response.headers.get('content-type')).toContain('text/html');
+    expect((await leadRepo.getLeadById(lead.id))?.status).toBe('pending');
   });
 
   it('does not unsubscribe when the campaign does not match the lead', async () => {
+    const sig = generateUnsubscribeSignature(lead.id, 'other-campaign');
     const request = new NextRequest(
-      'http://localhost/api/track/unsubscribe?leadId=lead-unsubscribe-1&campaignId=other-campaign',
+      `http://localhost/api/track/unsubscribe?leadId=${lead.id}&campaignId=other-campaign&sig=${sig}`,
       {
         method: 'POST',
         headers: { 'x-forwarded-for': '198.51.100.16' }
@@ -172,7 +238,151 @@ describe('unsubscribe and suppression protections', () => {
     expect(payload.skippedSuppressedCount).toBe(1);
     expect(payload.newAddedCount).toBe(0);
     expect(payload.leads).toHaveLength(0);
-    expect((await leadRepo.getLeadById(lead.id))?.status).toBe('pending');
+    expect((await leadRepo.getLeadById(lead.id))?.status).toBe('unsubscribed');
+  });
+
+  it('blocks GDPR sha256-hashed suppressed emails across sync, POST /api/leads, and POST /api/v1/leads', async () => {
+    const hashed = hashSuppressedEmail('erased@example.com');
+    await blocklistRepo.addToBlocklist({
+      workspaceId: 'ws-test',
+      type: 'email',
+      value: hashed,
+      reason: 'manual'
+    });
+
+    const syncRes = await syncLeads(
+      new NextRequest('http://localhost/api/leads/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          campaignId: lead.campaignId,
+          workspaceId: lead.workspaceId,
+          rows: [{ Email: 'ERASED@example.com' }],
+          emailColumn: 'Email',
+          selectedColumns: ['Email']
+        })
+      })
+    );
+    expect(syncRes.status).toBe(200);
+    expect((await syncRes.json()).skippedSuppressedCount).toBe(1);
+
+    const postRes = await postLeads(
+      new NextRequest('http://localhost/api/leads?workspaceId=ws-test', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([{ campaignId: lead.campaignId, email: 'erased@example.com' }])
+      })
+    );
+    expect(postRes.status).toBe(201);
+    expect(await postRes.json()).toHaveLength(0);
+
+    const v1Res = await postV1Leads(
+      new NextRequest('http://localhost/api/v1/leads?workspaceId=ws-test', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ campaignId: lead.campaignId, email: 'erased@example.com' })
+      })
+    );
+    expect(v1Res.status).toBe(200);
+    const v1Data = await v1Res.json();
+    expect(v1Data.addedCount).toBe(0);
+    expect(v1Data.skippedSuppressed).toBe(1);
+    expect(v1Data.suppressed).toContain('erased@example.com');
+  });
+
+  it('prevents reactivating unsubscribed/blocklisted contacts via update_lead and skips blocklisted leads on reset_status', async () => {
+    leadRepo.saveLeads([
+      { ...lead, id: 'l-unsub', email: 'unsub@example.com', status: 'unsubscribed' },
+      { ...lead, id: 'l-bl', email: 'bl@example.com', status: 'sent' }
+    ]);
+    await blocklistRepo.addToBlocklist({
+      workspaceId: 'ws-test',
+      type: 'email',
+      value: 'bl@example.com',
+      reason: 'manual'
+    });
+
+    const reactivateRes = await putLeads(
+      new NextRequest('http://localhost/api/leads?workspaceId=ws-test', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_lead',
+          lead: { ...lead, id: 'l-unsub', email: 'unsub@example.com', status: 'pending' }
+        })
+      })
+    );
+    expect(reactivateRes.status).toBe(409);
+
+    const emailSwapRes = await putLeads(
+      new NextRequest('http://localhost/api/leads?workspaceId=ws-test', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_lead',
+          lead: { ...lead, id: 'l-unsub', email: 'new@example.com', status: 'unsubscribed' }
+        })
+      })
+    );
+    expect(emailSwapRes.status).toBe(409);
+
+    const resetRes = await putLeads(
+      new NextRequest(`http://localhost/api/leads?campaignId=${lead.campaignId}&workspaceId=ws-test`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'reset_status' })
+      })
+    );
+    expect(resetRes.status).toBe(200);
+    const resetData = await resetRes.json();
+    expect(resetData.skippedUnsubscribedCount).toBe(2);
+    expect((await leadRepo.getLeadById('l-bl'))?.status).toBe('unsubscribed');
+  });
+
+  it('normalizes per-row countryColumn overrides and enforces processingContext max length', async () => {
+    const res = await syncLeads(
+      new NextRequest('http://localhost/api/leads/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          campaignId: lead.campaignId,
+          workspaceId: lead.workspaceId,
+          rows: [
+            { Email: 'row-country@example.com', Country: 'México' }
+          ],
+          emailColumn: 'Email',
+          countryColumn: 'Country',
+          selectedColumns: ['Email', 'Country'],
+          processingContext: {
+            countryCode: 'AR',
+            audienceType: 'business',
+            source: 'Mixed sheet'
+          }
+        })
+      })
+    );
+    expect(res.status).toBe(200);
+    const allLeads = await leadRepo.getLeads(lead.campaignId, lead.workspaceId);
+    const syncedLead = allLeads.find(l => l.email === 'row-country@example.com');
+    expect(syncedLead?.processingContext?.countryCode).toBe('MX');
+
+    const longRes = await syncLeads(
+      new NextRequest('http://localhost/api/leads/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          campaignId: lead.campaignId,
+          workspaceId: lead.workspaceId,
+          rows: [{ Email: 'too-long@example.com' }],
+          emailColumn: 'Email',
+          selectedColumns: ['Email'],
+          processingContext: {
+            evidenceNote: 'x'.repeat(1001)
+          }
+        })
+      })
+    );
+    expect(longRes.status).toBe(400);
   });
 
   it('stores declared import context during batch sync', async () => {

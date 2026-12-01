@@ -63,7 +63,7 @@ export function decryptCredential(cipherText: string): string {
     let decrypted = decipher.update(encryptedHex, 'hex', 'utf8');
     decrypted += decipher.final('utf8');
     return decrypted;
-  } catch (error) {
+  } catch {
     console.error('Decryption failed for credential, returning empty string for safety');
     return '';
   }
@@ -92,6 +92,29 @@ export function generateTrackingSignature(targetUrl: string, leadId?: string): s
 export function verifyTrackingSignature(signature: string, targetUrl: string, leadId?: string): boolean {
   if (!signature || !targetUrl) return false;
   const expected = generateTrackingSignature(targetUrl, leadId);
+  if (signature.length !== expected.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(signature, 'utf8'), Buffer.from(expected, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Generates an HMAC-SHA256 signature for unsubscribe links to prevent unauthenticated enumeration/opt-out tampering.
+ */
+export function generateUnsubscribeSignature(leadId: string, campaignId: string): string {
+  const secret = process.env.TRACKING_SECRET || process.env.ENCRYPTION_KEY || 'misender-tracking-secret-2026';
+  const payload = `unsub:${leadId}:${campaignId}`;
+  return crypto.createHmac('sha256', secret).update(payload).digest('hex').slice(0, 24);
+}
+
+/**
+ * Validates an unsubscribe HMAC signature in constant time.
+ */
+export function verifyUnsubscribeSignature(signature: string, leadId: string, campaignId: string): boolean {
+  if (!signature || !leadId || !campaignId) return false;
+  const expected = generateUnsubscribeSignature(leadId, campaignId);
   if (signature.length !== expected.length) return false;
   try {
     return crypto.timingSafeEqual(Buffer.from(signature, 'utf8'), Buffer.from(expected, 'utf8'));

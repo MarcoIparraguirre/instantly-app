@@ -4,6 +4,7 @@ import { NextRequest } from 'next/server';
 import type { IJsonStorageDriver } from '@/core/storage/JsonDriver';
 import { CampaignRepository } from '@/core/storage/CampaignRepository';
 import { LeadRepository } from '@/core/storage/LeadRepository';
+import { BlocklistRepository } from '@/core/storage/BlocklistRepository';
 import {
   EmailVerifierService,
   EnrichedEmailVerificationResult
@@ -90,6 +91,7 @@ describe('Wave 2 Track 6 — Growth & Multichannel', () => {
   let driver: InMemoryJsonDriver;
   let campaignRepo: CampaignRepository;
   let leadRepo: LeadRepository;
+  let blocklistRepo: BlocklistRepository;
 
   const envBackup = {
     APOLLO_API_KEY: process.env.APOLLO_API_KEY,
@@ -104,11 +106,13 @@ describe('Wave 2 Track 6 — Growth & Multichannel', () => {
     driver = new InMemoryJsonDriver();
     campaignRepo = new CampaignRepository(driver);
     leadRepo = new LeadRepository(driver);
+    blocklistRepo = new BlocklistRepository(driver);
     campaignRepo.saveCampaigns([]);
     leadRepo.saveLeads([]);
 
     mockContainer.campaignRepo = campaignRepo;
     mockContainer.leadRepo = leadRepo;
+    mockContainer.blocklistRepo = blocklistRepo;
 
     MultichannelDispatcherService.clearTasks();
 
@@ -795,6 +799,79 @@ describe('Wave 2 Track 6 — Growth & Multichannel', () => {
         { params: Promise.resolve({ id: 'camp-mc' }) }
       );
       expect(missingTaskRes.status).toBe(404);
+    });
+
+    it('enforces 428 MARKET_REVIEW_REQUIRED for live WhatsApp without ack and skips suppressed/unsubscribed leadIds', async () => {
+      campaignRepo.saveCampaign(makeCampaign('camp-mc-guard', 'ws-mc'));
+      leadRepo.saveLeads([
+        makeLead({
+          id: 'l-ok',
+          workspaceId: 'ws-mc',
+          campaignId: 'camp-mc-guard',
+          email: 'ok@acme.io',
+          status: 'pending',
+          processingContext: { countryCode: 'CO' }
+        }),
+        makeLead({
+          id: 'l-bl',
+          workspaceId: 'ws-mc',
+          campaignId: 'camp-mc-guard',
+          email: 'suppressed@acme.io',
+          status: 'pending'
+        }),
+        makeLead({
+          id: 'l-unsub',
+          workspaceId: 'ws-mc',
+          campaignId: 'camp-mc-guard',
+          email: 'optedout@acme.io',
+          status: 'unsubscribed'
+        })
+      ]);
+      await blocklistRepo.addToBlocklist({
+        workspaceId: 'ws-mc',
+        type: 'email',
+        value: 'suppressed@acme.io',
+        reason: 'manual'
+      });
+
+      // Live WhatsApp configured without marketReviewAcknowledged -> 428
+      process.env.WHATSAPP_ACCESS_TOKEN = 'wa-token-test';
+      process.env.WHATSAPP_PHONE_NUMBER_ID = '123456';
+      const unackedLiveWa = await postMultichannel(
+        new NextRequest('http://localhost/api/campaigns/camp-mc-guard/multichannel', {
+          method: 'POST',
+          body: JSON.stringify({
+            workspaceId: 'ws-mc',
+            channel: 'whatsapp',
+            simulationOnly: false,
+            messageTemplate: 'Hola {{firstName}}'
+          })
+        }),
+        { params: Promise.resolve({ id: 'camp-mc-guard' }) }
+      );
+      expect(unackedLiveWa.status).toBe(428);
+      const unackedData = await unackedLiveWa.json();
+      expect(unackedData.code).toBe('MARKET_REVIEW_REQUIRED');
+      expect(unackedData.pendingCountries).toContain('CO');
+
+      // Explicit leadIds including blocklisted and unsubscribed leads must still be filtered out
+      const explicitRes = await postMultichannel(
+        new NextRequest('http://localhost/api/campaigns/camp-mc-guard/multichannel', {
+          method: 'POST',
+          body: JSON.stringify({
+            workspaceId: 'ws-mc',
+            channel: 'linkedin_task',
+            leadIds: ['l-ok', 'l-bl', 'l-unsub'],
+            messageTemplate: 'Hola {{firstName}}'
+          })
+        }),
+        { params: Promise.resolve({ id: 'camp-mc-guard' }) }
+      );
+      expect(explicitRes.status).toBe(200);
+      const explicitJson = await explicitRes.json();
+      expect(explicitJson.processed).toBe(1);
+      expect(explicitJson.taskCreatedCount).toBe(1);
+      expect(explicitJson.tasksCreated[0].leadId).toBe('l-ok');
     });
   });
 });

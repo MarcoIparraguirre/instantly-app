@@ -19,7 +19,7 @@ export default function LandingPage() {
 
           <Link
             href="/app"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#14213D] text-white text-sm font-semibold hover:bg-[#1E2F55] transition-colors"
+            className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-[#14213D] text-white text-sm font-semibold hover:bg-[#1E2F55] transition-colors"
           >
             Ir a la App
             <ArrowRight className="w-4 h-4" />
@@ -30,19 +30,19 @@ export default function LandingPage() {
       <main className="flex-1 flex items-center">
         <div className="max-w-4xl mx-auto px-6 py-20">
           <p className="font-mono text-xs uppercase tracking-widest text-[#5C6F68] mb-4">
-            Ruta pública lista · Espacio reservado para la landing
+            Infraestructura Outbound B2B · Multicanal y Trazabilidad
           </p>
           <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-[#14213D] leading-[1.1] max-w-2xl">
-            MiSender ahora vive en <span className="font-mono text-[#1F6F54]">/app</span> y la raíz <span className="font-mono text-[#1F6F54]">/</span> quedó lista para tu landing.
+            Prospección comercial con control de bajas, warmup y secuencias en un solo lugar.
           </h1>
           <p className="mt-5 text-base sm:text-lg text-[#4B5E57] max-w-xl leading-relaxed">
-            La aplicación completa (Login, Workspaces, Campañas, Warmup, Unibox, CRM y Billing) funciona en <code className="font-mono text-sm bg-white px-1.5 py-0.5 rounded border border-[#DCE3DF]">/app</code>. Cuando definamos el brief comercial, construiremos aquí la landing definitiva usando <code className="font-mono text-sm bg-white px-1.5 py-0.5 rounded border border-[#DCE3DF]">design-taste-frontend</code>.
+            Organiza cuentas remitentes, importación de listas con contexto de origen, listas globales de supresión, envíos por ventana horaria y bandeja unificada de respuestas desde la consola operativa.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center gap-4">
             <Link
               href="/app"
-              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#14213D] text-white text-sm font-semibold hover:bg-[#1E2F55] transition-colors"
+              className="inline-flex items-center gap-2 min-h-[44px] px-5 py-3 rounded-xl bg-[#14213D] text-white text-sm font-semibold hover:bg-[#1E2F55] transition-colors"
             >
               Abrir MiSender App
               <ArrowRight className="w-4 h-4" />

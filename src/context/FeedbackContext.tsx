@@ -18,7 +18,9 @@ export interface ConfirmOptions {
   description: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  closeLabel?: string;
   variant?: 'danger' | 'primary';
+  initialFocus?: 'cancel' | 'confirm';
 }
 
 export interface FeedbackContextValue {
@@ -138,7 +140,9 @@ export function FeedbackProvider({ children }: { children: React.ReactNode }): R
         description={confirmState?.description ?? ''}
         confirmLabel={confirmState?.confirmLabel}
         cancelLabel={confirmState?.cancelLabel}
+        closeLabel={confirmState?.closeLabel}
         variant={confirmState?.variant}
+        initialFocus={confirmState?.initialFocus}
         onConfirm={handleConfirm}
         onCancel={handleCancel}
       />

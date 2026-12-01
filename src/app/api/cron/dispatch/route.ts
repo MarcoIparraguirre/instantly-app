@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { container } from '@/core/container';
+import {
+  getEligibleLeadsForDispatch,
+  getMissingMarketReviewCountries
+} from '@/core/services/MarketReviewGuard';
 
 function safeSecretEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
@@ -12,11 +16,9 @@ function safeSecretEqual(a: string, b: string): boolean {
 function authorizeCronRequest(req: NextRequest): { authorized: boolean; error?: string } {
   const cronSecret = process.env.CRON_SECRET;
   const apiKey = process.env.MISENDER_API_KEY || process.env.APP_API_KEY;
-  const apiKeyEnforced = Boolean(apiKey);
 
   const authHeader = req.headers.get('authorization');
   const xCronSecret = req.headers.get('x-cron-secret');
-  const isManualTrigger = req.headers.get('x-manual-trigger') === 'true';
 
   // Always enforce strict validation when Authorization header is provided
   if (authHeader !== null) {
@@ -43,9 +45,6 @@ function authorizeCronRequest(req: NextRequest): { authorized: boolean; error?: 
   }
 
   if (cronSecret) {
-    if (isManualTrigger && !apiKeyEnforced) {
-      return { authorized: true };
-    }
     return { authorized: false, error: 'Unauthorized: CRON_SECRET credentials required' };
   }
 
@@ -89,7 +88,7 @@ async function handleCronDispatch(req: NextRequest) {
 
   try {
     const campaigns = await container.campaignRepo.getCampaigns();
-    const activeCampaigns = campaigns.filter((c) => c.status === 'active');
+    const activeCampaigns = campaigns.filter(c => c.status === 'active');
 
     let totalSent = 0;
     const details: Array<{
@@ -104,6 +103,22 @@ async function handleCronDispatch(req: NextRequest) {
 
     for (const campaign of activeCampaigns) {
       try {
+        if (typeof container.leadRepo?.getLeads === 'function') {
+          const leads = await container.leadRepo.getLeads(campaign.id, campaign.workspaceId);
+          const eligibleLeads = getEligibleLeadsForDispatch(campaign, leads);
+          const missingCountries = getMissingMarketReviewCountries(campaign, eligibleLeads);
+          if (missingCountries.length > 0) {
+            details.push({
+              campaignId: campaign.id,
+              name: campaign.name,
+              sentCount: 0,
+              processed: 0,
+              error: `Skipped: market review acknowledgement pending (${missingCountries.join(', ')})`
+            });
+            continue;
+          }
+        }
+
         const result = await container.dispatcher.dispatchStep(campaign.id, {
           batchSize: 15,
           respectSchedule: true
@@ -131,7 +146,7 @@ async function handleCronDispatch(req: NextRequest) {
     if (container.deliverabilityGuard) {
       await container.deliverabilityGuard
         .enforceWorkspaceDeliverability()
-        .catch((err) => {
+        .catch(err => {
           console.warn('Cron dispatch DeliverabilityGuard error:', err);
         });
     }

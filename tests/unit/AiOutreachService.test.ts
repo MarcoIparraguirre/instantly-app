@@ -538,9 +538,23 @@ describe('AiOutreachService, AI API Routes & CopilotService', () => {
       expect(activatePrompt.approval?.toolName).toBe('activateCampaign');
       expect(activatePrompt.reply).toContain('¿Confirmas que deseas activar');
 
-      const approved = await copilot.process({
+      const blockedApproval = await copilot.process({
         campaignId: spammyCampaign.id,
         actionApproval: { ...activatePrompt.approval!, status: 'approved' },
+      });
+      expect(blockedApproval.updatedCampaign.status).toBe('draft');
+      expect(blockedApproval.reply).toContain('market-review notice');
+
+      const approved = await copilot.process({
+        campaignId: spammyCampaign.id,
+        actionApproval: {
+          ...activatePrompt.approval!,
+          status: 'approved',
+          parameters: {
+            ...(activatePrompt.approval?.parameters || {}),
+            marketReviewAcknowledged: true,
+          },
+        },
       });
       expect(approved.updatedCampaign.status).toBe('active');
       expect(campaignRepo.saveCampaign).toHaveBeenCalled();

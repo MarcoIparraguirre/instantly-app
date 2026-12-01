@@ -25,6 +25,7 @@ import {
   Layers,
   Sliders,
   RotateCcw,
+  Menu,
 } from 'lucide-react';
 import {
   Workspace,
@@ -51,6 +52,7 @@ interface TopbarProps {
   onUpdateWorkspaces?: (workspaces: Workspace[]) => void;
   openCopilot: () => void;
   onOpenTour?: () => void;
+  onOpenMobileMenu?: () => void;
   onNavigate?: (tab: string, campaignId?: string) => void;
   campaigns?: Campaign[];
 }
@@ -62,6 +64,7 @@ export default function Topbar({
   onUpdateWorkspaces,
   openCopilot,
   onOpenTour,
+  onOpenMobileMenu,
   onNavigate,
   campaigns = [],
 }: TopbarProps) {
@@ -430,19 +433,29 @@ export default function Topbar({
   );
 
   return (
-    <header className="h-14 border-b border-[#DCE3DF] bg-white text-[#14213D] px-3 2xl:px-5 flex items-center justify-between gap-2 shrink-0 select-none z-30 min-w-0">
-      {/* Left Area: Super Admin Console Badge OR Workspace Selector + Search Pill */}
-      <div className="flex items-center gap-2 2xl:gap-3 min-w-0 shrink-0">
+    <header className="h-14 border-b border-[#DCE3DF] bg-white text-[#14213D] px-2 sm:px-3 2xl:px-5 flex items-center justify-between gap-2 shrink-0 select-none z-30 min-w-0">
+      {/* Left Area: Mobile Menu + Super Admin Console Badge OR Workspace Selector + Search Pill */}
+      <div className="flex items-center gap-2 2xl:gap-3 min-w-0">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            aria-label={language === 'es' ? 'Abrir menú de navegación' : 'Open navigation menu'}
+            className="md:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#F4F7F5] border border-[#DCE3DF] text-[#14213D] hover:bg-[#EEF3F0] transition cursor-pointer shrink-0"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+        )}
         {isSuperAdmin ? (
-          <div className="flex items-center gap-2 bg-[#EEF3F0] border border-[#DCE3DF] text-[#14213D] px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0">
+          <div className="flex items-center gap-2 bg-[#EEF3F0] border border-[#DCE3DF] text-[#14213D] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold min-w-0 max-w-[160px] sm:max-w-none">
             <div className="w-5 h-5 rounded-lg bg-[#14213D] text-[#D5ECD4] flex items-center justify-center shrink-0">
               <ShieldCheck className="w-3.5 h-3.5" />
             </div>
-            <div className="text-left">
-              <div className="text-[#14213D] leading-tight font-bold">
+            <div className="text-left min-w-0 truncate">
+              <div className="text-[#14213D] leading-tight font-bold truncate">
                 {language === 'es' ? 'Consola Central Super Admin' : 'Super Admin Central Console'}
               </div>
-              <div className="text-[10px] text-[#5C6F68] font-normal">
+              <div className="hidden sm:block text-[10px] text-[#5C6F68] font-normal truncate">
                 {language === 'es'
                   ? 'Gestión de Agencias y Usuarios'
                   : 'Agencies & User Provisioning'}
@@ -450,12 +463,12 @@ export default function Topbar({
             </div>
           </div>
         ) : (
-        <div ref={workspaceMenuRef} className="relative shrink-0">
+        <div ref={workspaceMenuRef} className="relative min-w-0 max-w-[140px] sm:max-w-none">
           {canSwitchOrManageWorkspaces ? (
             <button
               type="button"
               onClick={() => setIsWorkspaceMenuOpen((prev) => !prev)}
-              className="flex items-center gap-2 bg-[#F4F7F5] hover:bg-[#EEF3F0] text-[#14213D] border border-[#DCE3DF] px-2.5 py-1.5 rounded-lg transition text-xs font-semibold shadow-sm cursor-pointer"
+              className="flex items-center gap-2 bg-[#F4F7F5] hover:bg-[#EEF3F0] text-[#14213D] border border-[#DCE3DF] px-2.5 py-1.5 rounded-lg transition text-xs font-semibold shadow-sm cursor-pointer max-w-full"
             >
               {workspaceBadgeContent}
               <ChevronDown
@@ -465,7 +478,7 @@ export default function Topbar({
               />
             </button>
           ) : (
-            <div className="flex items-center gap-2 bg-[#F4F7F5] text-[#14213D] border border-[#DCE3DF] px-2.5 py-1.5 rounded-lg text-xs font-semibold">
+            <div className="flex items-center gap-2 bg-[#F4F7F5] text-[#14213D] border border-[#DCE3DF] px-2.5 py-1.5 rounded-lg text-xs font-semibold max-w-full">
               {workspaceBadgeContent}
             </div>
           )}
@@ -553,7 +566,7 @@ export default function Topbar({
             setSearchQuery('');
             setSelectedIndex(0);
           }}
-          className="relative w-32 2xl:w-56 cursor-pointer shrink-0"
+          className="hidden sm:block relative w-32 2xl:w-56 cursor-pointer shrink-0"
         >
           <Search className="w-3.5 h-3.5 text-[#D5ECD4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -667,7 +680,7 @@ export default function Topbar({
                 ? 'Abrir Tour Guiado Interactivo (7 Estaciones)'
                 : 'Open Interactive Guided Tour (7 Stations)'
             }
-            className="flex items-center gap-1.5 bg-[#EEF3F0] hover:bg-[#D5ECD4] border border-[#DCE3DF] hover:border-[#C3DAC3] text-[#14213D] text-xs font-semibold px-2.5 py-1.5 rounded-lg transition cursor-pointer shrink-0"
+            className="hidden sm:flex items-center gap-1.5 bg-[#EEF3F0] hover:bg-[#D5ECD4] border border-[#DCE3DF] hover:border-[#C3DAC3] text-[#14213D] text-xs font-semibold px-2.5 py-1.5 rounded-lg transition cursor-pointer shrink-0"
           >
             <Compass className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden 2xl:inline">
@@ -683,10 +696,11 @@ export default function Topbar({
             type="button"
             onClick={openCopilot}
             title="MiSender Copilot IA"
+            aria-label="MiSender Copilot IA"
             className="flex items-center gap-1 bg-[#14213D] hover:bg-[#1E3158] text-white text-xs font-semibold px-2.5 py-1.5 rounded-lg shadow-sm transition cursor-pointer shrink-0"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Copilot</span>
+            <span className="hidden sm:inline">Copilot</span>
           </button>
         )}
 
