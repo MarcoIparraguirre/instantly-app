@@ -939,6 +939,42 @@ describe('Automations Engine, Crons & Public API v1', () => {
       );
       expect(pauseRes.status).toBe(200);
       expect((await pauseRes.json()).campaign.status).toBe('paused');
+
+      // Activation / live dispatch requires market review acknowledgement when unacked leads exist
+      await campaignRepo.saveCampaign(makeCampaign('camp-ws-guard', 'ws-camp-1', 'draft'));
+      await leadRepo.addLeads([
+        {
+          ...makeLead('lead-guard-1', 'camp-ws-guard', 'guard@company.io', 'ws-camp-1'),
+          status: 'pending',
+          processingContext: { countryCode: 'BR' }
+        }
+      ]);
+
+      const unackedActivate = await postV1Campaigns(
+        new NextRequest('http://localhost:3000/api/v1/campaigns?workspaceId=ws-camp-1', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'activate', campaignId: 'camp-ws-guard' })
+        })
+      );
+      expect(unackedActivate.status).toBe(428);
+      const unackedData = await unackedActivate.json();
+      expect(unackedData.code).toBe('MARKET_REVIEW_REQUIRED');
+      expect(unackedData.pendingCountries).toEqual(['BR']);
+
+      const ackedActivate = await postV1Campaigns(
+        new NextRequest('http://localhost:3000/api/v1/campaigns?workspaceId=ws-camp-1', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'activate',
+            campaignId: 'camp-ws-guard',
+            marketReviewAcknowledged: true
+          })
+        })
+      );
+      expect(ackedActivate.status).toBe(200);
+      expect((await ackedActivate.json()).campaign.status).toBe('active');
     });
   });
 });

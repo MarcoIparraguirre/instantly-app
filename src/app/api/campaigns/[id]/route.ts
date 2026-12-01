@@ -1,5 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
+import { Campaign } from '@/types';
+import {
+  applyMarketReviewAckToOptions,
+  getEligibleLeadsForDispatch,
+  getMissingMarketReviewCountries
+} from '@/core/services/MarketReviewGuard';
+
+function getExplicitWorkspaceId(req: NextRequest, bodyWorkspaceId?: unknown): string | undefined {
+  const { searchParams } = new URL(req.url);
+  const queryWs = searchParams.get('workspaceId')?.trim();
+  if (queryWs) return queryWs;
+  if (typeof bodyWorkspaceId === 'string' && bodyWorkspaceId.trim()) {
+    return bodyWorkspaceId.trim();
+  }
+  const headerWs = req.headers.get('x-workspace-id')?.trim();
+  return headerWs || undefined;
+}
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -7,40 +24,99 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!campaign) {
     return NextResponse.json({ error: 'Campaign not found' }, { status: 404 });
   }
+
+  const requestedWs = getExplicitWorkspaceId(req);
+  if (requestedWs && campaign.workspaceId && campaign.workspaceId !== requestedWs) {
+    return NextResponse.json({ error: 'Campaign not found in workspace' }, { status: 404 });
+  }
+
   return NextResponse.json(campaign);
 }
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const body = await req.json();
+    const body = (await req.json()) as Record<string, unknown>;
     const existing = await container.campaignRepo.getCampaignById(id);
     if (!existing) {
       return NextResponse.json({ error: 'Campaign not found' }, { status: 404 });
     }
 
-    const updated = {
+    const requestedWs = getExplicitWorkspaceId(req, body.workspaceId);
+    if (requestedWs && existing.workspaceId && existing.workspaceId !== requestedWs) {
+      return NextResponse.json(
+        { error: 'Forbidden: Campaign does not belong to the requested workspace' },
+        { status: 403 }
+      );
+    }
+
+    const marketReviewAcknowledged = body.marketReviewAcknowledged === true;
+    const cleanBody = { ...body };
+    delete cleanBody.marketReviewAcknowledged;
+
+    const updated: Campaign = {
       ...existing,
-      ...body,
+      ...(cleanBody as Partial<Campaign>),
       id,
+      workspaceId: existing.workspaceId || requestedWs || 'ws-primary',
       updatedAt: new Date().toISOString()
     };
 
+    if (updated.status === 'active' && typeof container.leadRepo?.getLeads === 'function') {
+      const leads = await container.leadRepo.getLeads(id, updated.workspaceId);
+      const eligibleLeads = getEligibleLeadsForDispatch(updated, leads);
+      const missingCountries = getMissingMarketReviewCountries(updated, eligibleLeads);
+
+      if (missingCountries.length > 0) {
+        if (marketReviewAcknowledged) {
+          const actorEmail = req.headers.get('x-user-email')?.trim() || undefined;
+          updated.options = applyMarketReviewAckToOptions(updated, missingCountries, actorEmail);
+        } else {
+          return NextResponse.json(
+            {
+              error: 'Market review confirmation required before activating campaign.',
+              code: 'MARKET_REVIEW_REQUIRED',
+              pendingCountries: missingCountries
+            },
+            { status: 428 }
+          );
+        }
+      }
+    }
+
     await container.campaignRepo.saveCampaign(updated);
     return NextResponse.json(updated);
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Failed to update campaign' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to update campaign' },
+      { status: 500 }
+    );
   }
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    if (typeof (container.campaignRepo as any).deleteCampaign === 'function') {
-      await (container.campaignRepo as any).deleteCampaign(id);
+    const existing = await container.campaignRepo.getCampaignById(id);
+    if (!existing) {
+      return NextResponse.json({ error: 'Campaign not found' }, { status: 404 });
+    }
+    const requestedWs = getExplicitWorkspaceId(req);
+    if (requestedWs && existing.workspaceId && existing.workspaceId !== requestedWs) {
+      return NextResponse.json(
+        { error: 'Forbidden: Campaign does not belong to the requested workspace' },
+        { status: 403 }
+      );
+    }
+
+    if (typeof container.campaignRepo.deleteCampaign === 'function') {
+      await container.campaignRepo.deleteCampaign(id);
     }
     return NextResponse.json({ success: true, id });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Failed to delete campaign' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to delete campaign' },
+      { status: 500 }
+    );
   }
 }

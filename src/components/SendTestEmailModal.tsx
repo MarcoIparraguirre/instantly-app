@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Mail, Send, X, CheckCircle2, AlertTriangle, RefreshCw } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAdminProfile } from '@/context/AdminProfileContext';
+import { useAuth } from '@/context/AuthContext';
 
 interface SendTestEmailModalProps {
   isOpen: boolean;
@@ -25,6 +26,7 @@ export default function SendTestEmailModal({
 }: SendTestEmailModalProps) {
   const { language } = useLanguage();
   const { profile } = useAdminProfile();
+  const { currentWorkspace } = useAuth();
   const isEs = language === 'es';
 
   const [targetEmail, setTargetEmail] = useState(profile.email || 'marcos@vectrasystems.com.ar');
@@ -59,14 +61,18 @@ export default function SendTestEmailModal({
     setResult(null);
 
     try {
-      const res = await fetch(`/api/campaigns/${campaignId}/test-email`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          toEmail: cleanedEmail,
-          firstName: recipientName.trim(),
-        }),
-      });
+      const res = await fetch(
+        `/api/campaigns/${campaignId}/test-email?workspaceId=${encodeURIComponent(currentWorkspace.id)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: currentWorkspace.id,
+            toEmail: cleanedEmail,
+            firstName: recipientName.trim(),
+          }),
+        }
+      );
 
       const data = await res.json();
       if (res.ok && data.success) {

@@ -92,6 +92,9 @@ const { mockState, mockSupabase, mockContainer } = vi.hoisted(() => {
     campaignRepo: {
       getCampaigns: vi.fn(),
     },
+    leadRepo: {
+      getLeads: vi.fn(),
+    },
     dispatcher: {
       dispatchStep: vi.fn(),
     },
@@ -917,10 +920,35 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       process.env.CRON_SECRET = 'super-cron-secret';
 
       mockContainer.campaignRepo.getCampaigns.mockResolvedValue([
-        { id: 'c-active-1', name: 'Active 1', status: 'active' },
-        { id: 'c-draft-1', name: 'Draft 1', status: 'draft' },
-        { id: 'c-active-2', name: 'Active 2', status: 'active' },
+        {
+          id: 'c-active-1',
+          name: 'Active 1',
+          status: 'active',
+          steps: [],
+          options: {
+            marketReviewAck: {
+              acknowledgedAt: '2026-12-01T00:00:00.000Z',
+              countries: ['AR'],
+              reviewStatusDate: '2026-12-01',
+            },
+          },
+        },
+        { id: 'c-draft-1', name: 'Draft 1', status: 'draft', steps: [] },
+        {
+          id: 'c-active-2',
+          name: 'Active 2',
+          status: 'active',
+          steps: [],
+          options: {
+            marketReviewAck: {
+              acknowledgedAt: '2026-12-01T00:00:00.000Z',
+              countries: ['AR'],
+              reviewStatusDate: '2026-12-01',
+            },
+          },
+        },
       ]);
+      mockContainer.leadRepo.getLeads.mockResolvedValue([]);
       mockContainer.dispatcher.dispatchStep
         .mockResolvedValueOnce({ sentCount: 4, processed: 5, outsideScheduleWindow: false, remainingPending: 10 })
         .mockResolvedValueOnce({ sentCount: 2, processed: 2, outsideScheduleWindow: false, remainingPending: 0 });
@@ -945,13 +973,49 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
         respectSchedule: true,
       });
 
-      // Manual trigger works on staging when MISENDER_API_KEY is not set
+      // x-manual-trigger without CRON_SECRET credentials must be rejected with 401
       const manualReq = new NextRequest('http://localhost:3000/api/cron/dispatch', {
         method: 'POST',
         headers: { 'x-manual-trigger': 'true' },
       });
       const manualRes = await postCronDispatch(manualReq);
-      expect(manualRes.status).toBe(200);
+      expect(manualRes.status).toBe(401);
+
+      // Authenticated POST succeeds
+      const authPostReq = new NextRequest('http://localhost:3000/api/cron/dispatch', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer super-cron-secret' },
+      });
+      mockContainer.dispatcher.dispatchStep
+        .mockResolvedValueOnce({ sentCount: 1, processed: 1, outsideScheduleWindow: false, remainingPending: 0 })
+        .mockResolvedValueOnce({ sentCount: 1, processed: 1, outsideScheduleWindow: false, remainingPending: 0 });
+      const authPostRes = await postCronDispatch(authPostReq);
+      expect(authPostRes.status).toBe(200);
+
+      // Active campaign with unacknowledged pending leads is skipped instead of dispatched
+      mockContainer.dispatcher.dispatchStep.mockClear();
+      mockContainer.campaignRepo.getCampaigns.mockResolvedValue([
+        { id: 'c-unacked', name: 'Unacked Active', status: 'active', steps: [] },
+      ]);
+      mockContainer.leadRepo.getLeads.mockResolvedValue([
+        {
+          id: 'l-pending',
+          campaignId: 'c-unacked',
+          email: 'lead@example.com',
+          status: 'pending',
+          currentStep: 1,
+          processingContext: { countryCode: 'MX' },
+        },
+      ]);
+      const skippedRes = await getCronDispatch(
+        new NextRequest('http://localhost:3000/api/cron/dispatch', {
+          headers: { Authorization: 'Bearer super-cron-secret' },
+        })
+      );
+      const skippedData = await skippedRes.json();
+      expect(skippedRes.status).toBe(200);
+      expect(mockContainer.dispatcher.dispatchStep).not.toHaveBeenCalled();
+      expect(skippedData.details[0].error).toContain('market review acknowledgement pending (MX)');
     });
 
     it('runs warmup round and resets daily counters when resetDaily=true', async () => {

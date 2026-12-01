@@ -29,7 +29,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
 import LeadImportModal from '../LeadImportModal';
 import SendTestEmailModal from '../SendTestEmailModal';
-import { getMarketReviewWarning } from '../MarketReviewNotice';
+import { buildMarketReviewConfirmOptions } from '../MarketReviewNotice';
+import { applyMarketReviewAckToOptions } from '@/core/services/MarketReviewGuard';
 
 interface SimpleCampaignViewProps {
   campaign: Campaign;
@@ -46,10 +47,12 @@ interface DispatchLogItem {
 
 interface DispatchResultState {
   error?: string;
+  suppressedNotice?: string;
   campaignId?: string;
   totalPending?: number;
   processed?: number;
   sentCount?: number;
+  suppressedCount?: number;
   logs?: DispatchLogItem[];
 }
 
@@ -83,6 +86,13 @@ export default function SimpleCampaignView({
   const campaignRef = useRef(campaign);
   const onUpdateCampaignRef = useRef(onUpdateCampaign);
   const isReadOnlyRef = useRef(isReadOnly);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     campaignRef.current = campaign;
@@ -131,29 +141,49 @@ export default function SimpleCampaignView({
     };
   }, [campaign.id, currentWorkspace.id]);
 
-  const saveToServer = async (updated: Campaign) => {
-    if (isReadOnly) return;
+  const saveToServer = async (
+    updated: Campaign,
+    extraBody?: { marketReviewAcknowledged?: boolean }
+  ): Promise<boolean> => {
+    if (isReadOnly) return false;
     try {
-      const res = await fetch(`/api/campaigns/${updated.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...updated,
-          workspaceId: updated.workspaceId || currentWorkspace.id,
-        }),
-      });
+      const res = await fetch(
+        `/api/campaigns/${updated.id}?workspaceId=${encodeURIComponent(updated.workspaceId || currentWorkspace.id)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...updated,
+            workspaceId: updated.workspaceId || currentWorkspace.id,
+            ...(extraBody || {}),
+          }),
+        }
+      );
       if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
         showToast({
           title: isEs ? 'Error al guardar campaña' : 'Failed to save campaign',
+          description: errData?.error,
           variant: 'error',
         });
+        return false;
       }
+      return true;
     } catch {
       showToast({
         title: isEs ? 'Error de red al guardar' : 'Network error while saving',
         variant: 'error',
       });
+      return false;
     }
+  };
+
+  const scheduleSaveToServer = (updated: Campaign) => {
+    if (isReadOnly) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      void saveToServer(updated);
+    }, 500);
   };
 
   const handleToggleAccount = (accountId: string) => {
@@ -255,7 +285,7 @@ export default function SimpleCampaignView({
 
     const updated = { ...campaign, steps: newSteps };
     onUpdateCampaign(updated);
-    saveToServer(updated);
+    scheduleSaveToServer(updated);
   };
 
   const handleUpdateContent = (updates: { subject?: string; body?: string }) => {
@@ -278,7 +308,7 @@ export default function SimpleCampaignView({
 
     const updated = { ...campaign, steps: newSteps };
     onUpdateCampaign(updated);
-    saveToServer(updated);
+    scheduleSaveToServer(updated);
   };
 
   const handleInsertVariable = (varName: string, targetField?: 'subject' | 'body') => {
@@ -322,9 +352,28 @@ export default function SimpleCampaignView({
   const handleToggleStatus = async () => {
     if (isReadOnly) return;
     const nextStatus: Campaign['status'] = campaign.status === 'active' ? 'paused' : 'active';
-    const updated: Campaign = { ...campaign, status: nextStatus };
+    let nextOptions = campaign.options;
+    let acknowledged = false;
+
+    if (nextStatus === 'active') {
+      const { eligibleLeads, countryCodes, confirmOptions } =
+        buildMarketReviewConfirmOptions(campaign, leads, isEs, 'activate');
+      if (eligibleLeads.length > 0) {
+        const confirmed = await confirm(confirmOptions);
+        if (!confirmed) return;
+        acknowledged = true;
+        nextOptions = applyMarketReviewAckToOptions(campaign, countryCodes, user?.email);
+      }
+    }
+
+    const updated: Campaign = {
+      ...campaign,
+      status: nextStatus,
+      ...(nextOptions ? { options: nextOptions } : {}),
+    };
+    const ok = await saveToServer(updated, { marketReviewAcknowledged: acknowledged });
+    if (!ok) return;
     onUpdateCampaign(updated);
-    await saveToServer(updated);
     showToast({
       title:
         nextStatus === 'active'
@@ -342,7 +391,7 @@ export default function SimpleCampaignView({
     if (isReadOnly) return;
     const updated = { ...campaign, name: newName.trim() || campaign.name };
     onUpdateCampaign(updated);
-    saveToServer(updated);
+    scheduleSaveToServer(updated);
   };
 
   const handleCleanSpamWithAi = () => {
@@ -357,43 +406,58 @@ export default function SimpleCampaignView({
     });
   };
 
-  const confirmMarketReview = async () => {
-    const pendingLeads = campaignLeads.filter((lead) => lead.status === 'pending');
-    if (pendingLeads.length === 0) return true;
-
-    return confirm({
-      title: isEs ? 'Revisión del mercado pendiente' : 'Market review pending',
-      description: getMarketReviewWarning(
-        pendingLeads.map((lead) => lead.processingContext?.countryCode || 'UNKNOWN'),
-        isEs
-      ),
-      confirmLabel: isEs ? 'Continuar al envío' : 'Continue to send',
-      cancelLabel: isEs ? 'Revisar primero' : 'Review first',
-    });
-  };
-
   const handleRunCampaign = async (simulationOnly: boolean = false) => {
     if (isReadOnly) return;
-    if (!simulationOnly && !(await confirmMarketReview())) return;
+    let acknowledged = false;
+    let ackedCountries: string[] = [];
+
+    if (!simulationOnly) {
+      const { eligibleLeads, countryCodes, confirmOptions } =
+        buildMarketReviewConfirmOptions(campaign, leads, isEs, 'send');
+      if (eligibleLeads.length > 0) {
+        const confirmed = await confirm(confirmOptions);
+        if (!confirmed) return;
+        acknowledged = true;
+        ackedCountries = countryCodes;
+      }
+    }
+
     setIsSending(true);
     setDispatchResult(null);
     const pendingTotal = campaignLeads.filter((l) => l.status === 'pending').length;
     setSendProgress({ sent: 0, total: pendingTotal });
 
     try {
+      if (acknowledged) {
+        const ackedCampaign: Campaign = {
+          ...campaign,
+          options: applyMarketReviewAckToOptions(campaign, ackedCountries, user?.email),
+        };
+        onUpdateCampaign(ackedCampaign);
+      }
+
       const batchSize = simulationOnly ? 50 : 5;
       let cumulativeSent = 0;
       let cumulativeProcessed = 0;
+      let cumulativeSuppressed = 0;
       const allLogs: DispatchLogItem[] = [];
       let safetyIterations = 0;
 
       while (safetyIterations < 200) {
         safetyIterations++;
-        const res = await fetch(`/api/campaigns/${campaign.id}/send`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ simulationOnly, batchSize }),
-        });
+        const res = await fetch(
+          `/api/campaigns/${campaign.id}/send?workspaceId=${encodeURIComponent(campaign.workspaceId || currentWorkspace.id)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              workspaceId: campaign.workspaceId || currentWorkspace.id,
+              simulationOnly,
+              batchSize,
+              marketReviewAcknowledged: acknowledged,
+            }),
+          }
+        );
         const data = await res.json();
 
         if (!res.ok || data.error) {
@@ -409,6 +473,7 @@ export default function SimpleCampaignView({
 
         cumulativeSent += data.sentCount || 0;
         cumulativeProcessed += data.processed || 0;
+        cumulativeSuppressed += data.suppressedCount || 0;
         if (Array.isArray(data.logs)) {
           allLogs.push(...data.logs);
         }
@@ -417,13 +482,35 @@ export default function SimpleCampaignView({
         setSendProgress({ sent: cumulativeSent, total: totalTarget });
 
         if (!data.remainingPending || data.remainingPending <= 0 || data.sentCount === 0) {
-          const firstErrorLog = allLogs.find((l) => l.status === 'error');
-          if (cumulativeSent === 0 && firstErrorLog?.error) {
-            setDispatchResult({ error: `Fallo SMTP: ${firstErrorLog.error}` });
+          const firstSmtpError = allLogs.find((l) => l.status === 'error');
+          const suppressedCount =
+            cumulativeSuppressed || allLogs.filter((l) => l.status === 'suppressed').length;
+
+          if (cumulativeSent === 0 && firstSmtpError?.error) {
+            setDispatchResult({
+              error: `Fallo SMTP: ${firstSmtpError.error}`,
+              suppressedCount,
+            });
             showToast({
               title: isEs ? 'Fallo SMTP' : 'SMTP failure',
-              description: firstErrorLog.error,
+              description: firstSmtpError.error,
               variant: 'error',
+            });
+          } else if (cumulativeSent === 0 && suppressedCount > 0) {
+            const msg = isEs
+              ? `${suppressedCount} contacto(s) omitido(s) por lista global de exclusión. No se enviaron correos.`
+              : `${suppressedCount} contact(s) skipped due to global suppression list. No emails were sent.`;
+            setDispatchResult({
+              suppressedNotice: msg,
+              suppressedCount,
+              processed: cumulativeProcessed,
+              sentCount: 0,
+              logs: allLogs,
+            });
+            showToast({
+              title: isEs ? 'Contactos excluidos' : 'Contacts suppressed',
+              description: msg,
+              variant: 'info',
             });
           } else {
             setDispatchResult({
@@ -431,6 +518,7 @@ export default function SimpleCampaignView({
               totalPending: pendingTotal,
               processed: cumulativeProcessed,
               sentCount: cumulativeSent,
+              suppressedCount,
               logs: allLogs,
             });
             showToast({
@@ -451,7 +539,9 @@ export default function SimpleCampaignView({
         }
       }
 
-      const refreshed = await fetch(`/api/campaigns/${campaign.id}`).then((r) => r.json());
+      const refreshed = await fetch(
+        `/api/campaigns/${campaign.id}?workspaceId=${encodeURIComponent(campaign.workspaceId || currentWorkspace.id)}`
+      ).then((r) => r.json());
       if (refreshed && refreshed.id) {
         onUpdateCampaign(refreshed);
       }
@@ -875,7 +965,9 @@ export default function SimpleCampaignView({
             {totalSpam.length === 0 ? (
               <div className="flex items-center gap-1.5 text-xs text-[#14213D] bg-[#D5ECD4] border border-[#C3DAC3] px-3 py-1 rounded-lg font-medium">
                 <CheckCircle2 className="w-4 h-4 text-[#14213D]" />
-                <span>{isEs ? 'Mensaje Seguro (Llega a Inbox)' : 'Spam-Safe (100% Inbox)'}</span>
+                <span>
+                  {isEs ? 'Sin palabras de riesgo detectadas' : 'No trigger words detected'}
+                </span>
               </div>
             ) : (
               <button
@@ -885,7 +977,9 @@ export default function SimpleCampaignView({
                 className="flex items-center gap-1.5 text-xs text-rose-700 bg-rose-50 border border-rose-200 px-3 py-1 rounded-lg font-medium hover:bg-rose-100 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <AlertTriangle className="w-4 h-4 text-rose-600" />
-                <span>{isEs ? 'Limpiar con IA (Evitar Spam)' : 'Auto-Clean with AI'}</span>
+                <span>
+                  {isEs ? 'Reemplazar palabras de riesgo' : 'Replace trigger words'}
+                </span>
               </button>
             )}
           </div>
@@ -1085,14 +1179,15 @@ export default function SimpleCampaignView({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="bg-[#F4F7F5] p-3 rounded-xl border border-[#DCE3DF] space-y-1">
               <div className="text-[10px] text-[#5C6F68] font-semibold uppercase">
-                {isEs ? 'Horario de Oficina' : 'Business Hours'}
+                {isEs ? 'Ventana Horaria Configurada' : 'Configured Send Window'}
               </div>
               <div className="text-[#14213D] font-medium font-mono tabular-nums">
-                09:00 - 17:30 (Lun–Vie)
+                {campaign.schedule?.timing?.from || '09:00'} -{' '}
+                {campaign.schedule?.timing?.to || '17:00'}
               </div>
               <div className="text-[10px] text-[#5C6F68] flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-700" />
-                <span>{isEs ? 'Optimizado para apertura' : 'Optimized for opens'}</span>
+                <span>{campaign.schedule?.timezone || 'UTC'}</span>
               </div>
             </div>
 
@@ -1100,23 +1195,50 @@ export default function SimpleCampaignView({
               <div className="text-[10px] text-[#5C6F68] font-semibold uppercase">
                 {isEs ? 'Pausa si Responde' : 'Auto-Stop on Reply'}
               </div>
-              <div className="text-[#14213D] font-medium font-mono tabular-nums">100%</div>
+              <div className="text-[#14213D] font-medium font-mono tabular-nums">
+                {campaign.options?.stopOnReply !== false
+                  ? isEs
+                    ? 'Activo'
+                    : 'Enabled'
+                  : isEs
+                    ? 'Desactivado'
+                    : 'Disabled'}
+              </div>
               <div className="text-[10px] text-[#5C6F68] flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-700" />
-                <span>{isEs ? 'No molesta a quien ya contestó' : 'Stops on prospect reply'}</span>
+                <span>
+                  {isEs
+                    ? 'Evita seguimiento tras respuesta'
+                    : 'Stops sequence on reply'}
+                </span>
               </div>
             </div>
 
             <div className="bg-[#F4F7F5] p-3 rounded-xl border border-[#DCE3DF] space-y-1">
               <div className="text-[10px] text-[#5C6F68] font-semibold uppercase">
-                {isEs ? 'Límite Seguro Diario' : 'Safe Daily Volume'}
+                {isEs ? 'Límite Diario de Casillas' : 'Mailbox Daily Limit'}
               </div>
               <div className="text-[#14213D] font-medium font-mono tabular-nums">
-                50 {isEs ? 'correos / día' : 'emails / day'}
+                {(() => {
+                  const selectedAccounts = accounts.filter((a) =>
+                    (campaign.senderAccountIds || []).includes(a.id)
+                  );
+                  const totalDaily = selectedAccounts.reduce(
+                    (sum, a) => sum + (a.dailyLimit || 50),
+                    0
+                  );
+                  const limit =
+                    totalDaily > 0 ? totalDaily : campaign.schedule?.dailyLimit || 50;
+                  return `${limit} ${isEs ? 'correos / día' : 'emails / day'}`;
+                })()}
               </div>
               <div className="text-[10px] text-[#5C6F68] flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-700" />
-                <span>{isEs ? 'Protege tu dominio de spam' : 'Protects domain reputation'}</span>
+                <span>
+                  {isEs
+                    ? 'Según casillas seleccionadas'
+                    : 'Based on selected mailboxes'}
+                </span>
               </div>
             </div>
           </div>
@@ -1232,6 +1354,23 @@ export default function SimpleCampaignView({
               </div>
               <p className="text-xs text-rose-700 leading-relaxed">{dispatchResult.error}</p>
             </div>
+          ) : dispatchResult.suppressedNotice ? (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 space-y-2 animate-in fade-in">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 font-bold text-amber-900 text-xs">
+                  <AlertTriangle className="w-4 h-4 text-amber-700" />
+                  <span>{isEs ? 'Envío omitido por exclusión' : 'Dispatch skipped (suppression)'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDispatchResult(null)}
+                  className="text-amber-700 hover:text-amber-900 p-1 rounded-lg transition cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-amber-900 leading-relaxed">{dispatchResult.suppressedNotice}</p>
+            </div>
           ) : (
             <div className="bg-white border border-[#C3DAC3] shadow-sm rounded-xl p-5 space-y-3 animate-in fade-in">
               <div className="flex items-center justify-between">
@@ -1250,7 +1389,7 @@ export default function SimpleCampaignView({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                 <div className="bg-[#F4F7F5] border border-[#DCE3DF] p-3 rounded-xl">
                   <span className="text-[#5C6F68] text-[10px] uppercase font-semibold">
                     {isEs ? 'Emails Enviados' : 'Emails Sent'}
@@ -1260,6 +1399,14 @@ export default function SimpleCampaignView({
                   </div>
                 </div>
                 <div className="bg-[#F4F7F5] border border-[#DCE3DF] p-3 rounded-xl">
+                  <span className="text-[#5C6F68] text-[10px] uppercase font-semibold">
+                    {isEs ? 'Omitidos (Exclusión)' : 'Skipped (Suppressed)'}
+                  </span>
+                  <div className="text-lg font-bold text-[#14213D] mt-0.5 font-mono tabular-nums">
+                    {dispatchResult.suppressedCount || 0}
+                  </div>
+                </div>
+                <div className="bg-[#F4F7F5] border border-[#DCE3DF] p-3 rounded-xl col-span-2 sm:col-span-1">
                   <span className="text-[#5C6F68] text-[10px] uppercase font-semibold">
                     {isEs ? 'Modo' : 'Mode'}
                   </span>

@@ -3,6 +3,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { container } from '@/core/container';
 import { Lead } from '@/types';
 import { checkLeadQuota } from '@/core/services/WorkspaceQuotaService';
+import { buildBlocklistMatcher } from '@/core/security/suppression';
+import { parseProcessingContext } from '@/core/services/LeadContextValidator';
 
 const EMAIL_REGEX =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -66,6 +68,12 @@ export async function POST(req: NextRequest) {
         ? (body as Record<string, unknown>)
         : null;
 
+    const batchContextParsed = parseProcessingContext(bodyObj?.processingContext);
+    if (batchContextParsed.error) {
+      return NextResponse.json({ error: batchContextParsed.error }, { status: 400 });
+    }
+    const batchProcessingContext = batchContextParsed.context || {};
+
     const rawItems: unknown[] = Array.isArray(body)
       ? body
       : bodyObj && Array.isArray(bodyObj.leads)
@@ -86,6 +94,12 @@ export async function POST(req: NextRequest) {
       searchParams.get('campaignId')?.trim() ||
       'campaign-1';
 
+    const blocklistItems =
+      typeof container.blocklistRepo?.getBlocklist === 'function'
+        ? await container.blocklistRepo.getBlocklist()
+        : [];
+    const isSuppressed = buildBlocklistMatcher(blocklistItems);
+
     const existingLeads = await container.leadRepo.getLeads(undefined, workspaceId);
     const existingKeys = new Set<string>(
       existingLeads.map(
@@ -95,6 +109,7 @@ export async function POST(req: NextRequest) {
 
     const leadsToAdd: Lead[] = [];
     const duplicates: string[] = [];
+    const suppressed: string[] = [];
     const invalid: { email: string; reason: string }[] = [];
 
     for (const rawItem of rawItems) {
@@ -109,6 +124,16 @@ export async function POST(req: NextRequest) {
       if (!rawEmail || !EMAIL_REGEX.test(rawEmail)) {
         invalid.push({ email: rawEmail, reason: 'Invalid email address format' });
         continue;
+      }
+
+      if (isSuppressed(rawEmail)) {
+        suppressed.push(rawEmail);
+        continue;
+      }
+
+      const itemContextParsed = parseProcessingContext(item.processingContext);
+      if (itemContextParsed.error) {
+        return NextResponse.json({ error: itemContextParsed.error }, { status: 400 });
       }
 
       const targetCampaignId =
@@ -129,6 +154,11 @@ export async function POST(req: NextRequest) {
           ? item.workspaceId.trim()
           : workspaceId;
 
+      const mergedProcessingContext = {
+        ...batchProcessingContext,
+        ...(itemContextParsed.context || {})
+      };
+
       const newLead: Lead = {
         id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : uuidv4(),
         workspaceId: leadWorkspaceId,
@@ -143,6 +173,9 @@ export async function POST(req: NextRequest) {
           item.customVariables && typeof item.customVariables === 'object'
             ? (item.customVariables as Record<string, string>)
             : {},
+        ...(Object.keys(mergedProcessingContext).length > 0
+          ? { processingContext: mergedProcessingContext }
+          : {}),
         status: 'pending',
         currentStep: 1
       };
@@ -150,7 +183,7 @@ export async function POST(req: NextRequest) {
       leadsToAdd.push(newLead);
     }
 
-    if (leadsToAdd.length === 0 && duplicates.length === 0 && invalid.length > 0) {
+    if (leadsToAdd.length === 0 && duplicates.length === 0 && suppressed.length === 0 && invalid.length > 0) {
       return NextResponse.json(
         {
           error: 'No valid leads provided',
@@ -182,9 +215,11 @@ export async function POST(req: NextRequest) {
         workspaceId,
         addedCount: leadsToAdd.length,
         skippedDuplicates: duplicates.length,
+        skippedSuppressed: suppressed.length,
         invalidCount: invalid.length,
         leads: leadsToAdd,
         duplicates,
+        suppressed,
         invalid
       },
       { status: leadsToAdd.length > 0 ? 201 : 200 }

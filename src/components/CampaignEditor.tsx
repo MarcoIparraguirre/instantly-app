@@ -20,7 +20,8 @@ import { v4 as uuidv4 } from 'uuid';
 import LeadImportModal from './LeadImportModal';
 import SendTestEmailModal from './SendTestEmailModal';
 import EditLeadModal from './EditLeadModal';
-import { getMarketReviewWarning } from './MarketReviewNotice';
+import { buildMarketReviewConfirmOptions } from './MarketReviewNotice';
+import { applyMarketReviewAckToOptions } from '@/core/services/MarketReviewGuard';
 
 interface CampaignEditorProps {
   campaign: Campaign;
@@ -37,11 +38,13 @@ interface DispatchLogItem {
 
 interface DispatchResultState {
   scheduledNotice?: string;
+  suppressedNotice?: string;
   error?: string;
   campaignId?: string;
   totalPending?: number;
   processed?: number;
   sentCount?: number;
+  suppressedCount?: number;
   logs?: DispatchLogItem[];
 }
 
@@ -120,7 +123,7 @@ export default function CampaignEditor({
               const autoSelected = [data[0].id];
               const updated = { ...currentCampaign, senderAccountIds: autoSelected };
               onUpdateCampaignRef.current(updated);
-              fetch(`/api/campaigns/${updated.id}`, {
+              fetch(`/api/campaigns/${updated.id}?workspaceId=${encodeURIComponent(updated.workspaceId || currentWorkspace.id)}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -233,9 +236,12 @@ export default function CampaignEditor({
     if (!confirmed) return;
 
     try {
-      const res = await fetch(`/api/leads?campaignId=${encodeURIComponent(campaign.id)}`, {
-        method: 'DELETE'
-      });
+      const res = await fetch(
+        `/api/leads?campaignId=${encodeURIComponent(campaign.id)}&workspaceId=${encodeURIComponent(currentWorkspace.id)}`,
+        {
+          method: 'DELETE'
+        }
+      );
       if (!res.ok) throw new Error('Failed to clear leads');
       if (onRefreshLeads) onRefreshLeads();
       showToast({
@@ -250,16 +256,31 @@ export default function CampaignEditor({
     }
   };
 
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
+
   const saveToServer = async (updated: Campaign) => {
     if (isReadOnly) return;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     setSaveStatus('saving');
     try {
-      const res = await fetch(`/api/campaigns/${updated.id}`, {
+      const wsId = updated.workspaceId || currentWorkspace.id;
+      const res = await fetch(`/api/campaigns/${updated.id}?workspaceId=${encodeURIComponent(wsId)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...updated,
-          workspaceId: updated.workspaceId || currentWorkspace.id
+          workspaceId: wsId
         })
       });
       if (res.ok) {
@@ -281,6 +302,17 @@ export default function CampaignEditor({
     }
   };
 
+  const scheduleSaveToServer = (updated: Campaign) => {
+    if (isReadOnly) return;
+    setSaveStatus('saving');
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(() => {
+      void saveToServer(updated);
+    }, 500);
+  };
+
   const handleUpdateActiveVariant = (updates: Partial<StepVariant>) => {
     if (isReadOnly) return;
     if (!activeStep || !activeVariant) return;
@@ -297,7 +329,7 @@ export default function CampaignEditor({
 
     const updated = { ...campaign, steps: newSteps };
     onUpdateCampaign(updated);
-    saveToServer(updated);
+    scheduleSaveToServer(updated);
   };
 
   const handleUpdateWaitDays = (days: number) => {
@@ -431,29 +463,34 @@ export default function CampaignEditor({
     setPreviewSpintaxModal(true);
   };
 
-  const confirmMarketReview = async () => {
-    const pendingLeads = campaignLeads.filter((lead) => lead.status === 'pending');
-    if (pendingLeads.length === 0) return true;
-
-    return confirm({
-      title: isEs ? 'Revisión del mercado pendiente' : 'Market review pending',
-      description: getMarketReviewWarning(
-        pendingLeads.map((lead) => lead.processingContext?.countryCode || 'UNKNOWN'),
-        isEs
-      ),
-      confirmLabel: isEs ? 'Continuar al envío' : 'Continue to send',
-      cancelLabel: isEs ? 'Revisar primero' : 'Review first',
-    });
+  const confirmMarketReview = async (mode: 'activate' | 'send' = 'send'): Promise<string[] | null> => {
+    const { eligibleLeads, countryCodes, confirmOptions } = buildMarketReviewConfirmOptions(
+      campaign,
+      leads,
+      isEs,
+      mode
+    );
+    if (eligibleLeads.length === 0) return [];
+    const confirmed = await confirm(confirmOptions);
+    return confirmed ? countryCodes : null;
   };
 
   const toggleCampaignStatus = async () => {
     if (isReadOnly) return;
     const nextStatus: Campaign['status'] = campaign.status === 'active' ? 'paused' : 'active';
-    const marketReviewConfirmed =
-      nextStatus !== 'active' || (await confirmMarketReview());
-    if (!marketReviewConfirmed) return;
+    let updated: Campaign = { ...campaign, status: nextStatus };
 
-    const updated: Campaign = { ...campaign, status: nextStatus };
+    if (nextStatus === 'active') {
+      const ackCountries = await confirmMarketReview('activate');
+      if (ackCountries === null) return;
+      if (ackCountries.length > 0) {
+        updated = {
+          ...updated,
+          options: applyMarketReviewAckToOptions(updated, ackCountries, user?.email)
+        };
+      }
+    }
+
     onUpdateCampaign(updated);
     await saveToServer(updated);
     showToast({
@@ -480,7 +517,10 @@ export default function CampaignEditor({
     marketReviewConfirmed: boolean = false
   ) => {
     if (isReadOnly) return;
-    if (!simulationOnly && !marketReviewConfirmed && !(await confirmMarketReview())) return;
+    if (!simulationOnly && !marketReviewConfirmed) {
+      const ackCountries = await confirmMarketReview('send');
+      if (ackCountries === null) return;
+    }
     setIsSending(true);
     setDispatchResult(null);
     const pendingTotal = campaignLeads.filter(l => l.status === 'pending').length;
@@ -490,16 +530,29 @@ export default function CampaignEditor({
       const batchSize = simulationOnly ? 50 : 5;
       let cumulativeSent = 0;
       let cumulativeProcessed = 0;
+      let cumulativeSuppressed = 0;
       const allLogs: DispatchLogItem[] = [];
       let safetyIterations = 0;
 
       while (safetyIterations < 200) {
         safetyIterations++;
-        const res = await fetch(`/api/campaigns/${campaign.id}/send`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ simulationOnly, batchSize, respectSchedule })
-        });
+        const res = await fetch(
+          `/api/campaigns/${campaign.id}/send?workspaceId=${encodeURIComponent(currentWorkspace.id)}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(user?.email ? { 'x-user-email': user.email } : {})
+            },
+            body: JSON.stringify({
+              simulationOnly,
+              batchSize,
+              respectSchedule,
+              workspaceId: currentWorkspace.id,
+              marketReviewAcknowledged: !simulationOnly
+            })
+          }
+        );
         const data = await res.json();
 
         if (!res.ok || data.error) {
@@ -528,6 +581,7 @@ export default function CampaignEditor({
 
         cumulativeSent += data.sentCount || 0;
         cumulativeProcessed += data.processed || 0;
+        cumulativeSuppressed += data.suppressedCount || 0;
         if (Array.isArray(data.logs)) {
           allLogs.push(...data.logs);
         }
@@ -537,19 +591,51 @@ export default function CampaignEditor({
 
         if (!data.remainingPending || data.remainingPending <= 0 || data.sentCount === 0) {
           const firstErrorLog = allLogs.find(l => l.status === 'error');
+          const suppressedTotal =
+            cumulativeSuppressed || allLogs.filter(l => l.status === 'suppressed').length;
+
           if (cumulativeSent === 0 && firstErrorLog?.error) {
-            setDispatchResult({ error: `Fallo SMTP: ${firstErrorLog.error}` });
+            setDispatchResult({
+              error: `Fallo SMTP: ${firstErrorLog.error}`,
+              suppressedCount: suppressedTotal
+            });
             showToast({
               title: isEs ? 'Fallo SMTP' : 'SMTP failure',
               description: firstErrorLog.error,
               variant: 'error'
             });
+          } else if (cumulativeSent === 0 && suppressedTotal > 0) {
+            const suppressedNotice = isEs
+              ? `${suppressedTotal} destinatario(s) excluido(s) por lista de exclusión. No se realizaron envíos.`
+              : `${suppressedTotal} recipient(s) skipped by suppression list. No emails were sent.`;
+            setDispatchResult({
+              campaignId: campaign.id,
+              totalPending: pendingTotal,
+              processed: cumulativeProcessed,
+              sentCount: 0,
+              suppressedCount: suppressedTotal,
+              suppressedNotice,
+              logs: allLogs
+            });
+            showToast({
+              title: isEs ? 'Envíos omitidos por supresión' : 'Skipped due to suppression',
+              description: suppressedNotice,
+              variant: 'info'
+            });
           } else {
+            const suppressedNotice =
+              suppressedTotal > 0
+                ? isEs
+                  ? `${suppressedTotal} destinatario(s) omitido(s) por lista de exclusión.`
+                  : `${suppressedTotal} recipient(s) skipped by suppression list.`
+                : undefined;
             setDispatchResult({
               campaignId: campaign.id,
               totalPending: pendingTotal,
               processed: cumulativeProcessed,
               sentCount: cumulativeSent,
+              suppressedCount: suppressedTotal,
+              suppressedNotice,
               logs: allLogs
             });
             showToast({
@@ -570,7 +656,9 @@ export default function CampaignEditor({
         }
       }
 
-      const refreshed = await fetch(`/api/campaigns/${campaign.id}`).then(r => r.json());
+      const refreshed = await fetch(
+        `/api/campaigns/${campaign.id}?workspaceId=${encodeURIComponent(currentWorkspace.id)}`
+      ).then(r => r.json());
       if (refreshed && refreshed.id) {
         onUpdateCampaign(refreshed);
       }
@@ -620,7 +708,7 @@ export default function CampaignEditor({
               if (isReadOnly) return;
               const updated = { ...campaign, name: e.target.value };
               onUpdateCampaign(updated);
-              saveToServer(updated);
+              scheduleSaveToServer(updated);
             }}
             className="text-base font-bold text-[#14213D] bg-transparent border-b border-transparent hover:border-[#DCE3DF] focus:border-[#14213D] focus:outline-none px-1 py-0.5 transition disabled:cursor-not-allowed min-w-0"
           />
@@ -656,7 +744,7 @@ export default function CampaignEditor({
               {saveStatus === 'saved' && (
                 <span className="text-[#14213D] flex items-center gap-1 bg-[#D5ECD4]/70 px-2 py-0.5 rounded-lg border border-[#C3DAC3]">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                  {isEs ? 'Guardado en Supabase' : 'Saved to Supabase'}
+                  {isEs ? 'Cambios guardados' : 'Changes saved'}
                 </span>
               )}
               {saveStatus === 'saving' && (
@@ -939,16 +1027,17 @@ export default function CampaignEditor({
                 <table className="w-full text-left text-xs whitespace-nowrap min-w-max">
                   <thead className="bg-[#EEF3F0] text-[#5C6F68] uppercase tracking-wider text-[10px] border-b border-[#DCE3DF]">
                     <tr>
-                      <th className="py-3 px-4 font-bold text-[#14213D] w-12 sticky left-0 z-20 bg-[#EEF3F0]">
+                      <th className="py-3 px-4 font-bold text-[#14213D] w-12 sm:sticky left-0 z-20 bg-[#EEF3F0]">
                         #
                       </th>
-                      <th className="py-3 px-4 font-bold text-[#14213D] w-36 min-w-[144px] sticky left-12 z-20 bg-[#EEF3F0]">
+                      <th className="py-3 px-4 font-bold text-[#14213D] w-36 min-w-[144px] sm:sticky left-12 z-20 bg-[#EEF3F0]">
                         {isEs ? 'Nombre' : 'Name'}
                       </th>
-                      <th className="py-3 px-4 font-bold text-[#14213D] min-w-[200px] sticky left-[192px] z-20 bg-[#EEF3F0] border-r border-[#DCE3DF] shadow-[2px_0_6px_rgba(20,33,61,0.06)]">
+                      <th className="py-3 px-4 font-bold text-[#14213D] min-w-[200px] sm:sticky left-[192px] z-20 bg-[#EEF3F0] border-r border-[#DCE3DF] shadow-[2px_0_6px_rgba(20,33,61,0.06)]">
                         Email
                       </th>
                       <th className="py-3 px-4 font-bold text-[#14213D]">Estado / Status</th>
+                      <th className="py-3 px-4 font-bold text-[#14213D]">{isEs ? 'País' : 'Country'}</th>
                       <th className="py-3 px-4 font-bold text-[#14213D]">Acción</th>
                       <th className="py-3 px-4 font-bold text-[#14213D]">Empresa / Company</th>
                       {detectedVariables.map((col) => (
@@ -965,7 +1054,7 @@ export default function CampaignEditor({
                     {campaignLeads.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={6 + detectedVariables.length}
+                          colSpan={7 + detectedVariables.length}
                           className="py-8 text-center text-[#5C6F68]"
                         >
                           {isEs
@@ -1024,13 +1113,13 @@ export default function CampaignEditor({
 
                         return (
                           <tr key={l.id} className="group hover:bg-[#EEF3F0] transition">
-                            <td className="py-2.5 px-4 text-[#5C6F68] font-mono tabular-nums text-[10px] w-12 sticky left-0 z-10 bg-white group-hover:bg-[#EEF3F0] transition">
+                            <td className="py-2.5 px-4 text-[#5C6F68] font-mono tabular-nums text-[10px] w-12 sm:sticky left-0 z-10 bg-white group-hover:bg-[#EEF3F0] transition">
                               {i + 1}
                             </td>
-                            <td className="py-2.5 px-4 text-[#14213D] w-36 min-w-[144px] max-w-[144px] truncate sticky left-12 z-10 bg-white group-hover:bg-[#EEF3F0] transition">
+                            <td className="py-2.5 px-4 text-[#14213D] w-36 min-w-[144px] max-w-[144px] truncate sm:sticky left-12 z-10 bg-white group-hover:bg-[#EEF3F0] transition">
                               {[l.firstName, l.lastName].filter(Boolean).join(' ') || '-'}
                             </td>
-                            <td className="py-2.5 px-4 font-mono text-[#14213D] font-medium min-w-[200px] sticky left-[192px] z-10 bg-white group-hover:bg-[#EEF3F0] border-r border-[#DCE3DF] shadow-[2px_0_6px_rgba(20,33,61,0.06)] transition">
+                            <td className="py-2.5 px-4 font-mono text-[#14213D] font-medium min-w-[200px] sm:sticky left-[192px] z-10 bg-white group-hover:bg-[#EEF3F0] border-r border-[#DCE3DF] shadow-[2px_0_6px_rgba(20,33,61,0.06)] transition">
                               {l.email}
                             </td>
                             <td className="py-2.5 px-4">
@@ -1040,6 +1129,9 @@ export default function CampaignEditor({
                                 <StatusIcon className="w-3 h-3 shrink-0" />
                                 <span>{st.text}</span>
                               </span>
+                            </td>
+                            <td className="py-2.5 px-4 text-[#5C6F68] font-mono">
+                              {l.processingContext?.countryCode || '—'}
                             </td>
                             <td className="py-2.5 px-4">
                               <button
@@ -2018,6 +2110,23 @@ export default function CampaignEditor({
               </div>
               <p className="text-xs text-rose-700">{dispatchResult.error}</p>
             </div>
+          ) : dispatchResult.suppressedNotice && (!dispatchResult.sentCount || dispatchResult.sentCount === 0) ? (
+            <div className="mt-6 bg-amber-50 border border-amber-200 rounded-xl p-5 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 font-bold text-amber-800 text-xs">
+                  <Ban className="w-4 h-4 text-amber-700" />
+                  <span>{isEs ? 'Destinatarios excluidos' : 'Recipients suppressed'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDispatchResult(null)}
+                  className="text-xs text-amber-700 hover:text-amber-900 cursor-pointer"
+                >
+                  {t('common.close')}
+                </button>
+              </div>
+              <p className="text-xs text-amber-900">{dispatchResult.suppressedNotice}</p>
+            </div>
           ) : (
             <div className="mt-6 bg-white border border-[#DCE3DF] shadow-sm rounded-xl p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -2036,7 +2145,14 @@ export default function CampaignEditor({
                 </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              {dispatchResult.suppressedNotice && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center gap-2">
+                  <Ban className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+                  <span>{dispatchResult.suppressedNotice}</span>
+                </div>
+              )}
+
+              <div className={`grid gap-3 ${(dispatchResult.suppressedCount || 0) > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'}`}>
                 <div className="bg-[#F4F7F5] p-3 rounded-xl border border-[#DCE3DF]">
                   <div className="text-[10px] text-[#5C6F68] uppercase font-semibold">
                     Leads Targeted
@@ -2053,6 +2169,16 @@ export default function CampaignEditor({
                     {dispatchResult.sentCount || 0}
                   </div>
                 </div>
+                {(dispatchResult.suppressedCount || 0) > 0 && (
+                  <div className="bg-amber-50 p-3 rounded-xl border border-amber-200">
+                    <div className="text-[10px] text-amber-800 uppercase font-semibold">
+                      {isEs ? 'Excluidos' : 'Suppressed'}
+                    </div>
+                    <div className="text-lg font-bold text-amber-900 mt-1 font-mono tabular-nums">
+                      {dispatchResult.suppressedCount}
+                    </div>
+                  </div>
+                )}
                 <div className="bg-[#F4F7F5] p-3 rounded-xl border border-[#DCE3DF]">
                   <div className="text-[10px] text-[#5C6F68] uppercase font-semibold">
                     Dispatch Mode

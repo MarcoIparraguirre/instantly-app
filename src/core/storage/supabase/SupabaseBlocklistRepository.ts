@@ -3,6 +3,7 @@ import { BlocklistItem } from '@/types';
 import { IBlocklistRepository } from '../../interfaces/storage';
 import { supabase as defaultClient } from '../../supabase/client';
 import { v4 as uuidv4 } from 'uuid';
+import { getSuppressionLookupValues } from '@/core/security/suppression';
 
 interface SupabaseBlocklistRow {
   id: string;
@@ -20,11 +21,17 @@ export class SupabaseBlocklistRepository implements IBlocklistRepository {
     this.client = client;
   }
 
-  async getBlocklist(): Promise<BlocklistItem[]> {
-    const { data, error } = await this.client
+  async getBlocklist(workspaceId?: string): Promise<BlocklistItem[]> {
+    let query = this.client
       .from('blocklist')
       .select('*')
       .order('created_at', { ascending: false });
+
+    if (workspaceId) {
+      query = query.eq('workspace_id', workspaceId);
+    }
+
+    const { data, error } = await query;
 
     if (error) {
       console.error('SupabaseBlocklistRepository getBlocklist error:', error);
@@ -35,12 +42,8 @@ export class SupabaseBlocklistRepository implements IBlocklistRepository {
   }
 
   async isBlocked(email: string): Promise<boolean> {
-    if (!email) return false;
-    const normEmail = email.toLowerCase().trim();
-    const domain = normEmail.split('@')[1];
-
-    const valuesToCheck = [normEmail];
-    if (domain) valuesToCheck.push(domain);
+    const valuesToCheck = getSuppressionLookupValues(email);
+    if (valuesToCheck.length === 0) return false;
 
     const { data, error } = await this.client
       .from('blocklist')
@@ -85,8 +88,12 @@ export class SupabaseBlocklistRepository implements IBlocklistRepository {
     };
   }
 
-  async removeFromBlocklist(id: string): Promise<void> {
-    const { error } = await this.client.from('blocklist').delete().eq('id', id);
+  async removeFromBlocklist(id: string, workspaceId?: string): Promise<void> {
+    let query = this.client.from('blocklist').delete().eq('id', id);
+    if (workspaceId) {
+      query = query.eq('workspace_id', workspaceId);
+    }
+    const { error } = await query;
     if (error) {
       console.error('SupabaseBlocklistRepository removeFromBlocklist error:', error);
       throw new Error(`Failed to remove from blocklist: ${error.message}`);

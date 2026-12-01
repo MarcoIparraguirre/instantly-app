@@ -19,6 +19,8 @@ import { Campaign, Lead, ROLE_PERMISSIONS, normalizeRole } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
+import { buildMarketReviewConfirmOptions } from './MarketReviewNotice';
+import { applyMarketReviewAckToOptions } from '@/core/services/MarketReviewGuard';
 
 interface CampaignsListViewProps {
   campaigns: Campaign[];
@@ -62,19 +64,41 @@ export default function CampaignsListView({
     if (isReadOnly) return;
 
     const nextStatus = c.status === 'active' ? 'paused' : 'active';
+    let nextOptions = c.options;
+    let acknowledged = false;
+
+    if (nextStatus === 'active') {
+      const { eligibleLeads, countryCodes, confirmOptions } =
+        buildMarketReviewConfirmOptions(c, leads, isEs, 'activate');
+      if (eligibleLeads.length > 0) {
+        const confirmed = await confirm(confirmOptions);
+        if (!confirmed) return;
+        acknowledged = true;
+        nextOptions = applyMarketReviewAckToOptions(c, countryCodes, user?.email);
+      }
+    }
+
     setActionLoadingId(c.id);
     try {
-      const res = await fetch(`/api/campaigns/${c.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...c,
-          workspaceId: c.workspaceId || currentWorkspace.id,
-          status: nextStatus,
-        }),
-      });
+      const res = await fetch(
+        `/api/campaigns/${c.id}?workspaceId=${encodeURIComponent(c.workspaceId || currentWorkspace.id)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...c,
+            workspaceId: c.workspaceId || currentWorkspace.id,
+            status: nextStatus,
+            ...(nextOptions ? { options: nextOptions } : {}),
+            marketReviewAcknowledged: acknowledged,
+          }),
+        }
+      );
       if (!res.ok) {
-        throw new Error(isEs ? 'No se pudo actualizar el estado' : 'Failed to update status');
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData?.error || (isEs ? 'No se pudo actualizar el estado' : 'Failed to update status')
+        );
       }
       onRefreshCampaigns();
       showToast({
@@ -93,6 +117,7 @@ export default function CampaignsListView({
       console.error('Error toggling campaign status:', err);
       showToast({
         title: isEs ? 'Error al cambiar estado de la campaña' : 'Failed to update campaign status',
+        description: err instanceof Error ? err.message : undefined,
         variant: 'error',
       });
     } finally {
