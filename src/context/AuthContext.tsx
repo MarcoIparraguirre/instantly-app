@@ -114,6 +114,20 @@ export function isFounderEmail(email?: string | null): boolean {
   return FOUNDER_EMAILS.includes(clean);
 }
 
+async function syncServerSessionWithSupabaseToken(accessToken?: string): Promise<boolean> {
+  if (!accessToken) return false;
+  try {
+    const res = await fetch('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ supabaseAccessToken: accessToken }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 interface StoredFounderSession {
   email: string;
   fullName?: string;
@@ -696,6 +710,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           const { data } = await sb.auth.getSession();
           if (active && data.session?.user) {
+            if (data.session.access_token) {
+              await syncServerSessionWithSupabaseToken(data.session.access_token);
+            }
             const teamMatch = data.session.user.email
               ? await lookupTeamMemberByEmail(data.session.user.email)
               : null;
@@ -734,6 +751,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const subscription = sb
       ? sb.auth.onAuthStateChange(async (event, session) => {
           if (session?.user) {
+            if (session.access_token) {
+              await syncServerSessionWithSupabaseToken(session.access_token);
+            }
             const teamMatch = session.user.email
               ? await lookupTeamMemberByEmail(session.user.email)
               : null;
@@ -1122,11 +1142,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
 
         if (!error && data.user) {
+          if (data.session?.access_token) {
+            await syncServerSessionWithSupabaseToken(data.session.access_token);
+          }
+          const latestTeamMatch = data.session?.access_token
+            ? await lookupTeamMemberByEmail(cleanEmail)
+            : teamMatch;
+          const postLoginMatch = latestTeamMatch || teamMatch;
           try {
             localStorage.setItem(ROLE_OVERRIDE_STORAGE_KEY, resolvedRole);
             localStorage.removeItem(DEMO_USER_STORAGE_KEY);
           } catch {}
-          const mapped = mapSupabaseUser(data.user, teamMatch);
+          const mapped = mapSupabaseUser(data.user, postLoginMatch);
           const resolvedUser: AuthUser = isFounder
             ? { ...mapped, role: 'super_admin', agencyId: resolvedAgencyId }
             : { ...mapped, agencyId: mapped.agencyId ?? resolvedAgencyId };
@@ -1142,7 +1169,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           } else {
             clearFounderSession();
           }
-          await refreshWorkspaces(resolvedWorkspaceId);
+          await refreshWorkspaces(postLoginMatch?.workspaceId || resolvedWorkspaceId);
           setIsAuthModalOpen(false);
           return { isDemo: false };
         }
@@ -1237,6 +1264,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           } else if (data.user) {
             createdUserId = data.user.id;
             if (data.session) {
+              await syncServerSessionWithSupabaseToken(data.session.access_token);
               setUser({ ...mapSupabaseUser(data.user), agencyId: signupAgencyId });
             } else {
               // Email confirmation pending on Supabase -> activate immediate staging session

@@ -32,6 +32,22 @@ interface UserProfilesTableLike {
 }
 
 const DEFAULT_FOUNDER_EMAIL = 'marcos@vectrasystems.com.ar';
+const FOUNDER_EMAILS = ['marcos@vectrasystems.com.ar', 'iparraguirre.marcos@gmail.com'];
+
+interface SupabaseAuthUserLike {
+  id: string;
+  email?: string | null;
+  user_metadata?: Record<string, unknown> | null;
+}
+
+interface SupabaseAuthLike {
+  auth?: {
+    getUser?: (jwt: string) => Promise<{
+      data?: { user?: SupabaseAuthUserLike | null } | null;
+      error?: { message?: string } | null;
+    }>;
+  };
+}
 
 function shouldUseSupabase(): boolean {
   const hasEnv = Boolean(
@@ -157,6 +173,90 @@ export async function GET(req: NextRequest) {
   });
 }
 
+async function issueSessionResponse(
+  req: NextRequest,
+  verifiedMember: TeamMember,
+  candidates: TeamMember[],
+  authMethod: 'access_code' | 'supabase_jwt'
+) {
+  const isFounder = FOUNDER_EMAILS.includes(verifiedMember.email.trim().toLowerCase());
+  const effectiveRole: UserRole = isFounder ? 'super_admin' : normalizeRole(verifiedMember.roleId);
+  const primaryWorkspaceId =
+    verifiedMember.workspaceId || (isFounder ? 'ws-founder' : 'ws-primary');
+  const mergedAllowed = new Set<string>(
+    normalizeAllowedWorkspaceIds(verifiedMember.allowedWorkspaceIds, primaryWorkspaceId)
+  );
+  for (const candidate of candidates) {
+    for (const wsId of normalizeAllowedWorkspaceIds(
+      candidate.allowedWorkspaceIds,
+      candidate.workspaceId || primaryWorkspaceId
+    )) {
+      mergedAllowed.add(wsId);
+    }
+  }
+
+  const allowedWorkspaceIds = Array.from(mergedAllowed);
+  const exp = Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS;
+
+  const sessionPayload: SessionPayload = {
+    userId: verifiedMember.id,
+    email: verifiedMember.email,
+    role: effectiveRole,
+    ...(verifiedMember.agencyId ? { agencyId: verifiedMember.agencyId } : {}),
+    workspaceId: primaryWorkspaceId,
+    allowedWorkspaceIds,
+    exp,
+  };
+
+  const token = createSessionToken(sessionPayload);
+
+  await recordAuditLog({
+    workspaceId: primaryWorkspaceId,
+    actorId: verifiedMember.id,
+    actorEmail: verifiedMember.email,
+    action: 'auth.login',
+    resourceType: 'session',
+    resourceId: verifiedMember.id,
+    metadata: {
+      role: effectiveRole,
+      workspaceCount: allowedWorkspaceIds.length,
+      authMethod,
+    },
+    ipAddress: getClientIp(req),
+    userAgent: req.headers.get('user-agent') || undefined,
+  });
+
+  const sanitizedUser = {
+    id: verifiedMember.id,
+    workspaceId: primaryWorkspaceId,
+    allowedWorkspaceIds,
+    ...(verifiedMember.agencyId ? { agencyId: verifiedMember.agencyId } : {}),
+    fullName: verifiedMember.fullName,
+    email: verifiedMember.email,
+    company: verifiedMember.company || '',
+    roleId: effectiveRole,
+    role: effectiveRole,
+    roleName: ROLE_PERMISSIONS[effectiveRole].labelEs,
+    hasAccessCode: Boolean(verifiedMember.accessCode),
+  };
+
+  const res = NextResponse.json({
+    authenticated: true,
+    user: sanitizedUser,
+    session: sessionPayload,
+  });
+
+  res.cookies.set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: SESSION_MAX_AGE_SECONDS,
+  });
+
+  return res;
+}
+
 export async function POST(req: NextRequest) {
   try {
     let body: Record<string, unknown>;
@@ -168,6 +268,68 @@ export async function POST(req: NextRequest) {
       body = parsed as Record<string, unknown>;
     } catch {
       return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+    }
+
+    const supabaseAccessToken =
+      typeof body.supabaseAccessToken === 'string' ? body.supabaseAccessToken.trim() : '';
+
+    if (supabaseAccessToken) {
+      const authApi = (supabase as unknown as SupabaseAuthLike)?.auth;
+      if (typeof authApi?.getUser !== 'function') {
+        return NextResponse.json(
+          { error: 'Supabase authentication client is unavailable on server' },
+          { status: 503 }
+        );
+      }
+
+      const { data: authData, error: authError } = await authApi.getUser(supabaseAccessToken);
+      const sbUser = authData?.user;
+      if (authError || !sbUser?.email) {
+        return NextResponse.json(
+          { error: 'Invalid or expired Supabase access token' },
+          { status: 401 }
+        );
+      }
+
+      const verifiedEmail = sbUser.email.trim().toLowerCase();
+      const candidates = await findMembersByEmail(verifiedEmail);
+      const meta = (sbUser.user_metadata || {}) as Record<string, unknown>;
+      const isFounder = FOUNDER_EMAILS.includes(verifiedEmail);
+      const metaFullName =
+        typeof meta.full_name === 'string'
+          ? meta.full_name
+          : typeof meta.name === 'string'
+            ? meta.name
+            : '';
+      const metaCompany = typeof meta.company === 'string' ? meta.company : '';
+      const metaAgencyId = typeof meta.agencyId === 'string' ? meta.agencyId : undefined;
+
+      const verifiedMember: TeamMember = isFounder
+        ? {
+            id: candidates[0]?.id || sbUser.id,
+            workspaceId: candidates[0]?.workspaceId || 'ws-founder',
+            allowedWorkspaceIds: candidates[0]?.allowedWorkspaceIds || ['ws-founder'],
+            agencyId: candidates[0]?.agencyId || 'ag-founder',
+            accessCode: candidates[0]?.accessCode,
+            fullName: candidates[0]?.fullName || metaFullName || verifiedEmail.split('@')[0] || 'Founder',
+            email: verifiedEmail,
+            company: candidates[0]?.company || metaCompany || 'Vectra Systems',
+            roleId: 'super_admin',
+            roleName: ROLE_PERMISSIONS.super_admin.labelEs,
+          }
+        : candidates[0] || {
+            id: sbUser.id,
+            workspaceId: 'ws-primary',
+            allowedWorkspaceIds: ['ws-primary'],
+            agencyId: metaAgencyId,
+            fullName: metaFullName || verifiedEmail.split('@')[0] || 'Usuario',
+            email: verifiedEmail,
+            company: metaCompany,
+            roleId: 'admin',
+            roleName: ROLE_PERMISSIONS.admin.labelEs,
+          };
+
+      return await issueSessionResponse(req, verifiedMember, candidates, 'supabase_jwt');
     }
 
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -207,78 +369,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid email or access code' }, { status: 401 });
     }
 
-    const primaryWorkspaceId = verifiedMember.workspaceId || 'ws-founder';
-    const mergedAllowed = new Set<string>(
-      normalizeAllowedWorkspaceIds(verifiedMember.allowedWorkspaceIds, primaryWorkspaceId)
-    );
-    for (const candidate of candidates) {
-      for (const wsId of normalizeAllowedWorkspaceIds(
-        candidate.allowedWorkspaceIds,
-        candidate.workspaceId || primaryWorkspaceId
-      )) {
-        mergedAllowed.add(wsId);
-      }
-    }
-
-    const allowedWorkspaceIds = Array.from(mergedAllowed);
-    const exp = Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS;
-
-    const sessionPayload: SessionPayload = {
-      userId: verifiedMember.id,
-      email: verifiedMember.email,
-      role: verifiedMember.roleId,
-      ...(verifiedMember.agencyId ? { agencyId: verifiedMember.agencyId } : {}),
-      workspaceId: primaryWorkspaceId,
-      allowedWorkspaceIds,
-      exp,
-    };
-
-    const token = createSessionToken(sessionPayload);
-
-    await recordAuditLog({
-      workspaceId: primaryWorkspaceId,
-      actorId: verifiedMember.id,
-      actorEmail: verifiedMember.email,
-      action: 'auth.login',
-      resourceType: 'session',
-      resourceId: verifiedMember.id,
-      metadata: {
-        role: verifiedMember.roleId,
-        workspaceCount: allowedWorkspaceIds.length,
-      },
-      ipAddress: getClientIp(req),
-      userAgent: req.headers.get('user-agent') || undefined,
-    });
-
-    const sanitizedUser = {
-      id: verifiedMember.id,
-      workspaceId: primaryWorkspaceId,
-      allowedWorkspaceIds,
-      ...(verifiedMember.agencyId ? { agencyId: verifiedMember.agencyId } : {}),
-      fullName: verifiedMember.fullName,
-      email: verifiedMember.email,
-      company: verifiedMember.company || '',
-      roleId: verifiedMember.roleId,
-      role: verifiedMember.roleId,
-      roleName: verifiedMember.roleName || ROLE_PERMISSIONS[verifiedMember.roleId].labelEs,
-      hasAccessCode: true,
-    };
-
-    const res = NextResponse.json({
-      authenticated: true,
-      user: sanitizedUser,
-      session: sessionPayload,
-    });
-
-    res.cookies.set(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/',
-      maxAge: SESSION_MAX_AGE_SECONDS,
-    });
-
-    return res;
+    return await issueSessionResponse(req, verifiedMember, candidates, 'access_code');
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to create session' },

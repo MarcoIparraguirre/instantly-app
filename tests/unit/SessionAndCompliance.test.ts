@@ -115,11 +115,16 @@ const { mockState, mockSupabase, mockContainer } = vi.hoisted(() => {
     return {};
   });
 
+  const getUserMock = vi.fn();
+
   const supabaseMock = {
     get supabaseUrl() {
       return state.useSupabase ? 'https://mock-project.supabase.co' : 'https://placeholder.supabase.co';
     },
     from: fromMock,
+    auth: {
+      getUser: getUserMock,
+    },
   };
 
   const containerProxy: Record<string, unknown> = {};
@@ -463,6 +468,80 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
       const clearedCookie = logoutRes.cookies.get(SESSION_COOKIE_NAME);
       expect(clearedCookie?.value).toBe('');
       expect(clearedCookie?.maxAge).toBe(0);
+    });
+
+    it('issues HttpOnly misender_session cookie when authenticating via verified Supabase access token', async () => {
+      // Invalid Supabase JWT -> 401
+      mockSupabase.auth.getUser.mockResolvedValueOnce({
+        data: { user: null },
+        error: { message: 'Invalid JWT' },
+      });
+      const invalidRes = await postSession(
+        new NextRequest('http://localhost:3000/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ supabaseAccessToken: 'bad.jwt.token' }),
+        })
+      );
+      expect(invalidRes.status).toBe(401);
+
+      // Valid founder Supabase JWT -> 200 with super_admin cookie
+      mockSupabase.auth.getUser.mockResolvedValueOnce({
+        data: {
+          user: {
+            id: 'sb-founder-1',
+            email: 'iparraguirre.marcos@gmail.com',
+            user_metadata: { full_name: 'Marco Iparraguirre' },
+          },
+        },
+        error: null,
+      });
+      const founderJwtRes = await postSession(
+        new NextRequest('http://localhost:3000/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ supabaseAccessToken: 'valid-founder-jwt' }),
+        })
+      );
+      expect(founderJwtRes.status).toBe(200);
+      const founderJwtData = await founderJwtRes.json();
+      expect(founderJwtData.authenticated).toBe(true);
+      expect(founderJwtData.user.role).toBe('super_admin');
+      expect(founderJwtRes.cookies.get(SESSION_COOKIE_NAME)?.value).toMatch(/^v1\./);
+
+      // Valid team member Supabase JWT -> resolves profile role & workspace scope
+      mockState.userProfiles.push({
+        id: 'tm-jwt-1',
+        workspace_id: 'ws-team-jwt',
+        allowed_workspace_ids: ['ws-team-jwt'],
+        agency_id: 'ag-team-1',
+        full_name: 'Ana Operator',
+        email: 'ana@agency.io',
+        company: 'Agency',
+        role_id: 'campaign_manager',
+      });
+      mockSupabase.auth.getUser.mockResolvedValueOnce({
+        data: {
+          user: {
+            id: 'sb-ana-1',
+            email: 'ana@agency.io',
+            user_metadata: { full_name: 'Ana Operator' },
+          },
+        },
+        error: null,
+      });
+      const memberJwtRes = await postSession(
+        new NextRequest('http://localhost:3000/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ supabaseAccessToken: 'valid-member-jwt' }),
+        })
+      );
+      expect(memberJwtRes.status).toBe(200);
+      const memberJwtData = await memberJwtRes.json();
+      expect(memberJwtData.user.role).toBe('campaign_manager');
+      expect(memberJwtData.user.workspaceId).toBe('ws-team-jwt');
+      expect(memberJwtRes.cookies.get(SESSION_COOKIE_NAME)?.value).toMatch(/^v1\./);
     });
   });
 
