@@ -187,8 +187,8 @@ function AnalyticsViewContent({
             {campaign
               ? `"${campaign.name}"`
               : language === 'es'
-              ? 'todas las campañas'
-              : 'all campaigns'}
+                ? 'Todas las campañas'
+                : 'All campaigns'}
             .
           </p>
         </div>

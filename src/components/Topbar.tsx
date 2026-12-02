@@ -409,15 +409,15 @@ export default function Topbar({
       <div className="w-5 h-5 rounded-lg bg-[#D5ECD4] text-[#14213D] flex items-center justify-center font-bold shrink-0">
         <Building2 className="w-3.5 h-3.5" />
       </div>
-      <div className="text-left">
-        <div className="text-[#14213D] leading-tight font-semibold max-w-[120px] 2xl:max-w-[175px] truncate">
+      <div className="text-left min-w-0 overflow-hidden">
+        <div className="text-[#14213D] leading-tight font-semibold max-w-[90px] sm:max-w-[140px] 2xl:max-w-[175px] truncate">
           {currentWorkspace.id
             ? currentWorkspace.name
             : language === 'es'
               ? 'Sin Workspace activo'
               : 'No Active Workspace'}
         </div>
-        <div className="text-[10px] text-[#5C6F68] font-normal max-w-[120px] 2xl:max-w-[175px] truncate">
+        <div className="hidden sm:block text-[10px] text-[#5C6F68] font-normal max-w-[140px] 2xl:max-w-[175px] truncate">
           {currentWorkspace.id
             ? currentWorkspace.clientName
             : perms.canManageWorkspaces
@@ -435,7 +435,7 @@ export default function Topbar({
   return (
     <header className="h-14 border-b border-[#DCE3DF] bg-white text-[#14213D] px-2 sm:px-3 2xl:px-5 flex items-center justify-between gap-2 shrink-0 select-none z-30 min-w-0">
       {/* Left Area: Mobile Menu + Super Admin Console Badge OR Workspace Selector + Search Pill */}
-      <div className="flex items-center gap-2 2xl:gap-3 min-w-0">
+      <div className="flex items-center gap-2 2xl:gap-3 min-w-0 flex-1">
         {onOpenMobileMenu && (
           <button
             type="button"
@@ -447,7 +447,7 @@ export default function Topbar({
           </button>
         )}
         {isSuperAdmin ? (
-          <div className="flex items-center gap-2 bg-[#EEF3F0] border border-[#DCE3DF] text-[#14213D] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold min-w-0 max-w-[160px] sm:max-w-none">
+          <div className="flex items-center gap-2 bg-[#EEF3F0] border border-[#DCE3DF] text-[#14213D] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold min-w-0 max-w-[150px] sm:max-w-none">
             <div className="w-5 h-5 rounded-lg bg-[#14213D] text-[#D5ECD4] flex items-center justify-center shrink-0">
               <ShieldCheck className="w-3.5 h-3.5" />
             </div>
@@ -463,12 +463,12 @@ export default function Topbar({
             </div>
           </div>
         ) : (
-        <div ref={workspaceMenuRef} className="relative min-w-0 max-w-[140px] sm:max-w-none">
+        <div ref={workspaceMenuRef} className="relative min-w-0 flex-1 max-w-[125px] sm:flex-initial sm:max-w-[190px] 2xl:max-w-none">
           {canSwitchOrManageWorkspaces ? (
             <button
               type="button"
               onClick={() => setIsWorkspaceMenuOpen((prev) => !prev)}
-              className="flex items-center gap-2 bg-[#F4F7F5] hover:bg-[#EEF3F0] text-[#14213D] border border-[#DCE3DF] px-2.5 py-1.5 rounded-lg transition text-xs font-semibold shadow-sm cursor-pointer max-w-full"
+              className="flex items-center gap-2 bg-[#F4F7F5] hover:bg-[#EEF3F0] text-[#14213D] border border-[#DCE3DF] px-2.5 py-1.5 rounded-lg transition text-xs font-semibold shadow-sm cursor-pointer max-w-full overflow-hidden"
             >
               {workspaceBadgeContent}
               <ChevronDown
@@ -478,7 +478,7 @@ export default function Topbar({
               />
             </button>
           ) : (
-            <div className="flex items-center gap-2 bg-[#F4F7F5] text-[#14213D] border border-[#DCE3DF] px-2.5 py-1.5 rounded-lg text-xs font-semibold max-w-full">
+            <div className="flex items-center gap-2 bg-[#F4F7F5] text-[#14213D] border border-[#DCE3DF] px-2.5 py-1.5 rounded-lg text-xs font-semibold max-w-full overflow-hidden">
               {workspaceBadgeContent}
             </div>
           )}
@@ -566,7 +566,7 @@ export default function Topbar({
             setSearchQuery('');
             setSelectedIndex(0);
           }}
-          className="hidden sm:block relative w-32 2xl:w-56 cursor-pointer shrink-0"
+          className="hidden lg:block relative w-32 2xl:w-56 cursor-pointer shrink-0"
         >
           <Search className="w-3.5 h-3.5 text-[#D5ECD4] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -585,7 +585,7 @@ export default function Topbar({
       <div className="flex items-center gap-1.5 2xl:gap-2.5 shrink-0">
         {/* Experience Mode Toggle Pill (Operational roles only) */}
         {!isSuperAdmin && (
-          <div className="flex items-center gap-0.5 bg-[#EEF3F0] border border-[#DCE3DF] rounded-lg p-0.5 text-xs">
+          <div className="hidden sm:flex items-center gap-0.5 bg-[#EEF3F0] border border-[#DCE3DF] rounded-lg p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setMode('simple')}
@@ -597,7 +597,7 @@ export default function Topbar({
               title="Switch to Simple Mode (Beginner friendly)"
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>Simple</span>
+              <span className="hidden sm:inline">Simple</span>
             </button>
 
             <button
@@ -611,7 +611,7 @@ export default function Topbar({
               title="Switch to Pro Mode (Advanced tools)"
             >
               <Sliders className="w-3.5 h-3.5" />
-              <span>Pro</span>
+              <span className="hidden sm:inline">Pro</span>
             </button>
           </div>
         )}
@@ -658,7 +658,7 @@ export default function Topbar({
         {!isSuperAdmin && Boolean(currentWorkspace.id) && (
           <div
             title={t('topbar.creditsAvailable')}
-            className="flex items-center gap-1 bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0"
+            className="hidden lg:flex items-center gap-1 bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0"
           >
             <Zap className="w-3.5 h-3.5 text-[#14213D] shrink-0" />
             <span className="font-mono tabular-nums">
