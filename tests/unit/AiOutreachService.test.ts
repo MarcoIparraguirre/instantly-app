@@ -591,7 +591,7 @@ describe('AiOutreachService, AI API Routes & CopilotService', () => {
         message: 'hola',
         campaignId: spammyCampaign.id,
       });
-      expect(fallbackEs.reply).toContain('Copilot de MiSender');
+      expect(fallbackEs.reply).toContain('Copilot de Sendípides');
       expect(mockGenerateText).not.toHaveBeenCalled();
     });
 
@@ -625,7 +625,7 @@ describe('AiOutreachService, AI API Routes & CopilotService', () => {
       expect(callArgs.prompt).toContain('sent=120');
       expect(callArgs.prompt).toContain('Quick question for {{companyName}}');
       expect(strategicRes.reply).toContain('45% open rate');
-      expect(strategicRes.reply).toContain('MiSender Copilot');
+      expect(strategicRes.reply).toContain('Sendípides Copilot');
     });
   });
 });

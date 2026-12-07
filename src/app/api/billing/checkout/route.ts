@@ -252,7 +252,7 @@ export async function POST(req: NextRequest) {
         'metadata[planId]': planId,
         'metadata[billingCycle]': billingCycle,
         'line_items[0][price_data][currency]': 'usd',
-        'line_items[0][price_data][product_data][name]': `MiSender ${planConfig.name} (${billingCycle})`,
+        'line_items[0][price_data][product_data][name]': `Sendípides ${planConfig.name} (${billingCycle})`,
         'line_items[0][price_data][unit_amount]': String(Math.round(totalUsd * 100)),
         'line_items[0][price_data][recurring][interval]': billingCycle === 'annual' ? 'year' : 'month',
         'line_items[0][quantity]': '1',
@@ -298,7 +298,7 @@ export async function POST(req: NextRequest) {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            reason: `MiSender ${planConfig.name} (${billingCycle})`,
+            reason: `Sendípides ${planConfig.name} (${billingCycle})`,
             external_reference: `${workspaceId}:${planId}:${billingCycle}`,
             auto_recurring: {
               frequency: billingCycle === 'annual' ? 12 : 1,
@@ -345,7 +345,7 @@ export async function POST(req: NextRequest) {
         body: JSON.stringify({
           items: [
             {
-              title: `MiSender ${planConfig.name} (${billingCycle})`,
+              title: `Sendípides ${planConfig.name} (${billingCycle})`,
               quantity: 1,
               currency_id: 'ARS',
               unit_price: totalArs,

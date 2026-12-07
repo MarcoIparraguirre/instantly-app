@@ -10,6 +10,7 @@ export type UserRole = 'super_admin' | 'admin' | 'campaign_manager' | 'viewer';
 
 export type AppTab =
   | 'finder'
+  | 'suppression'
   | 'accounts'
   | 'campaigns'
   | 'unibox'
@@ -65,7 +66,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissionConfig> = {
     labelEn: 'Agency Admin',
     descriptionEs: 'Cliente principal: administra sus Workspaces de clientes, equipo y facturación.',
     descriptionEn: 'Agency Owner: manages client workspaces, team members, and billing.',
-    allowedTabs: ['finder', 'accounts', 'campaigns', 'unibox', 'crm', 'analytics', 'team', 'billing'],
+    allowedTabs: ['accounts', 'finder', 'suppression', 'campaigns', 'unibox', 'crm', 'analytics', 'team', 'billing'],
     canManageWorkspaces: true,
     canManageTeam: true,
     canManageBilling: true,
@@ -77,7 +78,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissionConfig> = {
     labelEn: 'Campaign Manager',
     descriptionEs: 'Operador / SDR: opera campañas, leads, casillas y Unibox sin ver facturación ni equipo.',
     descriptionEn: 'Operator / SDR: manages campaigns, leads, mailboxes & Unibox without billing or team access.',
-    allowedTabs: ['finder', 'accounts', 'campaigns', 'unibox', 'crm', 'analytics'],
+    allowedTabs: ['accounts', 'finder', 'suppression', 'campaigns', 'unibox', 'crm', 'analytics'],
     canManageWorkspaces: false,
     canManageTeam: false,
     canManageBilling: false,
@@ -248,6 +249,8 @@ export interface CampaignSchedule {
   timezone: string;
   dailyLimit: number;
   strategy: 'office-hours' | 'anytime' | 'outside-office-hours' | 'custom';
+  batchDelaySeconds?: number;
+  jitterSeconds?: number;
 }
 
 export interface CampaignStats {
@@ -337,7 +340,7 @@ export interface SenderAccount {
   smtpPass: string;
   dailyLimit: number;
   sentToday: number;
-  status: 'active' | 'warmup' | 'error';
+  status: 'active' | 'warmup' | 'paused' | 'error';
   // Warmup & DNS fields as specified in functional doc
   warmupEnabled?: boolean;
   warmupToday?: number;

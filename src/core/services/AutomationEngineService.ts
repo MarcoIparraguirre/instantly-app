@@ -474,7 +474,7 @@ export function getConnectorTemplates(): ConnectorTemplate[] {
           to: '',
           phoneNumberId: '',
           accessToken: '',
-          messageTemplate: '🔥 Lead interesado en MiSender: {{leadName}} ({{leadEmail}}) de {{companyName}}'
+          messageTemplate: '🔥 Lead interesado en Sendípides: {{leadName}} ({{leadEmail}}) de {{companyName}}'
         }
       },
       fields: [
@@ -539,7 +539,7 @@ export function getConnectorTemplates(): ConnectorTemplate[] {
       provider: 'make',
       name: 'Make (Integromat) Scenario',
       category: 'automation',
-      description: 'Conecta eventos de MiSender con escenarios de Make usando Webhooks firmados.',
+      description: 'Conecta eventos de Sendípides con escenarios de Make usando Webhooks firmados.',
       recommendedTrigger: 'lead.interested',
       actionType: 'webhook',
       defaultAction: {
@@ -1021,7 +1021,7 @@ export class AutomationEngineService {
     const leadEmail = extractEmailFromPayload(payload) || 'N/A';
     const leadName = String(payload.leadName || payload.firstName || leadEmail);
     const companyName = String(payload.companyName || '');
-    const defaultText = `[MiSender • ${triggerEvent}] ${rule.name}: ${leadName} (${leadEmail})${companyName ? ` — ${companyName}` : ''}`;
+    const defaultText = `[Sendípides • ${triggerEvent}] ${rule.name}: ${leadName} (${leadEmail})${companyName ? ` — ${companyName}` : ''}`;
     const customTemplate = typeof cfg.messageTemplate === 'string' ? cfg.messageTemplate : '';
     const text = customTemplate ? interpolateTemplate(customTemplate, payload) : defaultText;
     const secret = String(cfg.secret || action.secret || '').trim() || undefined;
@@ -1234,7 +1234,7 @@ export class AutomationEngineService {
     ).trim();
 
     const email = extractEmailFromPayload(payload);
-    const defaultMsg = `[MiSender • ${triggerEvent}] ${String(payload.leadName || email || 'Prospecto')} (${String(payload.companyName || 'Lead')})`;
+    const defaultMsg = `[Sendípides • ${triggerEvent}] ${String(payload.leadName || email || 'Prospecto')} (${String(payload.companyName || 'Lead')})`;
     const msg =
       typeof cfg.messageTemplate === 'string' && cfg.messageTemplate.trim()
         ? interpolateTemplate(cfg.messageTemplate, payload)

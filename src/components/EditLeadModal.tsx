@@ -23,7 +23,7 @@ interface EditLeadFormProps {
 function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
   const { language } = useLanguage();
   const { currentWorkspace } = useAuth();
-  const { showToast } = useFeedback();
+  const { showToast, confirm } = useFeedback();
   const isEs = language === 'es';
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -32,9 +32,9 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
 
   const [email, setEmail] = useState(lead.email || '');
   const [firstName, setFirstName] = useState(lead.firstName || '');
-  const [lastName] = useState(lead.lastName || '');
+  const [lastName, setLastName] = useState(lead.lastName || '');
   const [companyName, setCompanyName] = useState(lead.companyName || '');
-  const [website] = useState(lead.website || '');
+  const [website, setWebsite] = useState(lead.website || '');
   const [status, setStatus] = useState<LeadStatus>(lead.status || 'pending');
   const [countryCode, setCountryCode] = useState(lead.processingContext?.countryCode || '');
   const [audienceType, setAudienceType] = useState<string>(
@@ -129,6 +129,20 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
       return;
     }
 
+    if (lead.status !== 'unsubscribed' && status === 'unsubscribed') {
+      const confirmedOptOut = await confirm({
+        title: isEs ? 'Confirmar baja global del contacto' : 'Confirm global opt-out',
+        description: isEs
+          ? `Al marcar a ${email.trim()} como Dado de baja, se añadirá a la lista global de supresión, se detendrán todos sus envíos en el workspace y no podrá reactivarse desde la edición.`
+          : `Marking ${email.trim()} as Unsubscribed adds it to global suppression, stops all workspace sequences for this address, and locks reactivation here.`,
+        confirmLabel: isEs ? 'Confirmar baja' : 'Confirm opt-out',
+        cancelLabel: isEs ? 'Cancelar' : 'Cancel',
+        variant: 'danger',
+        initialFocus: 'cancel',
+      });
+      if (!confirmedOptOut) return;
+    }
+
     setIsSaving(true);
     setErrorMsg(null);
 
@@ -211,20 +225,20 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="bg-white border border-[#DCE3DF] text-[#14213D] rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]"
+      className="bg-white border border-[#D6E2DC] text-[#14213D] rounded-2xl w-full max-w-2xl overflow-hidden shadow-md flex flex-col max-h-[90vh]"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Header */}
-      <div className="px-6 py-4 border-b border-[#DCE3DF] flex items-center justify-between bg-[#F4F7F5] shrink-0">
+      <div className="px-6 py-4 border-b border-[#D6E2DC] flex items-center justify-between bg-[#F5F8F6] shrink-0">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] flex items-center justify-center">
+          <div className="w-9 h-9 rounded-xl bg-[#E6F6EE] border border-[#B3E2CA] text-[#14213D] flex items-center justify-center">
             <UserCheck className="w-4 h-4" />
           </div>
           <div>
             <h2 id={titleId} className="text-sm font-bold text-[#14213D]">
               {isEs ? 'Editar Datos del Contacto (Lead)' : 'Edit Contact Data'}
             </h2>
-            <p className="text-[11px] text-[#5C6F68] font-mono">{lead.email}</p>
+            <p className="text-[11px] text-[#475D54] font-mono">{lead.email}</p>
           </div>
         </div>
         <button
@@ -232,7 +246,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
           data-close-dialog="true"
           aria-label={isEs ? 'Cerrar modal' : 'Close modal'}
           onClick={onClose}
-          className="text-[#5C6F68] hover:text-[#14213D] p-2 rounded-lg hover:bg-[#EEF3F0] transition cursor-pointer"
+          className="text-[#475D54] hover:text-[#14213D] p-2 rounded-lg hover:bg-[#ECF2EF] transition cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -252,7 +266,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
               disabled={isLockedUnsubscribed}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] font-mono focus:outline-none transition disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] font-mono focus:outline-none transition disabled:opacity-60 disabled:cursor-not-allowed"
             />
           </div>
 
@@ -265,7 +279,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
               disabled={isLockedUnsubscribed}
               value={status}
               onChange={(e) => handleStatusChange(e.target.value as LeadStatus)}
-              className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] font-semibold focus:outline-none transition disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] font-semibold focus:outline-none transition disabled:opacity-60 disabled:cursor-not-allowed"
             >
               <option value="pending">
                 {isEs ? 'Pendiente (Por enviar)' : 'Pending (To send)'}
@@ -288,8 +302,8 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
                     ? 'Contacto dado de baja: ni su estado ni su email pueden reactivarse desde aquí.'
                     : 'Unsubscribed contact: status and email are locked to preserve suppression.'
                   : isEs
-                    ? 'Se añadirá a la lista global de exclusión de MiSender; reiniciar la campaña no lo reactivará.'
-                    : "This contact will be added to MiSender's global suppression list; resetting the campaign will not reactivate it."}
+                    ? 'Se añadirá a la lista global de exclusión de Sendípides; reiniciar la campaña no lo reactivará.'
+                    : "This contact will be added to Sendípides's global suppression list; resetting the campaign will not reactivate it."}
               </p>
             )}
           </div>
@@ -303,26 +317,53 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
               type="text"
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
-              className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] focus:outline-none transition"
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] focus:outline-none transition"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="edit-lead-lastname" className="text-[#14213D] font-semibold">
+              {isEs ? 'Apellido' : 'Last Name'}
+            </label>
+            <input
+              id="edit-lead-lastname"
+              type="text"
+              value={lastName}
+              onChange={(e) => setLastName(e.target.value)}
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] focus:outline-none transition"
             />
           </div>
 
           <div className="space-y-1">
             <label htmlFor="edit-lead-company" className="text-[#14213D] font-semibold">
-              {isEs ? 'Empresa / Sitio Web' : 'Company / Website'}
+              {isEs ? 'Empresa' : 'Company'}
             </label>
             <input
               id="edit-lead-company"
               type="text"
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
-              className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] focus:outline-none transition"
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] focus:outline-none transition"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="edit-lead-website" className="text-[#14213D] font-semibold">
+              {isEs ? 'Sitio Web' : 'Website'}
+            </label>
+            <input
+              id="edit-lead-website"
+              type="text"
+              placeholder="https://empresa.com"
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-3.5 py-2 text-[#14213D] font-mono focus:outline-none transition"
             />
           </div>
         </div>
 
         {/* Declared Processing Context */}
-        <div className="space-y-3 pt-3 border-t border-[#DCE3DF]">
+        <div className="space-y-3 pt-3 border-t border-[#D6E2DC]">
           <div className="flex items-center justify-between">
             <span className="font-bold text-[#14213D]">
               {isEs ? 'Contexto declarado de origen' : 'Declared processing context'}
@@ -338,7 +379,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
                 id="edit-lead-country"
                 value={countryCode}
                 onChange={(e) => setCountryCode(e.target.value)}
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
               >
                 <option value="">{isEs ? 'Sin indicar' : 'Not specified'}</option>
                 <option value="AR">Argentina</option>
@@ -360,7 +401,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
                 id="edit-lead-audience"
                 value={audienceType}
                 onChange={(e) => setAudienceType(e.target.value)}
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
               >
                 <option value="">{isEs ? 'Sin indicar' : 'Not specified'}</option>
                 <option value="business">{isEs ? 'Empresas (B2B)' : 'Businesses (B2B)'}</option>
@@ -379,7 +420,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
                 maxLength={200}
                 value={contextSource}
                 onChange={(e) => setContextSource(e.target.value)}
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
               />
             </div>
 
@@ -392,7 +433,7 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
                 type="date"
                 value={collectedAt}
                 onChange={(e) => setCollectedAt(e.target.value)}
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
               />
             </div>
 
@@ -406,64 +447,67 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
                 maxLength={1000}
                 value={evidenceNote}
                 onChange={(e) => setEvidenceNote(e.target.value)}
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
               />
             </div>
           </div>
         </div>
 
         {/* Custom Variables from Sheet / CSV */}
-        <div className="space-y-3 pt-3 border-t border-[#DCE3DF]">
+        <div className="space-y-3 pt-3 border-t border-[#D6E2DC]">
           <div className="flex items-center justify-between">
             <span className="font-bold text-[#14213D]">
               {isEs
                 ? 'Variables Personalizadas de la Hoja / CSV:'
                 : 'Custom Sheet / CSV Variables:'}
             </span>
-            <span className="text-[11px] text-[#5C6F68] font-mono tabular-nums">
+            <span className="text-[11px] text-[#475D54] font-mono tabular-nums">
               {customVars.length} {isEs ? 'columnas' : 'columns'}
             </span>
           </div>
 
-          <div className="space-y-2.5">
-            {customVars.map((item, idx) => {
-              const isLongText = item.value.length > 70 || item.key.toUpperCase() === 'CUERPO';
-              return (
-                <div
-                  key={idx}
-                  className="bg-[#F4F7F5] border border-[#DCE3DF] rounded-xl p-3 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[11px] font-bold text-[#14213D] bg-[#D5ECD4] border border-[#C3DAC3] px-2 py-0.5 rounded-md">
-                      {`{{${item.key}}}`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteVar(idx)}
-                      className="text-[#5C6F68] hover:text-rose-700 hover:bg-rose-50 p-1 rounded-lg transition cursor-pointer"
-                      title={isEs ? 'Eliminar variable' : 'Remove variable'}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+          <div className="bg-white border border-[#D6E2DC] rounded-lg divide-y divide-[#D6E2DC]">
+            {customVars.length === 0 ? (
+              <div className="p-3 text-[11px] text-[#475D54]">
+                {isEs ? 'Sin variables personalizadas.' : 'No custom variables.'}
+              </div>
+            ) : (
+              customVars.map((item, idx) => {
+                const isLongText = item.value.length > 70 || item.key.toUpperCase() === 'CUERPO';
+                return (
+                  <div key={idx} className="p-3 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-[11px] font-bold text-[#143326]">
+                        {`{{${item.key}}}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteVar(idx)}
+                        className="text-[#475D54] hover:text-rose-700 hover:bg-rose-50 p-1 rounded transition cursor-pointer"
+                        title={isEs ? 'Eliminar variable' : 'Remove variable'}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    {isLongText ? (
+                      <textarea
+                        rows={3}
+                        value={item.value}
+                        onChange={(e) => handleUpdateVarValue(idx, e.target.value)}
+                        className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg p-2 text-xs text-[#14213D] focus:outline-none leading-relaxed transition"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        value={item.value}
+                        onChange={(e) => handleUpdateVarValue(idx, e.target.value)}
+                        className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-3 py-1.5 text-xs text-[#14213D] focus:outline-none transition"
+                      />
+                    )}
                   </div>
-                  {isLongText ? (
-                    <textarea
-                      rows={4}
-                      value={item.value}
-                      onChange={(e) => handleUpdateVarValue(idx, e.target.value)}
-                      className="w-full bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg p-2.5 text-xs text-[#14213D] focus:outline-none leading-relaxed transition"
-                    />
-                  ) : (
-                    <input
-                      type="text"
-                      value={item.value}
-                      onChange={(e) => handleUpdateVarValue(idx, e.target.value)}
-                      className="w-full bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-1.5 text-xs text-[#14213D] focus:outline-none transition"
-                    />
-                  )}
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
 
           {/* Add new custom variable */}
@@ -473,20 +517,20 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
               placeholder={isEs ? 'Nueva columna (ej: CARGO)' : 'New column key'}
               value={newVarKey}
               onChange={(e) => setNewVarKey(e.target.value)}
-              className="w-40 bg-[#F4F7F5] border border-[#DCE3DF] rounded-lg px-3 py-2 text-xs font-mono text-[#14213D] placeholder-[#5C6F68]/70 focus:outline-none focus:border-[#14213D] focus:bg-white transition"
+              className="w-40 bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg px-3 py-2 text-xs font-mono text-[#14213D] placeholder-[#475D54]/70 focus:outline-none focus:border-[#0D9E59] focus:bg-white transition"
             />
             <input
               type="text"
               placeholder={isEs ? 'Valor...' : 'Value...'}
               value={newVarVal}
               onChange={(e) => setNewVarVal(e.target.value)}
-              className="flex-1 bg-[#F4F7F5] border border-[#DCE3DF] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/70 focus:outline-none focus:border-[#14213D] focus:bg-white transition"
+              className="flex-1 bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#475D54]/70 focus:outline-none focus:border-[#0D9E59] focus:bg-white transition"
             />
             <button
               type="button"
               onClick={handleAddCustomVar}
               disabled={!newVarKey.trim()}
-              className="bg-[#D5ECD4] hover:bg-[#C3DAC3] disabled:opacity-40 text-[#14213D] font-semibold px-3 py-2 rounded-lg border border-[#A1B0AB]/50 transition cursor-pointer flex items-center gap-1"
+              className="bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 disabled:opacity-40 text-[#14213D] font-semibold px-3 py-2 rounded-lg border border-[#6E8279]/50 transition cursor-pointer flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{isEs ? 'Agregar' : 'Add'}</span>
@@ -500,18 +544,18 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
           </div>
         )}
 
-        <div className="flex justify-end gap-2.5 pt-3 border-t border-[#DCE3DF]">
+        <div className="flex justify-end gap-2.5 pt-3 border-t border-[#D6E2DC]">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg bg-[#EEF3F0] hover:bg-[#DCE3DF] border border-[#DCE3DF] text-[#14213D] font-semibold transition cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-[#ECF2EF] hover:bg-[#D6E2DC] border border-[#D6E2DC] text-[#14213D] font-semibold transition cursor-pointer"
           >
             {isEs ? 'Cancelar' : 'Cancel'}
           </button>
           <button
             type="submit"
             disabled={isSaving}
-            className="px-5 py-2 rounded-lg bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white font-bold flex items-center gap-1.5 transition cursor-pointer"
+            className="px-5 py-2 rounded-lg bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white font-bold flex items-center gap-1.5 transition cursor-pointer"
           >
             {isSaving ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -547,7 +591,7 @@ export default function EditLeadModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
       onClick={onClose}
     >
       <EditLeadForm key={lead.id} lead={lead} onClose={onClose} onSaved={onSaved} />

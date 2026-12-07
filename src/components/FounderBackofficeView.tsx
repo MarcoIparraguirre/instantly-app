@@ -3,10 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Crown,
-  Building2,
   Users,
-  DollarSign,
-  Server,
   Plus,
   Copy,
   Check,
@@ -21,6 +18,7 @@ import {
   RefreshCw,
   LogIn,
 } from 'lucide-react';
+import { MetricStrip } from '@/components/ui/MetricStrip';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -54,7 +52,7 @@ interface ProvisionedCredentials {
   loginUrl: string;
 }
 
-function makeTempAccessCode(prefix = 'MiSender'): string {
+function makeTempAccessCode(prefix = 'Sendipides'): string {
   return `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
 }
 
@@ -76,7 +74,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
   const [workspaceName, setWorkspaceName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
-  const [initialAccessCode, setInitialAccessCode] = useState('MiSender-2026');
+  const [initialAccessCode, setInitialAccessCode] = useState('Sendipides-2026');
   const [plan, setPlan] = useState<WorkspacePlan>('agency');
   const [status, setStatus] = useState<SubscriptionStatus>('active');
   const [submitting, setSubmitting] = useState(false);
@@ -152,13 +150,13 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
 
   if (userRole !== 'super_admin') {
     return (
-      <div className="flex-1 flex items-center justify-center p-8 bg-[#F4F7F5] text-[#14213D]">
+      <div className="flex-1 flex items-center justify-center p-8 bg-[#F5F8F6] text-[#14213D]">
         <div className="max-w-md w-full bg-white border border-rose-200 shadow-sm rounded-xl p-6 text-center space-y-3">
           <ShieldCheck className="w-10 h-10 text-rose-600 mx-auto" />
           <h2 className="text-base font-bold text-[#14213D]">
             {isEs ? 'Acceso Exclusivo de Fundador' : 'Founder-Only Area'}
           </h2>
-          <p className="text-xs text-[#5C6F68]">
+          <p className="text-xs text-[#475D54]">
             {isEs
               ? 'Esta sección pertenece al Super Admin de la plataforma.'
               : 'This section is restricted to the platform Super Admin.'}
@@ -199,7 +197,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
     const cleanWsName = (workspaceName.trim() || `${cleanAgency} Outbound`).trim();
     const cleanOwnerName = ownerName.trim();
     const cleanOwnerEmail = ownerEmail.trim().toLowerCase();
-    const cleanAccessCode = (initialAccessCode.trim() || makeTempAccessCode('MiSender')).trim();
+    const cleanAccessCode = (initialAccessCode.trim() || makeTempAccessCode('Sendipides')).trim();
 
     if (!cleanAgency || !cleanOwnerName || !cleanOwnerEmail.includes('@') || cleanAccessCode.length < 4) {
       const validationMsg = isEs
@@ -283,7 +281,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
       setWorkspaceName('');
       setOwnerName('');
       setOwnerEmail('');
-      setInitialAccessCode(makeTempAccessCode('MiSender'));
+      setInitialAccessCode(makeTempAccessCode('Sendipides'));
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : 'Error al dar de alta agencia';
       setErrorMsg(errMsg);
@@ -297,8 +295,8 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
     if (!provisioned) return;
     const planLabel = SAAS_PLANS[provisioned.plan].name;
     const msg = isEs
-      ? `Hola ${provisioned.ownerName}, ya activamos tu cuenta de ${provisioned.agencyName} en MiSender (Plan ${planLabel}).\n\nAcceso: ${provisioned.loginUrl}\nEmail: ${provisioned.ownerEmail}\nContraseña / Código de acceso: ${provisioned.tempCode}\nWorkspace inicial: ${provisioned.workspaceName}\n\nAl entrar, podrás crear Workspaces para tus clientes y dar de alta usuarios para tu equipo desde "Mi Equipo".`
-      : `Hi ${provisioned.ownerName}, your ${provisioned.agencyName} MiSender account is live (${planLabel} Plan).\n\nLogin: ${provisioned.loginUrl}\nEmail: ${provisioned.ownerEmail}\nPassword / Access code: ${provisioned.tempCode}\nInitial workspace: ${provisioned.workspaceName}`;
+      ? `Hola ${provisioned.ownerName}, ya activamos tu cuenta de ${provisioned.agencyName} en Sendípides (Plan ${planLabel}).\n\nAcceso: ${provisioned.loginUrl}\nEmail: ${provisioned.ownerEmail}\nContraseña / Código de acceso: ${provisioned.tempCode}\nWorkspace inicial: ${provisioned.workspaceName}\n\nAl entrar, podrás crear Workspaces para tus clientes y dar de alta usuarios para tu equipo desde "Mi Equipo".`
+      : `Hi ${provisioned.ownerName}, your ${provisioned.agencyName} Sendípides account is live (${planLabel} Plan).\n\nLogin: ${provisioned.loginUrl}\nEmail: ${provisioned.ownerEmail}\nPassword / Access code: ${provisioned.tempCode}\nInitial workspace: ${provisioned.workspaceName}`;
 
     try {
       await navigator.clipboard.writeText(msg);
@@ -562,8 +560,8 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
         : `\nAccess code: ${member.accessCode}`
       : '';
     const msg = isEs
-      ? `Acceso a MiSender (${roleLabel})\nURL: ${loginUrl}\nEmail: ${member.email}${codeText}`
-      : `MiSender Access (${roleLabel})\nURL: ${loginUrl}\nEmail: ${member.email}${codeText}`;
+      ? `Acceso a Sendípides (${roleLabel})\nURL: ${loginUrl}\nEmail: ${member.email}${codeText}`
+      : `Sendípides Access (${roleLabel})\nURL: ${loginUrl}\nEmail: ${member.email}${codeText}`;
 
     try {
       await navigator.clipboard.writeText(msg);
@@ -576,11 +574,11 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-[#F4F7F5] text-[#14213D]">
+    <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-[#F5F8F6] text-[#14213D]">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white border border-[#DCE3DF] shadow-sm rounded-xl p-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-6">
         <div className="flex items-start gap-4">
-          <div className="w-11 h-11 rounded-xl bg-[#14213D] flex items-center justify-center text-[#D5ECD4] shrink-0">
+          <div className="w-11 h-11 rounded-xl bg-[#14213D] flex items-center justify-center text-[#5EE8A5] shrink-0">
             <Crown className="w-5 h-5" />
           </div>
           <div>
@@ -588,11 +586,11 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
               <h1 className="text-xl font-extrabold text-[#14213D] tracking-tight">
                 {isEs ? 'Consola Super Admin · Agencias y Usuarios' : 'Super Admin Console · Agencies & Users'}
               </h1>
-              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-lg bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3]">
+              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]">
                 Nivel 1 • SaaS Owner
               </span>
             </div>
-            <p className="text-xs text-[#5C6F68] mt-1 max-w-2xl leading-relaxed">
+            <p className="text-xs text-[#475D54] mt-1 max-w-2xl leading-relaxed">
               {isEs
                 ? 'Tu alcance como Super Admin se centra en crear agencias, asignar sus usuarios Administradores y gestionar sus planes. Cada Administrador crea luego sus Workspaces de clientes y su propio equipo.'
                 : 'Super Admin manages agencies, plans, and Agency Admin accounts. Each Agency Admin creates their own client Workspaces and team members.'}
@@ -601,70 +599,51 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
         </div>
       </div>
 
-      {/* Signature 4-Tone KPI Cards (NexaVerse Palette) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] rounded-xl p-4 space-y-1.5 shadow-sm">
-          <div className="flex items-center justify-between text-xs text-[#14213D]/80 font-semibold">
-            <span>{isEs ? 'Agencias / Workspaces' : 'Agencies / Workspaces'}</span>
-            <Building2 className="w-4 h-4 text-[#14213D]" />
-          </div>
-          <div className="text-2xl font-extrabold text-[#14213D] font-mono tabular-nums">
-            {workspaces.length}
-          </div>
-          <div className="text-[11px] text-[#5C6F68] font-mono tabular-nums">
-            {payingWorkspaces.length} {isEs ? 'activos pagos' : 'paid active'} •{' '}
-            {workspaces.length - payingWorkspaces.length} {isEs ? 'en trial / pausa' : 'trial / paused'}
-          </div>
-        </div>
-
-        <div className="bg-[#C3DAC3] border border-[#A1B0AB]/50 text-[#14213D] rounded-xl p-4 space-y-1.5 shadow-sm">
-          <div className="flex items-center justify-between text-xs text-[#14213D]/80 font-semibold">
-            <span>{isEs ? 'MRR Activo Estimado' : 'Estimated Active MRR'}</span>
-            <DollarSign className="w-4 h-4 text-[#14213D]" />
-          </div>
-          <div className="text-2xl font-extrabold text-[#14213D] font-mono tabular-nums">
-            ${estimatedMrrUsd.toLocaleString()}{' '}
-            <span className="text-xs font-normal text-[#14213D]/75">USD/mes</span>
-          </div>
-          <div className="text-[11px] text-[#14213D]/80 font-mono tabular-nums">
-            ≈ ARS ${estimatedMrrArs.toLocaleString('es-AR')} ({isEs ? 'potencial' : 'potential'} ${potentialMrrUsd} USD)
-          </div>
-        </div>
-
-        <div className="bg-[#A1B0AB] border border-[#5C6F68]/30 text-[#14213D] rounded-xl p-4 space-y-1.5 shadow-sm">
-          <div className="flex items-center justify-between text-xs text-[#14213D]/85 font-semibold">
-            <span>{isEs ? 'Usuarios en Plataforma' : 'Total Platform Users'}</span>
-            <Users className="w-4 h-4 text-[#14213D]" />
-          </div>
-          <div className="text-2xl font-extrabold text-[#14213D] font-mono tabular-nums">
-            {loadingMembers ? '—' : allMembers.length}
-          </div>
-          <div className="text-[11px] text-[#14213D]/80">
-            {isEs ? 'Super Admin, admins, SDRs y clientes' : 'Super Admin, agency admins, SDRs & viewers'}
-          </div>
-        </div>
-
-        <div className="bg-[#5C6F68] border border-[#5C6F68] text-white rounded-xl p-4 space-y-1.5 shadow-sm">
-          <div className="flex items-center justify-between text-xs text-white/85 font-semibold">
-            <span>{isEs ? 'Capacidad Casillas' : 'Mailbox Capacity'}</span>
-            <Server className="w-4 h-4 text-white" />
-          </div>
-          <div className="text-2xl font-extrabold text-white font-mono tabular-nums">
-            {unlimitedCount > 0 ? `${limitedMailboxesSum} + ${unlimitedCount}∞` : limitedMailboxesSum}
-          </div>
-          <div className="text-[11px] text-[#D5ECD4] font-mono tabular-nums">
-            {isEs
+      {/* Flat MetricStrip Summary */}
+      <MetricStrip
+        items={[
+          {
+            id: 'backoffice-workspaces',
+            label: isEs ? 'Agencias / Workspaces' : 'Agencies / Workspaces',
+            value: workspaces.length,
+            sublabel: `${payingWorkspaces.length} ${isEs ? 'activos pagos' : 'paid active'} · ${
+              workspaces.length - payingWorkspaces.length
+            } ${isEs ? 'en trial / pausa' : 'trial / paused'}`,
+          },
+          {
+            id: 'backoffice-mrr',
+            label: isEs ? 'MRR Activo Estimado' : 'Estimated Active MRR',
+            value: `$${estimatedMrrUsd.toLocaleString()} USD`,
+            sublabel: `≈ ARS $${estimatedMrrArs.toLocaleString('es-AR')} (${
+              isEs ? 'potencial' : 'potential'
+            } $${potentialMrrUsd} USD)`,
+            tone: 'positive',
+          },
+          {
+            id: 'backoffice-users',
+            label: isEs ? 'Usuarios en Plataforma' : 'Total Platform Users',
+            value: loadingMembers ? '—' : allMembers.length,
+            sublabel: isEs
+              ? 'Super Admin, admins, SDRs y clientes'
+              : 'Super Admin, agency admins, SDRs & viewers',
+          },
+          {
+            id: 'backoffice-mailboxes',
+            label: isEs ? 'Capacidad Casillas' : 'Mailbox Capacity',
+            value:
+              unlimitedCount > 0 ? `${limitedMailboxesSum} + ${unlimitedCount}∞` : limitedMailboxesSum,
+            sublabel: isEs
               ? `${unlimitedCount} planes Agency ilimitados`
-              : `${unlimitedCount} unlimited Agency plans`}
-          </div>
-        </div>
-      </div>
+              : `${unlimitedCount} unlimited Agency plans`,
+          },
+        ]}
+      />
 
       {/* Concierge Onboarding Form + Generated Credentials */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <form
           onSubmit={handleCreateAgency}
-          className="lg:col-span-7 bg-white border border-[#DCE3DF] shadow-sm rounded-xl p-6 space-y-4"
+          className="lg:col-span-7 bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-6 space-y-4"
         >
           <div className="flex items-center justify-between">
             <div>
@@ -676,7 +655,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                     : 'Onboard New Agency & Admin User'}
                 </span>
               </h2>
-              <p className="text-xs text-[#5C6F68] mt-0.5">
+              <p className="text-xs text-[#475D54] mt-0.5">
                 {isEs
                   ? 'Crea su espacio aislado inicial y genera el usuario Administrador con su código de acceso.'
                   : 'Creates an isolated initial workspace and provisions the Agency Admin user with an access code.'}
@@ -693,7 +672,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label className="block text-xs font-semibold text-[#5C6F68] mb-1.5">
+              <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
                 {isEs ? 'Nombre de la Agencia *' : 'Agency Name *'}
               </label>
               <input
@@ -702,12 +681,12 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                 value={clientName}
                 onChange={(e) => setClientName(e.target.value)}
                 placeholder="Ej: Impulso Digital B2B"
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none transition"
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#5C6F68] mb-1.5">
+              <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
                 {isEs ? 'Workspace Inicial' : 'Initial Workspace Name'}
               </label>
               <input
@@ -715,12 +694,12 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                 value={workspaceName}
                 onChange={(e) => setWorkspaceName(e.target.value)}
                 placeholder="Ej: Principal Impulso Digital"
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none transition"
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#5C6F68] mb-1.5">
+              <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
                 {isEs ? 'Nombre del Admin Agencia *' : 'Agency Admin Full Name *'}
               </label>
               <input
@@ -729,12 +708,12 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                 value={ownerName}
                 onChange={(e) => setOwnerName(e.target.value)}
                 placeholder="Ej: Carlos Vega"
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none transition"
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#5C6F68] mb-1.5">
+              <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
                 {isEs ? 'Email del Admin Agencia *' : 'Agency Admin Email *'}
               </label>
               <input
@@ -743,12 +722,12 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                 value={ownerEmail}
                 onChange={(e) => setOwnerEmail(e.target.value)}
                 placeholder="carlos@impulsodigital.com"
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs font-mono text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none transition"
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-xs font-mono text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#5C6F68] mb-1.5">
+              <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
                 {isEs ? 'Contraseña / Código de Acceso *' : 'Initial Password / Access Code *'}
               </label>
               <div className="flex items-center gap-1.5">
@@ -758,13 +737,13 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                   minLength={4}
                   value={initialAccessCode}
                   onChange={(e) => setInitialAccessCode(e.target.value)}
-                  className="flex-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs font-mono text-[#14213D] focus:outline-none transition"
+                  className="flex-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-xs font-mono text-[#14213D] focus:outline-none transition"
                 />
                 <button
                   type="button"
-                  onClick={() => setInitialAccessCode(makeTempAccessCode('MiSender'))}
+                  onClick={() => setInitialAccessCode(makeTempAccessCode('Sendipides'))}
                   title={isEs ? 'Generar código aleatorio' : 'Generate random code'}
-                  className="p-2 rounded-lg bg-[#EEF3F0] hover:bg-[#D5ECD4] border border-[#DCE3DF] text-[#14213D] transition cursor-pointer"
+                  className="p-2 rounded-lg bg-[#ECF2EF] hover:bg-[#E6F6EE] border border-[#D6E2DC] text-[#14213D] transition cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                 </button>
@@ -773,13 +752,13 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs font-semibold text-[#5C6F68] mb-1.5">
+                <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
                   {isEs ? 'Plan SaaS' : 'SaaS Plan'}
                 </label>
                 <select
                   value={plan}
                   onChange={(e) => setPlan(e.target.value as WorkspacePlan)}
-                  className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-2.5 py-2 text-xs text-[#14213D] font-mono tabular-nums focus:outline-none cursor-pointer transition"
+                  className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-2 text-xs text-[#14213D] font-mono tabular-nums focus:outline-none cursor-pointer transition"
                 >
                   <option value="starter">Starter ($39)</option>
                   <option value="growth">Growth ($79)</option>
@@ -788,13 +767,13 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#5C6F68] mb-1.5">
+                <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
                   {isEs ? 'Estado' : 'Status'}
                 </label>
                 <select
                   value={status}
                   onChange={(e) => setStatus(e.target.value as SubscriptionStatus)}
-                  className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-2.5 py-2 text-xs text-[#14213D] focus:outline-none cursor-pointer transition"
+                  className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-2 text-xs text-[#14213D] focus:outline-none cursor-pointer transition"
                 >
                   <option value="active">{isEs ? 'Activo' : 'Active'}</option>
                   <option value="trialing">{isEs ? 'Trial 7d' : 'Trial 7d'}</option>
@@ -806,9 +785,9 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
           <button
             type="submit"
             disabled={submitting}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold px-5 py-2.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50 shadow-sm"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] text-white font-semibold px-5 py-2.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50 shadow-sm"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#D5ECD4]" />
+            <Sparkles className="w-3.5 h-3.5 text-[#5EE8A5]" />
             <span>
               {submitting
                 ? isEs
@@ -822,16 +801,16 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
         </form>
 
         {/* Credentials Card */}
-        <div className="lg:col-span-5 bg-white border border-[#DCE3DF] shadow-sm rounded-xl p-6 space-y-4">
+        <div className="lg:col-span-5 bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-6 space-y-4">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] flex items-center justify-center">
+            <div className="w-8 h-8 rounded-lg bg-[#E6F6EE] border border-[#B3E2CA] text-[#14213D] flex items-center justify-center">
               <KeyRound className="w-4 h-4" />
             </div>
             <div>
               <h3 className="text-sm font-bold text-[#14213D]">
                 {isEs ? 'Tarjeta de Credenciales Listas' : 'Ready-to-Send Credentials Card'}
               </h3>
-              <p className="text-[11px] text-[#5C6F68]">
+              <p className="text-[11px] text-[#475D54]">
                 {isEs
                   ? 'Envía estos datos al Administrador para que continúe su configuración'
                   : 'Share these credentials with the Agency Admin to start'}
@@ -840,31 +819,31 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
           </div>
 
           {provisioned ? (
-            <div className="bg-[#F4F7F5] border border-[#C3DAC3] rounded-xl p-4 space-y-3">
+            <div className="bg-[#F5F8F6] border border-[#B3E2CA] rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#14213D]">{provisioned.agencyName}</span>
-                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-lg bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3] font-bold">
+                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA] font-bold">
                   {SAAS_PLANS[provisioned.plan].name} • {provisioned.status}
                 </span>
               </div>
 
               <div className="space-y-1.5 text-xs">
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#5C6F68]">{isEs ? 'Admin Agencia:' : 'Agency Admin:'}</span>
+                  <span className="text-[#475D54]">{isEs ? 'Admin Agencia:' : 'Agency Admin:'}</span>
                   <span className="text-[#14213D] font-semibold">{provisioned.ownerName}</span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#5C6F68]">Email:</span>
+                  <span className="text-[#475D54]">Email:</span>
                   <span className="text-[#14213D] font-mono">{provisioned.ownerEmail}</span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#5C6F68]">{isEs ? 'Contraseña inicial:' : 'Initial code:'}</span>
-                  <span className="text-[#14213D] bg-[#D5ECD4] px-2 py-0.5 rounded font-mono tabular-nums font-bold">
+                  <span className="text-[#475D54]">{isEs ? 'Contraseña inicial:' : 'Initial code:'}</span>
+                  <span className="text-[#14213D] bg-[#E6F6EE] px-2 py-0.5 rounded font-mono tabular-nums font-bold">
                     {provisioned.tempCode}
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="text-[#5C6F68] shrink-0">Workspace:</span>
+                  <span className="text-[#475D54] shrink-0">Workspace:</span>
                   <span className="text-[#14213D] font-medium text-right truncate">
                     {provisioned.workspaceName}
                   </span>
@@ -875,9 +854,9 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                 <button
                   type="button"
                   onClick={handleCopyCredentials}
-                  className="flex-1 flex items-center justify-center gap-1.5 bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold py-2 px-3 rounded-lg text-xs transition cursor-pointer"
+                  className="flex-1 flex items-center justify-center gap-1.5 bg-[#14213D] hover:bg-[#1D2F54] text-white font-semibold py-2 px-3 rounded-lg text-xs transition cursor-pointer"
                 >
-                  {copiedCreds ? <Check className="w-3.5 h-3.5 text-[#D5ECD4]" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedCreds ? <Check className="w-3.5 h-3.5 text-[#5EE8A5]" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>
                     {copiedCreds
                       ? isEs
@@ -910,7 +889,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                       credits: SAAS_PLANS[provisioned.plan].credits,
                     });
                   }}
-                  className="flex items-center justify-center gap-1.5 bg-white hover:bg-[#EEF3F0] border border-[#DCE3DF] text-[#14213D] font-semibold py-2 px-3 rounded-lg text-xs transition cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 bg-white hover:bg-[#ECF2EF] border border-[#D6E2DC] text-[#14213D] font-semibold py-2 px-3 rounded-lg text-xs transition cursor-pointer"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   <span>{isEs ? 'Entrar como Admin' : 'Enter as Admin'}</span>
@@ -918,8 +897,8 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
               </div>
             </div>
           ) : (
-            <div className="bg-[#F4F7F5] border border-dashed border-[#A1B0AB] rounded-xl p-6 text-center space-y-2">
-              <p className="text-xs text-[#5C6F68] leading-relaxed">
+            <div className="bg-[#F5F8F6] border border-dashed border-[#6E8279] rounded-xl p-6 text-center space-y-2">
+              <p className="text-xs text-[#475D54] leading-relaxed">
                 {isEs
                   ? 'Al generar una agencia en el formulario, aparecerán aquí las credenciales exactas de acceso (Email + Contraseña inicial) listas para entregar a tu cliente.'
                   : 'Once you create an agency on the left, its email and initial password will appear here ready to share.'}
@@ -930,19 +909,19 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
       </div>
 
       {/* Agencies / Workspaces Table */}
-      <div className="bg-white border border-[#DCE3DF] shadow-sm rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#DCE3DF] flex items-center justify-between">
+      <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#D6E2DC] flex items-center justify-between">
           <div>
             <h2 className="text-sm font-bold text-[#14213D]">
               {isEs ? 'Agencias y Workspaces Registrados' : 'Registered Agencies & Workspaces'}
             </h2>
-            <p className="text-xs text-[#5C6F68]">
+            <p className="text-xs text-[#475D54]">
               {isEs
                 ? 'Cambia planes, activa o pausa suscripciones, entra como Administrador de agencia para soporte o elimina espacios.'
                 : 'Change plans, toggle subscriptions, enter as Agency Admin, or delete workspaces.'}
             </p>
           </div>
-          <span className="text-xs font-mono tabular-nums text-[#5C6F68]">
+          <span className="text-xs font-mono tabular-nums text-[#475D54]">
             {workspaces.length} {isEs ? 'espacios' : 'workspaces'}
           </span>
         </div>
@@ -950,7 +929,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-[#DCE3DF] text-[11px] uppercase tracking-wider text-[#5C6F68] bg-[#EEF3F0]">
+              <tr className="border-b border-[#D6E2DC] text-[11px] uppercase tracking-wider text-[#475D54] bg-[#ECF2EF]">
                 <th className="py-3 px-4">{isEs ? 'Agencia / Workspace' : 'Agency / Workspace'}</th>
                 <th className="py-3 px-4">{isEs ? 'Admin / Equipo' : 'Admin / Team'}</th>
                 <th className="py-3 px-4">{isEs ? 'Plan SaaS' : 'SaaS Plan'}</th>
@@ -959,10 +938,10 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                 <th className="py-3 px-4 text-right">{isEs ? 'Acciones' : 'Actions'}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#DCE3DF] text-xs">
+            <tbody className="divide-y divide-[#D6E2DC] text-xs">
               {workspaces.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 px-6 text-center text-xs text-[#5C6F68]">
+                  <td colSpan={6} className="py-10 px-6 text-center text-xs text-[#475D54]">
                     {isEs
                       ? 'No hay agencias creadas todavía. Completa el formulario superior para dar de alta la primera agencia y asignarle su Administrador.'
                       : 'No agencies created yet. Use the form above to onboard the first agency and assign its Admin.'}
@@ -982,20 +961,20 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                   const isBusy = updatingId === ws.id;
 
                   return (
-                    <tr key={ws.id} className="hover:bg-[#F4F7F5] transition">
+                    <tr key={ws.id} className="hover:bg-[#F5F8F6] transition">
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-[#14213D] flex items-center gap-2">
                           <span>{ws.clientName || ws.name}</span>
                           {isActiveWs && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-lg bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3]">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]">
                               {isEs ? 'Seleccionado' : 'Selected'}
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-[#5C6F68]">
+                        <div className="text-[11px] text-[#475D54]">
                           {ws.name} • <span className="font-mono text-[10px]">{ws.id}</span>
                           {ws.agencyId && (
-                            <span className="ml-1.5 font-mono text-[10px] text-[#5C6F68]/80">
+                            <span className="ml-1.5 font-mono text-[10px] text-[#475D54]/80">
                               ({ws.agencyId})
                             </span>
                           )}
@@ -1006,7 +985,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                         <div className="text-[#14213D] font-mono text-[11px]">
                           {ws.ownerEmail || '—'}
                         </div>
-                        <div className="text-[10px] text-[#5C6F68] font-mono tabular-nums">
+                        <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
                           {wsMembers.length} {isEs ? 'usuarios en agencia' : 'agency users'}
                         </div>
                       </td>
@@ -1018,7 +997,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                           onChange={(e) =>
                             void handleUpdateWorkspace(ws, { plan: e.target.value as WorkspacePlan })
                           }
-                          className="bg-[#F4F7F5] border border-[#DCE3DF] hover:border-[#14213D] rounded-lg px-2.5 py-1 text-xs text-[#14213D] font-mono tabular-nums focus:outline-none cursor-pointer disabled:opacity-50 transition"
+                          className="bg-[#F5F8F6] border border-[#D6E2DC] hover:border-[#14213D] rounded-lg px-2.5 py-1 text-xs text-[#14213D] font-mono tabular-nums focus:outline-none cursor-pointer disabled:opacity-50 transition"
                         >
                           <option value="starter">Starter ($39/m)</option>
                           <option value="growth">Growth ($79/m)</option>
@@ -1030,7 +1009,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold uppercase border ${
                             wsStatus === 'active'
-                              ? 'bg-[#D5ECD4] text-[#14213D] border-[#C3DAC3]'
+                              ? 'bg-[#E6F6EE] text-[#14213D] border-[#B3E2CA]'
                               : wsStatus === 'trialing'
                                 ? 'bg-amber-50 text-amber-800 border-amber-200'
                                 : 'bg-rose-50 text-rose-700 border-rose-200'
@@ -1045,7 +1024,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                           {(ws.maxAccounts ?? 10) >= 999 ? '∞' : ws.maxAccounts}{' '}
                           {isEs ? 'casillas' : 'boxes'} • {(ws.maxLeads ?? 10000).toLocaleString()} leads
                         </div>
-                        <div className="text-[10px] text-[#5C6F68] font-semibold">
+                        <div className="text-[10px] text-[#475D54] font-semibold">
                           {ws.credits.toLocaleString()} {isEs ? 'créditos' : 'credits'}
                         </div>
                       </td>
@@ -1063,7 +1042,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer disabled:opacity-50 ${
                               wsStatus === 'active'
                                 ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
-                                : 'bg-[#D5ECD4] hover:bg-[#C3DAC3] text-[#14213D] border-[#C3DAC3]'
+                                : 'bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 text-[#14213D] border-[#B3E2CA]'
                             }`}
                           >
                             {wsStatus === 'active' ? (
@@ -1083,9 +1062,9 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleEnterAsAgencyAdmin(ws)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#EEF3F0] hover:bg-[#14213D] text-[#14213D] hover:text-white border border-[#DCE3DF] hover:border-[#14213D] transition cursor-pointer group disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#ECF2EF] hover:bg-[#14213D] text-[#14213D] hover:text-white border border-[#D6E2DC] hover:border-[#14213D] transition cursor-pointer group disabled:opacity-50"
                           >
-                            <LogIn className="w-3.5 h-3.5 text-[#14213D] group-hover:text-[#D5ECD4]" />
+                            <LogIn className="w-3.5 h-3.5 text-[#14213D] group-hover:text-[#5EE8A5]" />
                             <span>{isEs ? 'Entrar como Admin' : 'Enter as Admin'}</span>
                           </button>
 
@@ -1094,7 +1073,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                             disabled={isBusy}
                             onClick={() => void handleDeleteWorkspace(ws)}
                             title={isEs ? 'Eliminar Workspace' : 'Delete Workspace'}
-                            className="p-1.5 rounded-lg text-[#5C6F68] hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50"
+                            className="p-1.5 rounded-lg text-[#475D54] hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1110,8 +1089,8 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
       </div>
 
       {/* Platform Users & Agency Admins Directory */}
-      <div className="bg-white border border-[#DCE3DF] shadow-sm rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#DCE3DF] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#D6E2DC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-[#14213D] flex items-center gap-2">
               <Users className="w-4 h-4 text-[#14213D]" />
@@ -1119,7 +1098,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                 {isEs ? 'Usuarios y Administradores de Agencia' : 'Platform Users & Agency Admins'}
               </span>
             </h2>
-            <p className="text-xs text-[#5C6F68]">
+            <p className="text-xs text-[#475D54]">
               {isEs
                 ? 'Asigna administradores adicionales a cualquier agencia, consulta códigos de acceso o cambia roles.'
                 : 'Assign extra admins to an agency, review access codes, or manage user roles.'}
@@ -1127,16 +1106,16 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-xs font-mono tabular-nums text-[#5C6F68]">
+            <span className="text-xs font-mono tabular-nums text-[#475D54]">
               {allMembers.length} {isEs ? 'usuarios' : 'users'}
             </span>
             {workspaces.length > 0 && (
               <button
                 type="button"
                 onClick={() => setShowAddUserForm((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold px-3 py-1.5 rounded-lg text-xs transition cursor-pointer shadow-sm"
+                className="inline-flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1D2F54] text-white font-semibold px-3 py-1.5 rounded-lg text-xs transition cursor-pointer shadow-sm"
               >
-                <UserPlus className="w-3.5 h-3.5 text-[#D5ECD4]" />
+                <UserPlus className="w-3.5 h-3.5 text-[#5EE8A5]" />
                 <span>
                   {showAddUserForm
                     ? isEs
@@ -1154,11 +1133,11 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
         {showAddUserForm && workspaces.length > 0 && (
           <form
             onSubmit={handleAddUserToAgency}
-            className="p-5 bg-[#F4F7F5] border-b border-[#DCE3DF] space-y-3"
+            className="p-5 bg-[#F5F8F6] border-b border-[#D6E2DC] space-y-3"
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <div>
-                <label className="block text-[11px] font-semibold text-[#5C6F68] mb-1">
+                <label className="block text-[11px] font-semibold text-[#475D54] mb-1">
                   {isEs ? 'Nombre Completo *' : 'Full Name *'}
                 </label>
                 <input
@@ -1167,12 +1146,12 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                   value={newUserFullName}
                   onChange={(e) => setNewUserFullName(e.target.value)}
                   placeholder="Ej: Laura Paz"
-                  className="w-full bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-1.5 text-xs text-[#14213D] focus:outline-none"
+                  className="w-full bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-1.5 text-xs text-[#14213D] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#5C6F68] mb-1">
+                <label className="block text-[11px] font-semibold text-[#475D54] mb-1">
                   {isEs ? 'Email *' : 'Email *'}
                 </label>
                 <input
@@ -1181,12 +1160,12 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                   value={newUserEmail}
                   onChange={(e) => setNewUserEmail(e.target.value)}
                   placeholder="laura@agencia.com"
-                  className="w-full bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-1.5 text-xs font-mono text-[#14213D] focus:outline-none"
+                  className="w-full bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-1.5 text-xs font-mono text-[#14213D] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#5C6F68] mb-1">
+                <label className="block text-[11px] font-semibold text-[#475D54] mb-1">
                   {isEs ? 'Código de Acceso *' : 'Access Code *'}
                 </label>
                 <input
@@ -1195,18 +1174,18 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                   minLength={4}
                   value={newUserAccessCode}
                   onChange={(e) => setNewUserAccessCode(e.target.value)}
-                  className="w-full bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-1.5 text-xs font-mono text-[#14213D] focus:outline-none"
+                  className="w-full bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-1.5 text-xs font-mono text-[#14213D] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#5C6F68] mb-1">
+                <label className="block text-[11px] font-semibold text-[#475D54] mb-1">
                   {isEs ? 'Agencia / Workspace *' : 'Agency / Workspace *'}
                 </label>
                 <select
                   value={effectiveNewUserWorkspaceId}
                   onChange={(e) => setNewUserWorkspaceId(e.target.value)}
-                  className="w-full bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
+                  className="w-full bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
                 >
                   {workspaces.map((ws) => (
                     <option key={ws.id} value={ws.id}>
@@ -1217,14 +1196,14 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-[#5C6F68] mb-1">
+                <label className="block text-[11px] font-semibold text-[#475D54] mb-1">
                   {isEs ? 'Rol' : 'Role'}
                 </label>
                 <div className="flex items-center gap-2">
                   <select
                     value={newUserRole}
                     onChange={(e) => setNewUserRole(e.target.value as UserRole)}
-                    className="flex-1 bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
+                    className="flex-1 bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
                   >
                     <option value="admin">{isEs ? 'Admin Agencia' : 'Agency Admin'}</option>
                     <option value="campaign_manager">{isEs ? 'Gestor (SDR)' : 'Manager'}</option>
@@ -1233,7 +1212,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                   <button
                     type="submit"
                     disabled={submittingUser}
-                    className="px-3.5 py-1.5 bg-[#14213D] hover:bg-[#1E3158] text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    className="px-3.5 py-1.5 bg-[#14213D] hover:bg-[#1D2F54] text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
                     {submittingUser ? '...' : isEs ? 'Guardar' : 'Save'}
                   </button>
@@ -1246,7 +1225,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-[#DCE3DF] text-[11px] uppercase tracking-wider text-[#5C6F68] bg-[#EEF3F0]">
+              <tr className="border-b border-[#D6E2DC] text-[11px] uppercase tracking-wider text-[#475D54] bg-[#ECF2EF]">
                 <th className="py-3 px-4">{isEs ? 'Usuario' : 'User'}</th>
                 <th className="py-3 px-4">{isEs ? 'Agencia / Empresa' : 'Agency / Company'}</th>
                 <th className="py-3 px-4">{isEs ? 'Código de Acceso' : 'Access Code'}</th>
@@ -1254,7 +1233,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                 <th className="py-3 px-4 text-right">{isEs ? 'Acciones' : 'Actions'}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#DCE3DF] text-xs">
+            <tbody className="divide-y divide-[#D6E2DC] text-xs">
               {allMembers.map((member) => {
                 const isFounderAccount = member.id === 'admin-default';
                 const isBusy = updatingId === member.id;
@@ -1264,17 +1243,17 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                   .filter(Boolean);
 
                 return (
-                  <tr key={member.id} className="hover:bg-[#F4F7F5] transition">
+                  <tr key={member.id} className="hover:bg-[#F5F8F6] transition">
                     <td className="py-3 px-4">
                       <div className="font-bold text-[#14213D] flex items-center gap-2">
                         <span>{member.fullName}</span>
                         {isFounderAccount && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-lg bg-[#14213D] text-[#D5ECD4] font-semibold">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-lg bg-[#14213D] text-[#5EE8A5] font-semibold">
                             {isEs ? 'Fundador' : 'Founder'}
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-[#5C6F68] font-mono">{member.email}</div>
+                      <div className="text-[11px] text-[#475D54] font-mono">{member.email}</div>
                     </td>
 
                     <td className="py-3 px-4">
@@ -1282,7 +1261,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                         {member.company || '—'}
                       </div>
                       {memberWsNames.length > 0 && (
-                        <div className="text-[10px] text-[#5C6F68] truncate max-w-[220px]">
+                        <div className="text-[10px] text-[#475D54] truncate max-w-[220px]">
                           {memberWsNames.join(', ')}
                         </div>
                       )}
@@ -1290,17 +1269,17 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
 
                     <td className="py-3 px-4">
                       {member.accessCode ? (
-                        <span className="font-mono text-[11px] bg-[#EEF3F0] border border-[#DCE3DF] px-2 py-0.5 rounded text-[#14213D]">
+                        <span className="font-mono text-[11px] bg-[#ECF2EF] border border-[#D6E2DC] px-2 py-0.5 rounded text-[#14213D]">
                           {isFounderAccount ? '••••••••' : member.accessCode}
                         </span>
                       ) : (
-                        <span className="text-[11px] text-[#5C6F68]">Supabase Auth</span>
+                        <span className="text-[11px] text-[#475D54]">Supabase Auth</span>
                       )}
                     </td>
 
                     <td className="py-3 px-4">
                       {isFounderAccount ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3]">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]">
                           <Crown className="w-3 h-3" />
                           <span>{isEs ? roleCfg.labelEs : roleCfg.labelEn}</span>
                         </span>
@@ -1311,7 +1290,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                           onChange={(e) =>
                             void handleUpdateMemberRole(member, e.target.value as UserRole)
                           }
-                          className="bg-[#F4F7F5] border border-[#DCE3DF] hover:border-[#14213D] rounded-lg px-2.5 py-1 text-xs text-[#14213D] focus:outline-none cursor-pointer disabled:opacity-50"
+                          className="bg-[#F5F8F6] border border-[#D6E2DC] hover:border-[#14213D] rounded-lg px-2.5 py-1 text-xs text-[#14213D] focus:outline-none cursor-pointer disabled:opacity-50"
                         >
                           <option value="admin">{isEs ? 'Admin Agencia' : 'Agency Admin'}</option>
                           <option value="campaign_manager">
@@ -1329,12 +1308,12 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                           type="button"
                           onClick={() => void handleCopyMemberAccess(member)}
                           title={isEs ? 'Copiar acceso' : 'Copy access'}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#EEF3F0] hover:bg-[#DCE3DF] border border-[#DCE3DF] text-[#14213D] transition cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#ECF2EF] hover:bg-[#D6E2DC] border border-[#D6E2DC] text-[#14213D] transition cursor-pointer"
                         >
                           {copiedMemberId === member.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-700" />
+                            <Check className="w-3.5 h-3.5 text-[#143326]" />
                           ) : (
-                            <Copy className="w-3.5 h-3.5 text-[#5C6F68]" />
+                            <Copy className="w-3.5 h-3.5 text-[#475D54]" />
                           )}
                           <span>{isEs ? 'Acceso' : 'Access'}</span>
                         </button>
@@ -1353,7 +1332,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                                 allowedWorkspaceIds: member.allowedWorkspaceIds,
                               });
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#EEF3F0] hover:bg-[#14213D] text-[#14213D] hover:text-white border border-[#DCE3DF] hover:border-[#14213D] transition cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#ECF2EF] hover:bg-[#14213D] text-[#14213D] hover:text-white border border-[#D6E2DC] hover:border-[#14213D] transition cursor-pointer"
                           >
                             <LogIn className="w-3 h-3" />
                             <span>{isEs ? 'Simular' : 'Impersonate'}</span>
@@ -1366,7 +1345,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
                             disabled={isBusy}
                             onClick={() => void handleDeleteMember(member)}
                             title={isEs ? 'Eliminar usuario' : 'Remove user'}
-                            className="p-1.5 rounded-lg text-[#5C6F68] hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50"
+                            className="p-1.5 rounded-lg text-[#475D54] hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

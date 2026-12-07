@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ArrowLeft, Plus, Play, Eye } from 'lucide-react';
+import { Plus, Eye } from 'lucide-react';
 import Topbar from '@/components/Topbar';
 import Sidebar from '@/components/Sidebar';
 import LeadFinderView from '@/components/LeadFinderView';
+import SuppressionView from '@/components/SuppressionView';
 import AccountsView from '@/components/AccountsView';
 import CampaignEditor from '@/components/CampaignEditor';
 import CampaignsListView from '@/components/CampaignsListView';
@@ -13,9 +14,6 @@ import UniboxView from '@/components/UniboxView';
 import CrmView from '@/components/CrmView';
 import AnalyticsView from '@/components/AnalyticsView';
 import CopilotDrawer from '@/components/CopilotDrawer';
-import ModeSelectionModal from '@/components/ModeSelectionModal';
-import SimpleCampaignView from '@/components/simple/SimpleCampaignView';
-import SimpleAccountsView from '@/components/simple/SimpleAccountsView';
 import BillingView from '@/components/BillingView';
 import AuthModal from '@/components/AuthModal';
 import GuidedTourModal from '@/components/GuidedTourModal';
@@ -26,29 +24,28 @@ import FounderBackofficeView from '@/components/FounderBackofficeView';
 import {
   AppTab,
   Campaign,
+  EmailThread,
   Lead,
   SenderAccount,
   UserRole,
   ROLE_PERMISSIONS,
+  SAAS_PLANS,
   canAccessTab,
   getDefaultTabForRole,
+  normalizePlan,
   normalizeRole,
 } from '@/types';
-import { useViewMode } from '@/context/ViewModeContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
-import { buildMarketReviewConfirmOptions } from '@/components/MarketReviewNotice';
 import {
-  applyMarketReviewAckToOptions,
   getEligibleLeadsForDispatch,
   getMissingMarketReviewCountries,
 } from '@/core/services/MarketReviewGuard';
 
 function HomeContent() {
-  const { mode } = useViewMode();
   const { language } = useLanguage();
-  const { showToast, confirm } = useFeedback();
+  const { showToast } = useFeedback();
   const {
     user,
     loading: authLoading,
@@ -215,6 +212,44 @@ function HomeContent() {
     } catch {}
   };
 
+  const handlePromoteToCrm = async (thread: EmailThread) => {
+    const targetWsId = currentWorkspace.id || thread.workspaceId || 'ws-primary';
+    try {
+      const res = await fetch(`/api/deals?workspaceId=${encodeURIComponent(targetWsId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: targetWsId,
+          leadId: thread.leadId,
+          contactName: thread.leadName || thread.leadEmail,
+          contactEmail: thread.leadEmail,
+          companyName: thread.companyName || '',
+          title: `${thread.companyName || thread.leadName || thread.leadEmail} — ${
+            language === 'es' ? 'Respuesta' : 'Reply'
+          }`,
+          stage: thread.sentiment === 'meeting-booked' ? 'demo' : 'positive',
+          value: 0,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Failed to create CRM deal');
+      }
+      showToast({
+        title: language === 'es' ? 'Oportunidad creada en CRM' : 'Deal created in CRM',
+        description: thread.companyName || thread.leadEmail,
+        variant: 'success',
+      });
+      setCurrentTab('crm');
+    } catch (err) {
+      showToast({
+        title: language === 'es' ? 'Error al mover a CRM' : 'Failed to promote to CRM',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      });
+    }
+  };
+
   // Background Auto-Scheduler: checks active campaigns every 25s and dispatches when inside scheduled window
   useEffect(() => {
     if (!user || rolePerms.isReadOnly || !currentWorkspace.id || userRole === 'super_admin') return;
@@ -276,8 +311,8 @@ function HomeContent() {
 
   if (authLoading) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#F4F7F5] text-[#14213D]">
-        <div className="w-8 h-8 border-4 border-[#14213D] border-t-transparent rounded-full animate-spin" />
+      <div className="flex h-screen w-screen items-center justify-center bg-[#F5F8F6] text-[#14213D]">
+        <div className="w-8 h-8 border-4 border-[#0D9E59] border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -293,12 +328,14 @@ function HomeContent() {
     loadedWorkspaceId !== null &&
     loadedWorkspaceId !== currentWorkspace.id;
   const isWorkspaceLoading = isOperationalRole && (loading || isWorkspaceSwitching);
+  const workspacePlanLabel = currentWorkspace.id
+    ? (currentWorkspace.subscriptionStatus || 'trialing') === 'trialing'
+      ? 'Trial'
+      : SAAS_PLANS[normalizePlan(currentWorkspace.plan)].name
+    : undefined;
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#F4F7F5] text-[#14213D] font-sans">
-      {/* Onboarding Mode Selection Modal (Operational roles only) */}
-      {isOperationalRole && <ModeSelectionModal />}
-
+    <div className="flex h-screen w-screen overflow-hidden bg-[#F5F8F6] text-[#14213D] font-sans">
       {/* Interactive 7-Station Guided Tour Modal */}
       {isTourOpen && (
         <GuidedTourModal
@@ -308,11 +345,14 @@ function HomeContent() {
         />
       )}
 
-      {/* Sidebar with Dynamic Modules based on Simple vs Pro and RBAC */}
+      {/* Sidebar with Dynamic Modules filtered by RBAC */}
       <Sidebar
         currentTab={effectiveTab}
         setCurrentTab={(tab) => {
           if (canAccessTab(userRole, tab)) {
+            if (tab === 'campaigns' && effectiveTab === 'campaigns') {
+              setCampaignViewMode('list');
+            }
             setCurrentTab(tab);
           }
           setIsMobileSidebarOpen(false);
@@ -323,14 +363,17 @@ function HomeContent() {
         }}
         isCopilotOpen={isCopilotOpen}
         unreadCount={uniboxUnreadCount}
+        accounts={accounts}
+        workspacePlanLabel={workspacePlanLabel}
         mobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
 
       {/* Main Workspace Frame */}
       <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
-        {/* Global Topbar: Workspace Switcher, Global Search, Credits, Language & Simple/Pro Toggle */}
+        {/* Global Topbar: Module Title, Command Palette, Workspace Switcher & Consolidated Profile Menu */}
         <Topbar
+          currentTab={effectiveTab}
           currentWorkspace={currentWorkspace}
           workspaces={visibleWorkspaces}
           onSelectWorkspace={switchWorkspace}
@@ -357,10 +400,10 @@ function HomeContent() {
 
         {/* Read-Only Client Banner for Viewer role */}
         {rolePerms.isReadOnly && (
-          <div className="bg-[#D5ECD4] border-b border-[#C3DAC3] px-4 py-2 text-xs text-[#14213D] flex items-center justify-center gap-2 shrink-0">
-            <Eye className="w-3.5 h-3.5 text-[#14213D] shrink-0" />
+          <div className="bg-[#E6F6EE] border-b border-[#B3E2CA] px-4 py-2 text-xs text-[#143326] flex items-center justify-center gap-2 shrink-0">
+            <Eye className="w-3.5 h-3.5 text-[#0D9E59] shrink-0" />
             <span>
-              <strong className="font-semibold text-[#14213D]">
+              <strong className="font-semibold text-[#143326]">
                 {language === 'es' ? 'Modo Solo Lectura (Vista Cliente)' : 'Read-Only Mode (Client View)'}
               </strong>
               {' — '}
@@ -371,16 +414,16 @@ function HomeContent() {
           </div>
         )}
 
-        {/* View Switcher: Conditionally Renders Simple vs Pro Views */}
+        {/* View Switcher: Active Workspace Module */}
         <main className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
           {isWorkspaceLoading ? (
             <div className="flex-1 flex items-center justify-center">
-              <div className="w-8 h-8 border-4 border-[#14213D] border-t-transparent rounded-full animate-spin" />
+              <div className="w-8 h-8 border-4 border-[#0D9E59] border-t-transparent rounded-full animate-spin" />
             </div>
           ) : isOperationalRole && !currentWorkspace.id ? (
-            <div className="flex-1 flex items-center justify-center p-8 bg-[#F4F7F5] text-[#14213D]">
-              <div className="max-w-md w-full bg-white border border-[#DCE3DF] shadow-sm rounded-2xl p-6 text-center space-y-4">
-                <div className="w-12 h-12 rounded-xl bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] flex items-center justify-center mx-auto font-bold">
+            <div className="flex-1 flex items-center justify-center p-8 bg-[#F5F8F6] text-[#14213D]">
+              <div className="max-w-md w-full bg-white border border-[#D6E2DC] shadow-sm rounded-2xl p-6 text-center space-y-4">
+                <div className="w-12 h-12 rounded-xl bg-[#E6F6EE] border border-[#B3E2CA] text-[#0D9E59] flex items-center justify-center mx-auto font-bold">
                   <Plus className="w-6 h-6" />
                 </div>
                 <div className="space-y-1.5">
@@ -389,7 +432,7 @@ function HomeContent() {
                       ? 'Todavía no tienes un Workspace asignado'
                       : 'No Workspace assigned yet'}
                   </h2>
-                  <p className="text-xs text-[#5C6F68] leading-relaxed">
+                  <p className="text-xs text-[#475D54] leading-relaxed">
                     {rolePerms.canManageWorkspaces
                       ? language === 'es'
                         ? 'Crea el primer Workspace de cliente para tu agencia y comienza a conectar casillas, importar leads y lanzar campañas.'
@@ -403,7 +446,7 @@ function HomeContent() {
                   <button
                     type="button"
                     onClick={() => openAuthModal('workspace')}
-                    className="inline-flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold px-5 py-2.5 rounded-lg text-xs transition cursor-pointer shadow-sm"
+                    className="inline-flex items-center justify-center gap-2 bg-[#0D9E59] hover:bg-[#0A844A] text-white font-semibold px-5 py-2.5 rounded-lg text-xs transition cursor-pointer shadow-sm"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>
@@ -415,8 +458,8 @@ function HomeContent() {
             </div>
           ) : (
             <>
-              {/* Live Onboarding Readiness Checklist (only in Campaigns tab and non-readonly roles) */}
-              {!rolePerms.isReadOnly && effectiveTab === 'campaigns' && (
+              {/* Live Onboarding Readiness Checklist (only in Campaigns list view and non-readonly roles) */}
+              {!rolePerms.isReadOnly && effectiveTab === 'campaigns' && campaignViewMode === 'list' && (
                 <OnboardingChecklist
                   accounts={accounts}
                   campaigns={allCampaigns}
@@ -438,176 +481,28 @@ function HomeContent() {
               )}
 
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden [&>*]:max-h-full">
-              {/* CAMPAIGNS: List View vs Detail View (Simple / Pro) */}
+              {/* CAMPAIGNS: List View vs Detail View */}
               {effectiveTab === 'campaigns' && (
                 campaignViewMode === 'detail' && campaign ? (
                   <div className="flex-1 flex flex-col h-full overflow-hidden">
-                    {/* Top Campaign Switcher & Management Subbar */}
-                    <div className="h-11 px-5 border-b border-[#DCE3DF] bg-white text-[#14213D] flex items-center justify-between shrink-0 select-none">
-                      <div className="flex items-center gap-3">
-                        <button
-                          onClick={() => setCampaignViewMode('list')}
-                          className="flex items-center gap-1.5 text-[#5C6F68] hover:text-[#14213D] px-2.5 py-1 rounded-lg text-xs font-semibold hover:bg-[#EEF3F0] transition cursor-pointer"
-                        >
-                          <ArrowLeft className="w-3.5 h-3.5" />
-                          <span>{language === 'es' ? 'Todas las Campañas' : 'All Campaigns'}</span>
-                        </button>
-
-                        <div className="h-4 w-px bg-[#DCE3DF]" />
-
-                        {/* Campaign Selector Dropdown */}
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] text-[#5C6F68] font-medium">
-                            {language === 'es' ? 'Campaña:' : 'Campaign:'}
-                          </span>
-                          <select
-                            value={campaign.id}
-                            onChange={(e) => {
-                              const found = allCampaigns.find(c => c.id === e.target.value);
-                              if (found) setCampaign(found);
-                            }}
-                            className="bg-[#F4F7F5] border border-[#DCE3DF] hover:border-[#A1B0AB] focus:border-[#14213D] rounded-lg px-2.5 py-1 text-xs text-[#14213D] font-semibold focus:outline-none transition max-w-[240px] cursor-pointer"
-                          >
-                            {allCampaigns.map(c => (
-                              <option key={c.id} value={c.id}>
-                                {c.name} ({c.status})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <button
-                          disabled={rolePerms.isReadOnly}
-                          onClick={async () => {
-                            if (rolePerms.isReadOnly) return;
-                            const nextStatus: Campaign['status'] = campaign.status === 'active' ? 'paused' : 'active';
-                            let nextOptions = campaign.options;
-                            let acknowledged = false;
-
-                            if (nextStatus === 'active') {
-                              const { eligibleLeads, countryCodes, confirmOptions } =
-                                buildMarketReviewConfirmOptions(
-                                  campaign,
-                                  leads,
-                                  language === 'es',
-                                  'activate'
-                                );
-                              if (eligibleLeads.length > 0) {
-                                const confirmed = await confirm(confirmOptions);
-                                if (!confirmed) return;
-                                acknowledged = true;
-                                nextOptions = applyMarketReviewAckToOptions(
-                                  campaign,
-                                  countryCodes,
-                                  user?.email
-                                );
-                              }
-                            }
-
-                            const updated: Campaign = {
-                              ...campaign,
-                              status: nextStatus,
-                              ...(nextOptions ? { options: nextOptions } : {}),
-                            };
-
-                            try {
-                              const res = await fetch(
-                                `/api/campaigns/${campaign.id}?workspaceId=${encodeURIComponent(currentWorkspace.id)}`,
-                                {
-                                  method: 'PUT',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({
-                                    ...updated,
-                                    workspaceId: updated.workspaceId || currentWorkspace.id,
-                                    marketReviewAcknowledged: acknowledged,
-                                  }),
-                                }
-                              );
-                              if (!res.ok) {
-                                const errData = await res.json().catch(() => ({}));
-                                showToast({
-                                  title: language === 'es' ? 'No se pudo actualizar el estado' : 'Could not update campaign status',
-                                  description: errData?.error,
-                                  variant: 'error',
-                                });
-                                return;
-                              }
-                              const saved = await res.json().catch(() => updated);
-                              handleCampaignUpdated(saved?.id ? saved : updated);
-                            } catch {
-                              showToast({
-                                title: language === 'es' ? 'Error de red al guardar' : 'Network error while saving',
-                                variant: 'error',
-                              });
-                            }
-                          }}
-                          className={`flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-lg uppercase border transition shadow-sm ${
-                            rolePerms.isReadOnly ? 'cursor-not-allowed opacity-75' : 'cursor-pointer'
-                          } ${
-                            campaign.status === 'active'
-                              ? 'bg-[#D5ECD4] text-[#14213D] border-[#C3DAC3] hover:bg-[#C3DAC3]'
-                              : campaign.status === 'paused'
-                              ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                              : 'bg-[#EEF3F0] text-[#5C6F68] border-[#DCE3DF] hover:bg-[#DCE3DF] hover:text-[#14213D]'
-                          }`}
-                          title={
-                            rolePerms.isReadOnly
-                              ? (language === 'es' ? 'Solo lectura para clientes' : 'Read-only view')
-                              : (language === 'es' ? 'Haz clic para cambiar estado (Activa / Pausada)' : 'Click to toggle status')
-                          }
-                        >
-                          {campaign.status === 'active' ? (
-                            <>
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                              <span>{language === 'es' ? 'Activa' : 'Active'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Play className="w-3 h-3 fill-current" />
-                              <span>{language === 'es' ? 'Activar' : 'Activate'}</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-
-                      {!rolePerms.isReadOnly && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => setIsCreateCampaignModalOpen(true)}
-                            className="flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold px-3 py-1.5 rounded-lg text-xs shadow-sm transition cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>{language === 'es' ? 'Nueva Campaña' : 'New Campaign'}</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Active Campaign View: Simple Mode vs Pro Mode */}
-                    <div className="flex-1 overflow-hidden">
-                      {mode === 'simple' ? (
-                        <SimpleCampaignView
-                          campaign={campaign}
-                          onUpdateCampaign={handleCampaignUpdated}
-                          openCopilot={() => setIsCopilotOpen(true)}
-                          leads={leads}
-                          onRefreshLeads={handleLeadsUpdated}
-                        />
-                      ) : (
-                        <CampaignEditor
-                          campaign={campaign}
-                          onUpdateCampaign={handleCampaignUpdated}
-                          openCopilot={() => setIsCopilotOpen(true)}
-                          leads={leads}
-                          onRefreshLeads={handleLeadsUpdated}
-                        />
-                      )}
-                    </div>
+                    <CampaignEditor
+                      key={campaign.id}
+                      campaign={campaign}
+                      onUpdateCampaign={handleCampaignUpdated}
+                      openCopilot={() => setIsCopilotOpen(true)}
+                      leads={leads}
+                      onRefreshLeads={handleLeadsUpdated}
+                      onBack={() => setCampaignViewMode('list')}
+                      allCampaigns={allCampaigns}
+                      onSelectCampaign={(found) => setCampaign(found)}
+                      onCreateCampaign={() => setIsCreateCampaignModalOpen(true)}
+                    />
                   </div>
                 ) : (
                   <CampaignsListView
                     campaigns={allCampaigns}
                     leads={leads}
+                    accounts={accounts}
                     onSelectCampaign={(c) => {
                       setCampaign(c);
                       setCampaignViewMode('detail');
@@ -618,16 +513,10 @@ function HomeContent() {
                 )
               )}
 
-              {/* ACCOUNTS: Simple Mode (Traffic light health) vs Pro Mode (High-density table + DNS drawer) */}
-              {effectiveTab === 'accounts' && (
-                mode === 'simple' ? (
-                  <SimpleAccountsView />
-                ) : (
-                  <AccountsView />
-                )
-              )}
+              {/* ACCOUNTS: High-density table + DNS & Warmup drawer */}
+              {effectiveTab === 'accounts' && <AccountsView />}
 
-              {/* LEAD FINDER / GROUPS VIEWER: View, filter and edit lead groups */}
+              {/* CONTACTS / IMPORTED LISTS */}
               {effectiveTab === 'finder' && (
                 <LeadFinderView
                   campaigns={allCampaigns}
@@ -636,10 +525,18 @@ function HomeContent() {
                 />
               )}
 
-              {/* UNIBOX: Master-Detail 3-Panel with AI Sentiments & Real IMAP Sync */}
+              {/* GLOBAL SUPPRESSION LIST */}
+              {effectiveTab === 'suppression' && (
+                <SuppressionView onLeadsUpdated={handleLeadsUpdated} />
+              )}
+
+              {/* UNIBOX: Balanced 2-Panel Unified Inbox */}
               {effectiveTab === 'unibox' && (
                 <UniboxView
-                  onPromoteToCrm={() => setCurrentTab('crm')}
+                  leads={leads}
+                  campaigns={allCampaigns}
+                  accounts={accounts}
+                  onPromoteToCrm={handlePromoteToCrm}
                   onUnreadCountChange={setUniboxUnreadCount}
                   onLeadsSynced={fetchInitialData}
                 />
@@ -662,6 +559,7 @@ function HomeContent() {
                     if (found) setCampaign(found);
                   }}
                   leads={leads}
+                  accounts={accounts}
                   onRefreshData={fetchInitialData}
                 />
               )}
@@ -701,24 +599,6 @@ function HomeContent() {
             }}
           />
         </main>
-
-        {/* Persistent Slim Vectra Systems Footer */}
-        <footer className="h-8 px-5 border-t border-[#DCE3DF] bg-white flex items-center justify-between text-[11px] text-[#5C6F68] shrink-0 select-none">
-          <span>MiSender</span>
-          <span>
-            {language === 'es'
-              ? 'Software creado por Vectra Systems · '
-              : 'Software created by Vectra Systems · '}
-            <a
-              href="https://www.vectrasystems.com.ar"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-mono font-semibold text-[#14213D] hover:underline"
-            >
-              www.vectrasystems.com.ar
-            </a>
-          </span>
-        </footer>
       </div>
     </div>
   );

@@ -182,17 +182,17 @@ export default function AuthModal() {
       aria-modal="true"
       aria-labelledby="auth-modal-title"
       onClick={handleClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white border border-[#DCE3DF] text-[#14213D] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col"
+        className="bg-white border border-[#D6E2DC] text-[#14213D] rounded-2xl w-full max-w-lg shadow-md overflow-hidden flex flex-col"
       >
         {/* Modal Header */}
-        <div className="px-6 py-5 border-b border-[#DCE3DF] flex items-center justify-between bg-[#F4F7F5]">
+        <div className="px-6 py-5 border-b border-[#D6E2DC] flex items-center justify-between bg-[#F5F8F6]">
           <div className="flex items-center gap-3">
             {isWorkspaceMode ? (
-              <div className="w-10 h-10 rounded-xl bg-[#D5ECD4] border border-[#C3DAC3] flex items-center justify-center text-[#14213D]">
+              <div className="w-10 h-10 rounded-xl bg-[#E6F6EE] border border-[#B3E2CA] flex items-center justify-center text-[#14213D]">
                 <Building2 className="w-5 h-5" />
               </div>
             ) : (
@@ -205,10 +205,10 @@ export default function AuthModal() {
                     ? 'Nuevo Workspace para Cliente de tu Agencia'
                     : 'New Workspace for Agency Client'
                   : isEs
-                    ? 'Acceso a MiSender SaaS'
-                    : 'Sign in to MiSender SaaS'}
+                    ? 'Acceso a Sendípides SaaS'
+                    : 'Sign in to Sendípides SaaS'}
               </h2>
-              <p className="text-xs text-[#5C6F68]">
+              <p className="text-xs text-[#475D54]">
                 {isWorkspaceMode
                   ? isEs
                     ? 'Crea un entorno aislado para cada cliente sin mezclar casillas ni leads'
@@ -228,7 +228,7 @@ export default function AuthModal() {
             type="button"
             onClick={handleClose}
             aria-label={isEs ? 'Cerrar modal' : 'Close modal'}
-            className="p-1.5 text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0] rounded-lg transition cursor-pointer"
+            className="p-1.5 text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF] rounded-lg transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -237,14 +237,14 @@ export default function AuthModal() {
         {/* Navigation Tabs: ONLY Sign In and Sign Up in auth mode; NO workspace tab in auth gate */}
         {!isWorkspaceMode && (
           <div className="px-6 pt-4">
-            <div className="grid grid-cols-2 gap-1.5 bg-[#EEF3F0] border border-[#DCE3DF] p-1 rounded-xl">
+            <div className="grid grid-cols-2 gap-1.5 bg-[#ECF2EF] border border-[#D6E2DC] p-1 rounded-xl">
               <button
                 type="button"
                 onClick={() => handleSwitchTab('signin')}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
                   authModalTab === 'signin'
                     ? 'bg-[#14213D] text-white shadow-sm'
-                    : 'text-[#5C6F68] hover:text-[#14213D]'
+                    : 'text-[#475D54] hover:text-[#14213D]'
                 }`}
               >
                 {isEs ? 'Iniciar Sesión' : 'Sign In'}
@@ -255,7 +255,7 @@ export default function AuthModal() {
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
                   authModalTab === 'signup'
                     ? 'bg-[#14213D] text-white shadow-sm'
-                    : 'text-[#5C6F68] hover:text-[#14213D]'
+                    : 'text-[#475D54] hover:text-[#14213D]'
                 }`}
               >
                 {isEs ? 'Crear Cuenta (7d)' : 'Create Account (7d)'}
@@ -274,7 +274,7 @@ export default function AuthModal() {
           )}
 
           {successMsg && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#D5ECD4]/60 border border-[#C3DAC3] text-[#14213D] text-xs">
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#E6F6EE]/60 border border-[#B3E2CA] text-[#14213D] text-xs">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#14213D]" />
               <span>{successMsg}</span>
             </div>
@@ -288,7 +288,7 @@ export default function AuthModal() {
                 type="button"
                 onClick={handleGoogleSignIn}
                 disabled={submitting}
-                className="w-full flex items-center justify-center gap-2.5 bg-[#F4F7F5] hover:bg-[#EEF3F0] border border-[#DCE3DF] text-[#14213D] font-semibold py-2.5 px-4 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2.5 bg-[#F5F8F6] hover:bg-[#ECF2EF] border border-[#D6E2DC] text-[#14213D] font-semibold py-2.5 px-4 rounded-lg text-xs transition cursor-pointer disabled:opacity-50"
               >
                 <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -312,16 +312,16 @@ export default function AuthModal() {
               </button>
 
               <div className="flex items-center gap-3">
-                <div className="h-px flex-1 bg-[#DCE3DF]" />
-                <span className="text-[10px] uppercase font-bold text-[#5C6F68]">
+                <div className="h-px flex-1 bg-[#D6E2DC]" />
+                <span className="text-[10px] uppercase font-bold text-[#475D54]">
                   {isEs ? 'o con email' : 'or with email'}
                 </span>
-                <div className="h-px flex-1 bg-[#DCE3DF]" />
+                <div className="h-px flex-1 bg-[#D6E2DC]" />
               </div>
 
               <form onSubmit={handleSignIn} className="space-y-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#5C6F68] mb-1 flex items-center gap-1.5">
+                  <label className="block text-xs font-semibold text-[#475D54] mb-1 flex items-center gap-1.5">
                     <Mail className="w-3.5 h-3.5 text-[#14213D]" />
                     <span>{isEs ? 'Correo Electrónico' : 'Email Address'}</span>
                   </label>
@@ -331,16 +331,16 @@ export default function AuthModal() {
                     value={loginEmail}
                     onChange={(e) => setLoginEmail(e.target.value)}
                     placeholder="founder@tuagencia.com"
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#6E8279] focus:outline-none transition"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="modal-login-password"
-                    className="block text-xs font-semibold text-[#5C6F68] mb-1 flex items-center gap-1.5"
+                    className="block text-xs font-semibold text-[#475D54] mb-1 flex items-center gap-1.5"
                   >
-                    <Lock className="w-3.5 h-3.5 text-[#5C6F68]" />
+                    <Lock className="w-3.5 h-3.5 text-[#475D54]" />
                     <span>{isEs ? 'Contraseña' : 'Password'}</span>
                   </label>
                   <div className="relative">
@@ -351,7 +351,7 @@ export default function AuthModal() {
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full min-h-[44px] bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg pl-3.5 pr-11 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                      className="w-full min-h-[44px] bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg pl-3.5 pr-11 py-2 text-xs text-[#14213D] placeholder-[#6E8279] focus:outline-none transition"
                     />
                     <button
                       type="button"
@@ -366,7 +366,7 @@ export default function AuthModal() {
                             : 'Show password'
                       }
                       aria-pressed={showLoginPassword}
-                      className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5C6F68] hover:text-[#14213D] transition cursor-pointer"
+                      className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-[#475D54] hover:text-[#14213D] transition cursor-pointer"
                     >
                       {showLoginPassword ? (
                         <EyeOff className="w-4 h-4" />
@@ -380,7 +380,7 @@ export default function AuthModal() {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold py-2.5 rounded-lg text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
+                  className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] text-white font-semibold py-2.5 rounded-lg text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
                 >
                   <span>
                     {submitting
@@ -400,9 +400,9 @@ export default function AuthModal() {
           {/* TAB 2: CREATE SAAS ACCOUNT (7 DAYS FREE) */}
           {authModalTab === 'signup' && (
             <form onSubmit={handleSignUp} className="space-y-3.5">
-              <div className="bg-[#D5ECD4]/45 border border-[#C3DAC3] rounded-xl p-3 flex items-center gap-3">
+              <div className="bg-[#E6F6EE]/45 border border-[#B3E2CA] rounded-xl p-3 flex items-center gap-3">
                 <ShieldCheck className="w-5 h-5 text-[#14213D] shrink-0" />
-                <div className="text-[11px] text-[#5C6F68] leading-snug">
+                <div className="text-[11px] text-[#475D54] leading-snug">
                   <span className="font-bold text-[#14213D]">
                     {isEs
                       ? 'Crear Cuenta de Agencia (7 días gratis):'
@@ -416,7 +416,7 @@ export default function AuthModal() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#5C6F68] mb-1 flex items-center gap-1.5">
+                  <label className="block text-xs font-semibold text-[#475D54] mb-1 flex items-center gap-1.5">
                     <User className="w-3.5 h-3.5 text-[#14213D]" />
                     <span>{isEs ? 'Nombre Completo' : 'Full Name'}</span>
                   </label>
@@ -426,13 +426,13 @@ export default function AuthModal() {
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Sofía Méndez"
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#6E8279] focus:outline-none transition"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#5C6F68] mb-1 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-[#5C6F68]" />
+                  <label className="block text-xs font-semibold text-[#475D54] mb-1 flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-[#475D54]" />
                     <span>{isEs ? 'Empresa / Agencia' : 'Company / Agency'}</span>
                   </label>
                   <input
@@ -441,13 +441,13 @@ export default function AuthModal() {
                     value={company}
                     onChange={(e) => setCompany(e.target.value)}
                     placeholder="Growth Agency"
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#6E8279] focus:outline-none transition"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#5C6F68] mb-1">
+                <label className="block text-xs font-semibold text-[#475D54] mb-1">
                   {isEs ? 'Email Corporativo' : 'Work Email'}
                 </label>
                 <input
@@ -456,7 +456,7 @@ export default function AuthModal() {
                   value={signupEmail}
                   onChange={(e) => setSignupEmail(e.target.value)}
                   placeholder="sofia@growthagency.io"
-                  className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                  className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#6E8279] focus:outline-none transition"
                 />
               </div>
 
@@ -464,7 +464,7 @@ export default function AuthModal() {
                 <div>
                   <label
                     htmlFor="modal-signup-password"
-                    className="block text-xs font-semibold text-[#5C6F68] mb-1"
+                    className="block text-xs font-semibold text-[#475D54] mb-1"
                   >
                     {isEs ? 'Contraseña (mín. 6)' : 'Password (min 6)'}
                   </label>
@@ -477,7 +477,7 @@ export default function AuthModal() {
                       value={signupPassword}
                       onChange={(e) => setSignupPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full min-h-[44px] bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg pl-3.5 pr-11 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                      className="w-full min-h-[44px] bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg pl-3.5 pr-11 py-2 text-xs text-[#14213D] placeholder-[#6E8279] focus:outline-none transition"
                     />
                     <button
                       type="button"
@@ -492,7 +492,7 @@ export default function AuthModal() {
                             : 'Show password'
                       }
                       aria-pressed={showSignupPassword}
-                      className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-[#5C6F68] hover:text-[#14213D] transition cursor-pointer"
+                      className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-[#475D54] hover:text-[#14213D] transition cursor-pointer"
                     >
                       {showSignupPassword ? (
                         <EyeOff className="w-4 h-4" />
@@ -504,13 +504,13 @@ export default function AuthModal() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#5C6F68] mb-1">
+                  <label className="block text-xs font-semibold text-[#475D54] mb-1">
                     {isEs ? 'Plan Trial (7 días)' : 'Trial Plan (7 days)'}
                   </label>
                   <select
                     value={signupPlan}
                     onChange={(e) => setSignupPlan(e.target.value as WorkspacePlan)}
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none cursor-pointer"
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none cursor-pointer"
                   >
                     <option value="starter">Starter ($39/m)</option>
                     <option value="growth">Growth ($79/m — Popular)</option>
@@ -522,7 +522,7 @@ export default function AuthModal() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold py-2.5 rounded-lg text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] text-white font-semibold py-2.5 rounded-lg text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
               >
                 <span>
                   {submitting
@@ -541,9 +541,9 @@ export default function AuthModal() {
           {/* INTERNAL MODAL MODE: CREATE CLIENT WORKSPACE FOR AGENCY */}
           {isWorkspaceMode && (
             <form onSubmit={handleCreateWorkspace} className="space-y-3.5">
-              <div className="bg-[#D5ECD4]/45 border border-[#C3DAC3] rounded-xl p-3 flex items-center gap-3">
+              <div className="bg-[#E6F6EE]/45 border border-[#B3E2CA] rounded-xl p-3 flex items-center gap-3">
                 <Briefcase className="w-5 h-5 text-[#14213D] shrink-0" />
-                <div className="text-[11px] text-[#5C6F68] leading-snug">
+                <div className="text-[11px] text-[#475D54] leading-snug">
                   <span className="font-bold text-[#14213D]">
                     {isEs ? 'Sub-espacio para Cliente:' : 'Client Sub-Workspace:'}
                   </span>{' '}
@@ -554,7 +554,7 @@ export default function AuthModal() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#5C6F68] mb-1">
+                <label className="block text-xs font-semibold text-[#475D54] mb-1">
                   {isEs ? 'Nombre del Workspace' : 'Workspace Name'}
                 </label>
                 <input
@@ -563,12 +563,12 @@ export default function AuthModal() {
                   value={wsName}
                   onChange={(e) => setWsName(e.target.value)}
                   placeholder={isEs ? 'Ej: Outbound Cliente FinTech' : 'e.g. FinTech Client Outbound'}
-                  className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                  className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#6E8279] focus:outline-none transition"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#5C6F68] mb-1">
+                <label className="block text-xs font-semibold text-[#475D54] mb-1">
                   {isEs ? 'Cliente u Organización' : 'Client or Organization'}
                 </label>
                 <input
@@ -576,12 +576,12 @@ export default function AuthModal() {
                   value={wsClientName}
                   onChange={(e) => setWsClientName(e.target.value)}
                   placeholder="Ej: FinTech Labs S.A."
-                  className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#A1B0AB] focus:outline-none transition"
+                  className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-xs text-[#14213D] placeholder-[#6E8279] focus:outline-none transition"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#5C6F68] mb-1">
+                <label className="block text-xs font-semibold text-[#475D54] mb-1">
                   {isEs ? 'Plan Inicial del Workspace' : 'Initial Workspace Plan'}
                 </label>
                 <div className="grid grid-cols-3 gap-2">
@@ -595,15 +595,15 @@ export default function AuthModal() {
                         onClick={() => setWsPlan(p)}
                         className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
                           selected
-                            ? 'bg-[#D5ECD4]/50 border-[#14213D] text-[#14213D]'
-                            : 'bg-[#F4F7F5] border-[#DCE3DF] text-[#5C6F68] hover:border-[#A1B0AB]'
+                            ? 'bg-[#E6F6EE]/50 border-[#14213D] text-[#14213D]'
+                            : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279]'
                         }`}
                       >
                         <div className="text-xs font-bold text-[#14213D]">{cfg.name}</div>
-                        <div className="text-[10px] text-[#5C6F68] font-mono tabular-nums">
+                        <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
                           ${cfg.monthlyPriceUsd}/m
                         </div>
-                        <div className="text-[9px] text-emerald-700 font-semibold font-mono tabular-nums mt-0.5">
+                        <div className="text-[9px] text-[#143326] font-semibold font-mono tabular-nums mt-0.5">
                           {cfg.maxAccounts === 999 ? '∞' : cfg.maxAccounts}{' '}
                           {isEs ? 'casillas' : 'mailboxes'}
                         </div>
@@ -616,7 +616,7 @@ export default function AuthModal() {
               <button
                 type="submit"
                 disabled={submitting || !canCreateWorkspace}
-                className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold py-2.5 rounded-lg text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] text-white font-semibold py-2.5 rounded-lg text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
               >
                 <span>
                   {submitting

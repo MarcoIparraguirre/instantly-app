@@ -20,6 +20,13 @@ export interface MailResult {
   error?: string;
 }
 
+export interface SmtpVerifyResult {
+  success: boolean;
+  error?: string;
+  latencyMs: number;
+}
+
 export interface IMailer {
   send(account: SenderAccount, options: MailOptions): Promise<MailResult>;
+  verify?(account: SenderAccount): Promise<SmtpVerifyResult>;
 }

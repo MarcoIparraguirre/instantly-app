@@ -1,77 +1,133 @@
 import React from 'react';
+import Image from 'next/image';
 
 export interface BrandMarkProps {
   size?: 'sm' | 'md' | 'lg';
+  variant?: 'plain' | 'badge' | 'on-dark';
   className?: string;
 }
 
-const SIZE_CLASSES: Record<'sm' | 'md' | 'lg', { container: string; svg: string }> = {
+const SIZE_CLASSES: Record<'sm' | 'md' | 'lg', { box: string; img: string }> = {
   sm: {
-    container: 'w-7 h-7 rounded-lg',
-    svg: 'w-4 h-4',
+    box: 'w-7 h-7 rounded-lg',
+    img: 'h-6 w-auto',
   },
   md: {
-    container: 'w-8 h-8 rounded-xl',
-    svg: 'w-[18px] h-[18px]',
+    box: 'w-8 h-8 rounded-xl',
+    img: 'h-7 w-auto',
   },
   lg: {
-    container: 'w-11 h-11 rounded-2xl',
-    svg: 'w-6 h-6',
+    box: 'w-11 h-11 rounded-2xl',
+    img: 'h-10 w-auto',
   },
 };
 
+const ON_DARK_IMG_CLASSES: Record<'sm' | 'md' | 'lg', string> = {
+  sm: 'h-[18px] w-auto',
+  md: 'h-5 w-auto',
+  lg: 'h-7 w-auto',
+};
+
 /**
- * Geometric postal-telemetry monogram for MiSender ("Telemetría Postal de Precisión").
+ * Official Sendípides S-mark icon.
+ * Uses `on-dark` (white rounded surface) over Prussian Blue (#14213D) so both Evergreen (#143326)
+ * and Shamrock (#0D9E59) strokes keep crisp contrast.
  */
-export function BrandMark({ size = 'md', className = '' }: BrandMarkProps): React.JSX.Element {
+export function BrandMark({
+  size = 'md',
+  variant = 'plain',
+  className = '',
+}: BrandMarkProps): React.JSX.Element {
   const dimensions = SIZE_CLASSES[size];
 
-  return (
-    <div
-      role="img"
-      aria-label="MiSender"
-      className={`${dimensions.container} bg-[#14213D] border border-[#C3DAC3]/35 inline-flex items-center justify-center shrink-0 shadow-sm ${className}`.trim()}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className={dimensions.svg}
-        aria-hidden="true"
+  if (variant === 'on-dark') {
+    return (
+      <div
+        className={`${dimensions.box} bg-white p-1 inline-flex items-center justify-center shrink-0 shadow-sm ring-1 ring-white/25 ${className}`.trim()}
       >
-        {/* Envelope perimeter leaving top-right open for the telemetry signal beacon */}
-        <path
-          d="M3 8.5C3 7.395 3.895 6.5 5 6.5H13.5M21 11.5V16.5C21 17.605 20.105 18.5 19 18.5H5C3.895 18.5 3 17.605 3 16.5V8.5Z"
-          stroke="#FFFFFF"
-          strokeWidth="1.65"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+        <Image
+          src="/brand/sendipides-mark.png"
+          alt="Sendípides"
+          width={127}
+          height={150}
+          className={`${ON_DARK_IMG_CLASSES[size]} object-contain`}
+          priority
         />
-        {/* Clean postal fold meeting the outgoing vector */}
-        <path
-          d="M3.75 7.5L12 13.1L15.75 10.55"
-          stroke="#FFFFFF"
-          strokeWidth="1.65"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+      </div>
+    );
+  }
+
+  if (variant === 'badge') {
+    return (
+      <div
+        className={`${dimensions.box} bg-white border border-[#D6E2DC] p-1 inline-flex items-center justify-center shrink-0 shadow-sm ${className}`.trim()}
+      >
+        <Image
+          src="/brand/sendipides-mark.png"
+          alt="Sendípides"
+          width={127}
+          height={150}
+          className={`${ON_DARK_IMG_CLASSES[size]} object-contain`}
+          priority
         />
-        {/* Directional telemetry trajectory vector */}
-        <path
-          d="M12 13.1L16.3 8.4"
-          stroke="#D5ECD4"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-        {/* Precision telemetry reticle arc & beacon core */}
-        <path
-          d="M14.75 3.75A5.25 5.25 0 0 1 20.75 9.75"
-          stroke="#D5ECD4"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-        />
-        <circle cx="18" cy="6.5" r="2" fill="#D5ECD4" />
-      </svg>
-    </div>
+      </div>
+    );
+  }
+
+  return (
+    <span className={`inline-flex items-center justify-center shrink-0 ${className}`.trim()}>
+      <Image
+        src="/brand/sendipides-mark.png"
+        alt="Sendípides"
+        width={127}
+        height={150}
+        className={`${dimensions.img} object-contain`}
+        priority
+      />
+    </span>
+  );
+}
+
+export interface BrandWordmarkProps {
+  tone?: 'dark' | 'light';
+  className?: string;
+}
+
+/**
+ * Official lowercase wordmark `sendípides` rendered exclusively in Plus Jakarta Sans (`font-brand`).
+ */
+export function BrandWordmark({
+  tone = 'dark',
+  className = '',
+}: BrandWordmarkProps): React.JSX.Element {
+  return (
+    <span
+      className={`font-brand font-bold tracking-tight lowercase ${
+        tone === 'light' ? 'text-white' : 'text-[#143326]'
+      } ${className}`.trim()}
+    >
+      sendípides
+    </span>
+  );
+}
+
+export interface BrandLogoLockupProps {
+  className?: string;
+}
+
+/**
+ * Full vertical brand lockup (`sendipides-logo.png`: S-mark + `sendípides` wordmark).
+ */
+export function BrandLogoLockup({ className = '' }: BrandLogoLockupProps): React.JSX.Element {
+  return (
+    <Image
+      src="/brand/sendipides-logo.png"
+      alt="sendípides"
+      width={320}
+      height={207}
+      className={`w-auto h-auto object-contain ${className}`.trim()}
+      priority
+    />
   );
 }
 

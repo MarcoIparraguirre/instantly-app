@@ -9,8 +9,11 @@ export async function GET(req: NextRequest) {
     const workspaceId = searchParams.get('workspaceId') || undefined;
     const threads = await container.threadRepo.getThreads(workspaceId);
     return NextResponse.json({ success: true, threads });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Error fetching threads' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Error fetching threads' },
+      { status: 500 }
+    );
   }
 }
 
@@ -46,8 +49,8 @@ export async function POST(req: NextRequest) {
         allThreads.push(...res.threads);
         allBounced.push(...res.bouncedEmails);
         res.repliedEmails.forEach(e => allReplied.add(e.toLowerCase().trim()));
-      } catch (err: any) {
-        errors.push(`${account.email}: ${err.message || 'Error IMAP'}`);
+      } catch (err: unknown) {
+        errors.push(`${account.email}: ${err instanceof Error ? err.message : 'Error IMAP'}`);
       }
     }
 
@@ -55,6 +58,9 @@ export async function POST(req: NextRequest) {
     let leadsModified = false;
 
     for (const lead of leads) {
+      if (lead.status === 'unsubscribed') {
+        continue;
+      }
       const normEmail = (lead.email || '').toLowerCase().trim();
       if (bouncedSet.has(normEmail) && lead.status !== 'bounced') {
         lead.status = 'bounced';
@@ -116,7 +122,9 @@ export async function POST(req: NextRequest) {
     if (leadsModified || campaigns.length > 0) {
       for (const camp of campaigns) {
         const campLeads = leads.filter(l => l.campaignId === camp.id);
-        const sentCount = campLeads.filter(l => l.status !== 'pending').length;
+        const sentCount = campLeads.filter(
+          (l) => l.status !== 'pending' && !(l.status === 'unsubscribed' && !l.lastContactedAt)
+        ).length;
         const openedCount = campLeads.filter(
           l => l.status === 'opened' || l.status === 'replied'
         ).length;
@@ -177,10 +185,10 @@ export async function POST(req: NextRequest) {
       repliedEmails: Array.from(allReplied),
       errors
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Error in /api/unibox/sync:', err);
     return NextResponse.json(
-      { error: err.message || 'Error sincronizando bandeja de entrada IMAP' },
+      { error: err instanceof Error ? err.message : 'Error sincronizando bandeja de entrada IMAP' },
       { status: 500 }
     );
   }

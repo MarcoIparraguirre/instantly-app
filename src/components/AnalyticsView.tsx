@@ -3,19 +3,17 @@
 import React, { useState, useEffect } from 'react';
 import {
   BarChart3,
-  Mail,
-  MessageSquare,
-  CheckCircle2,
   ShieldCheck,
   ArrowUpRight,
-  AlertTriangle,
   RefreshCw,
-  Info
+  Info,
+  CheckCircle2
 } from 'lucide-react';
 import { Campaign, SenderAccount, Lead, ROLE_PERMISSIONS, normalizeRole } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
+import { MetricStrip } from '@/components/ui/MetricStrip';
 
 interface AnalyticsViewProps {
   campaign: Campaign | null;
@@ -174,15 +172,15 @@ function AnalyticsViewContent({
   const bounceRate = stats.sent > 0 ? ((stats.bounced / stats.sent) * 100).toFixed(1) : '0.0';
 
   return (
-    <div className="flex-1 min-h-0 p-8 space-y-6 overflow-y-auto bg-[#F4F7F5] text-[#14213D]">
+    <div className="flex-1 min-h-0 p-8 space-y-6 overflow-y-auto bg-[#F5F8F6] text-[#14213D]">
       {/* Header */}
-      <div className="border-b border-[#DCE3DF] pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="border-b border-[#D6E2DC] pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-base font-bold text-[#14213D] flex items-center gap-2.5">
             <BarChart3 className="w-5 h-5 text-[#14213D]" />
             <span>{t('analytics.title')}</span>
           </h1>
-          <p className="text-xs text-[#5C6F68] mt-0.5">
+          <p className="text-xs text-[#475D54] mt-0.5">
             {t('analytics.subtitle')}{' '}
             {campaign
               ? `"${campaign.name}"`
@@ -199,7 +197,7 @@ function AnalyticsViewContent({
               aria-label={language === 'es' ? 'Filtrar por campaña' : 'Filter by campaign'}
               value={campaign?.id || ''}
               onChange={(e) => onSelectCampaign(e.target.value || null)}
-              className="bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] font-semibold focus:outline-none cursor-pointer"
+              className="bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] font-semibold focus:outline-none cursor-pointer"
             >
               <option value="">
                 {language === 'es' ? 'Todas las campañas' : 'All campaigns'}
@@ -215,7 +213,7 @@ function AnalyticsViewContent({
             type="button"
             onClick={handleSyncImapAnalytics}
             disabled={isSyncing}
-            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer shadow-sm"
+            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer shadow-sm"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
             <span>
@@ -236,80 +234,53 @@ function AnalyticsViewContent({
       </div>
 
       {syncMessage && (
-        <div className="p-3.5 rounded-xl bg-[#D5ECD4] border border-[#C3DAC3] text-xs text-[#14213D] flex items-center gap-2 font-medium">
+        <div className="p-3.5 rounded-xl bg-[#E6F6EE] border border-[#B3E2CA] text-xs text-[#14213D] flex items-center gap-2 font-medium">
           <CheckCircle2 className="w-4 h-4 text-[#14213D] shrink-0" />
           <span>{syncMessage}</span>
         </div>
       )}
 
-      {/* Signature 4-Tone KPI Cards Row (NexaVerse Palette) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] rounded-xl p-5 space-y-2 shadow-sm">
-          <div className="flex items-center justify-between text-[#14213D]/80">
-            <span className="text-xs font-semibold uppercase tracking-wide">
-              {t('analytics.emailsSent')}
-            </span>
-            <Mail className="w-4 h-4 text-[#14213D]" />
-          </div>
-          <div className="text-2xl font-bold text-[#14213D] font-mono tabular-nums">
-            {stats.sent.toLocaleString()}
-          </div>
-          <div className="text-[11px] text-[#5C6F68] font-mono tabular-nums">
-            {relevantLeads.filter((l) => l.status === 'pending').length}{' '}
-            {language === 'es' ? 'pendientes' : 'pending'}
-            {unsubscribedFromLeads > 0 &&
-              ` • ${unsubscribedFromLeads} ${language === 'es' ? 'bajas' : 'unsub'}`}
-          </div>
-        </div>
-
-        <div className="bg-[#C3DAC3] border border-[#A1B0AB]/50 text-[#14213D] rounded-xl p-5 space-y-2 shadow-sm">
-          <div className="flex items-center justify-between text-[#14213D]/80">
-            <span className="text-xs font-semibold uppercase tracking-wide">
-              {t('analytics.openRate')}
-            </span>
-            <CheckCircle2 className="w-4 h-4 text-[#14213D]" />
-          </div>
-          <div className="text-2xl font-bold text-[#14213D] font-mono tabular-nums">
-            {openRate}%
-          </div>
-          <div className="text-[11px] text-[#14213D]/75 font-mono tabular-nums">
-            {stats.opened.toLocaleString()} {t('analytics.totalOpens')}
-          </div>
-        </div>
-
-        <div className="bg-[#A1B0AB] border border-[#5C6F68]/30 text-[#14213D] rounded-xl p-5 space-y-2 shadow-sm">
-          <div className="flex items-center justify-between text-[#14213D]/85">
-            <span className="text-xs font-semibold uppercase tracking-wide">
-              {t('analytics.replyRate')}
-            </span>
-            <MessageSquare className="w-4 h-4 text-[#14213D]" />
-          </div>
-          <div className="text-2xl font-bold text-[#14213D] font-mono tabular-nums">
-            {replyRate}%
-          </div>
-          <div className="text-[11px] text-[#14213D]/80 font-mono tabular-nums">
-            {stats.replied} {t('analytics.prospectsEngaged')}
-          </div>
-        </div>
-
-        <div className="bg-[#5C6F68] border border-[#5C6F68] text-white rounded-xl p-5 space-y-2 shadow-sm">
-          <div className="flex items-center justify-between text-white/85">
-            <span className="text-xs font-semibold uppercase tracking-wide">
-              {language === 'es' ? 'Correos Rebotados' : 'Bounced Emails'}
-            </span>
-            <AlertTriangle className="w-4 h-4 text-white" />
-          </div>
-          <div className="text-2xl font-bold text-white font-mono tabular-nums">
-            {stats.bounced}
-          </div>
-          <div className="text-[11px] text-[#D5ECD4] font-mono tabular-nums">
-            {bounceRate}% {language === 'es' ? 'tasa de rebote' : 'bounce rate'}
-          </div>
-        </div>
-      </div>
+      {/* Flat MetricStrip (Sendípides Palette) */}
+      <MetricStrip
+        items={[
+          {
+            id: 'analytics-sent',
+            label: t('analytics.emailsSent'),
+            value: stats.sent.toLocaleString(),
+            sublabel: `${relevantLeads.filter((l) => l.status === 'pending').length} ${
+              language === 'es' ? 'pendientes' : 'pending'
+            }${
+              unsubscribedFromLeads > 0
+                ? ` · ${unsubscribedFromLeads} ${language === 'es' ? 'bajas' : 'unsub'}`
+                : ''
+            }`,
+          },
+          {
+            id: 'analytics-open',
+            label: t('analytics.openRate'),
+            value: `${openRate}%`,
+            sublabel: `${stats.opened.toLocaleString()} ${t('analytics.totalOpens')}`,
+            tone: 'positive',
+          },
+          {
+            id: 'analytics-reply',
+            label: t('analytics.replyRate'),
+            value: `${replyRate}%`,
+            sublabel: `${stats.replied} ${t('analytics.prospectsEngaged')}`,
+            tone: stats.replied > 0 ? 'positive' : 'default',
+          },
+          {
+            id: 'analytics-bounced',
+            label: language === 'es' ? 'Correos Rebotados' : 'Bounced Emails',
+            value: stats.bounced,
+            sublabel: `${bounceRate}% ${language === 'es' ? 'tasa de rebote' : 'bounce rate'}`,
+            tone: stats.bounced > 0 ? 'danger' : 'default',
+          },
+        ]}
+      />
 
       {/* Telemetry Tracking Explanation (production-safe; local tip only when isLocalhost is true) */}
-      <div className="bg-white border border-[#DCE3DF] shadow-sm rounded-xl p-4 flex items-start gap-3 text-xs text-[#5C6F68]">
+      <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-4 flex items-start gap-3 text-xs text-[#475D54]">
         <Info className="w-4 h-4 text-[#14213D] shrink-0 mt-0.5" />
         <div className="space-y-1.5 leading-relaxed">
           <div className="font-bold text-[#14213D]">
@@ -317,12 +288,12 @@ function AnalyticsViewContent({
               ? '¿Cómo funcionan las detecciones de Rebotes, Respuestas y Aperturas?'
               : 'How do Bounce, Reply, and Open tracking work?'}
           </div>
-          <p className="text-[11px] text-[#5C6F68]">
+          <p className="text-[11px] text-[#475D54]">
             {language === 'es'
               ? '• Respuestas y Rebotes (IMAP): Se sincronizan automáticamente desde las casillas conectadas del workspace al ejecutar la sincronización IMAP o abrir Unibox, actualizando el estado del contacto a "Respondido" o "Rebotado".'
               : '• Replies & Bounces (IMAP): Synced directly from your workspace mailboxes during IMAP sync or Unibox visits, automatically updating contact statuses to "Replied" or "Bounced".'}
           </p>
-          <p className="text-[11px] text-[#5C6F68]">
+          <p className="text-[11px] text-[#475D54]">
             {language === 'es'
               ? '• Aperturas (Píxel de seguimiento): Cada correo HTML inserta un píxel transparente (/api/track/open) que registra la lectura en tiempo real cuando el cliente de correo del destinatario carga las imágenes.'
               : '• Opens (Tracking Pixel): Outbound HTML emails include a lightweight tracking pixel (/api/track/open) that logs opens in real time when the recipient email client loads images.'}
@@ -338,15 +309,15 @@ function AnalyticsViewContent({
       </div>
 
       {/* Outbound Conversion Funnel */}
-      <div className="bg-white border border-[#DCE3DF] shadow-sm rounded-xl p-6 space-y-4">
+      <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-6 space-y-4">
         <h3 className="text-sm font-bold text-[#14213D] flex items-center gap-2">
           <ArrowUpRight className="w-4 h-4 text-[#14213D]" />
           <span>{t('analytics.funnelTitle')}</span>
         </h3>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-          <div className="bg-[#EEF3F0] p-4 rounded-xl border border-[#DCE3DF] space-y-1.5">
-            <div className="text-xs text-[#5C6F68] uppercase font-semibold">
+          <div className="bg-[#ECF2EF] p-4 rounded-xl border border-[#D6E2DC] space-y-1.5">
+            <div className="text-xs text-[#475D54] uppercase font-semibold">
               {t('analytics.stepSent')}
             </div>
             <div className="text-xl font-bold text-[#14213D] font-mono tabular-nums">
@@ -355,13 +326,13 @@ function AnalyticsViewContent({
             <div className="w-full h-1.5 bg-white rounded-full overflow-hidden">
               <div className="h-full bg-[#14213D] rounded-full" style={{ width: '100%' }} />
             </div>
-            <div className="text-[10px] text-[#5C6F68] font-mono tabular-nums">
+            <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
               100% {language === 'es' ? 'Enviados' : 'Sent'}
             </div>
           </div>
 
-          <div className="bg-[#D5ECD4]/50 p-4 rounded-xl border border-[#C3DAC3] space-y-1.5">
-            <div className="text-xs text-[#5C6F68] uppercase font-semibold">
+          <div className="bg-[#E6F6EE]/50 p-4 rounded-xl border border-[#B3E2CA] space-y-1.5">
+            <div className="text-xs text-[#475D54] uppercase font-semibold">
               {t('analytics.stepOpened')}
             </div>
             <div className="text-xl font-bold text-[#14213D] font-mono tabular-nums">
@@ -369,7 +340,7 @@ function AnalyticsViewContent({
             </div>
             <div className="w-full h-1.5 bg-white rounded-full overflow-hidden">
               <div
-                className="h-full bg-[#5C6F68] rounded-full"
+                className="h-full bg-[#475D54] rounded-full"
                 style={{ width: `${Math.min(100, Number(openRate))}%` }}
               />
             </div>
@@ -378,8 +349,8 @@ function AnalyticsViewContent({
             </div>
           </div>
 
-          <div className="bg-[#C3DAC3]/35 p-4 rounded-xl border border-[#A1B0AB]/50 space-y-1.5">
-            <div className="text-xs text-[#5C6F68] uppercase font-semibold">
+          <div className="bg-[#B3E2CA]/45/35 p-4 rounded-xl border border-[#6E8279]/50 space-y-1.5">
+            <div className="text-xs text-[#475D54] uppercase font-semibold">
               {t('analytics.stepReplied')}
             </div>
             <div className="text-xl font-bold text-[#14213D] font-mono tabular-nums">
@@ -417,7 +388,7 @@ function AnalyticsViewContent({
       </div>
 
       {/* Mailbox Breakdown Table */}
-      <div className="bg-white border border-[#DCE3DF] shadow-sm rounded-xl overflow-hidden p-5 space-y-3">
+      <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl overflow-hidden p-5 space-y-3">
         <h3 className="text-sm font-bold text-[#14213D] flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-[#14213D]" />
           <span>{t('analytics.accountBreakdownTitle')}</span>
@@ -425,7 +396,7 @@ function AnalyticsViewContent({
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#EEF3F0] text-[#5C6F68] uppercase tracking-wider text-[10px] border-b border-[#DCE3DF]">
+            <thead className="bg-[#ECF2EF] text-[#475D54] uppercase tracking-wider text-[10px] border-b border-[#D6E2DC]">
               <tr>
                 <th className="py-2.5 px-4">{t('analytics.colMailbox')}</th>
                 <th className="py-2.5 px-4">{t('analytics.colDailyLimit')}</th>
@@ -434,10 +405,10 @@ function AnalyticsViewContent({
                 <th className="py-2.5 px-4">{t('analytics.colHealth')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#DCE3DF] text-[#14213D]">
+            <tbody className="divide-y divide-[#D6E2DC] text-[#14213D]">
               {accounts.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-[#5C6F68]">
+                  <td colSpan={5} className="py-8 text-center text-[#475D54]">
                     {language === 'es'
                       ? 'No hay casillas conectadas en este workspace todavía.'
                       : 'No mailboxes connected in this workspace yet.'}
@@ -453,29 +424,29 @@ function AnalyticsViewContent({
                       ? (((acc.bounceCount || 0) / totalSent) * 100).toFixed(1)
                       : '0.0';
                   return (
-                    <tr key={acc.id} className="hover:bg-[#F4F7F5] transition">
+                    <tr key={acc.id} className="hover:bg-[#F5F8F6] transition">
                       <td className="py-3 px-4 font-mono text-[#14213D] font-medium">
                         {acc.email}
                       </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-[#5C6F68]">
+                      <td className="py-3 px-4 font-mono tabular-nums text-[#475D54]">
                         {acc.dailyLimit} / {language === 'es' ? 'día' : 'day'}
                       </td>
                       <td className="py-3 px-4 font-mono tabular-nums text-[#14213D]">
                         {acc.sentToday} {language === 'es' ? 'enviados' : 'sent'}
                       </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-[#5C6F68]">
+                      <td className="py-3 px-4 font-mono tabular-nums text-[#475D54]">
                         {accBounceRate}%
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">
                           <span
                             className={`w-2 h-2 rounded-full ${
-                              isHealthy ? 'bg-emerald-600' : 'bg-amber-500'
+                              isHealthy ? 'bg-[#0D9E59]' : 'bg-amber-500'
                             }`}
                           />
                           <span
                             className={`font-bold font-mono tabular-nums ${
-                              isHealthy ? 'text-emerald-700' : 'text-amber-700'
+                              isHealthy ? 'text-[#143326]' : 'text-amber-700'
                             }`}
                           >
                             {health}% {isHealthy ? (language === 'es' ? 'Óptimo' : 'Optimal') : ''}

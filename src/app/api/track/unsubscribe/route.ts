@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { checkRateLimit } from '@/core/security/rateLimiter';
 import { verifyUnsubscribeSignature } from '@/core/security/crypto';
+import { markLeadUnsubscribed, normalizeEmail } from '@/core/security/suppression';
 
 function escapeHtml(text: string): string {
   return text
@@ -31,16 +32,18 @@ function pageResponse(
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>${escapeHtml(title)}</title>
         <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 24px; box-sizing: border-box; background: #f8fafc; color: #1e293b; }
-          main { width: min(100%, 460px); box-sizing: border-box; padding: 32px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; text-align: center; }
-          h1 { margin: 0 0 12px; font-size: 22px; color: #0f172a; }
-          p { margin: 0; color: #475569; font-size: 15px; line-height: 1.6; }
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 24px; box-sizing: border-box; background: #F5F8F6; color: #14213D; }
+          main { width: min(100%, 460px); box-sizing: border-box; padding: 32px; border: 1px solid #D6E2DC; border-radius: 12px; background: #FFFFFF; text-align: center; }
+          .brand { margin: 0 0 16px; font-size: 14px; font-weight: 700; letter-spacing: -0.02em; color: #143326; text-transform: lowercase; }
+          h1 { margin: 0 0 12px; font-size: 22px; color: #14213D; }
+          p { margin: 0; color: #475D54; font-size: 15px; line-height: 1.6; }
           form { margin-top: 24px; }
-          button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 6px; background: #14213d; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-          button:focus-visible { outline: 3px solid #6b9b75; outline-offset: 3px; }
+          button { min-height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: #14213D; color: #FFFFFF; font: inherit; font-weight: 600; cursor: pointer; }
+          button:hover { background: #1D2F54; }
+          button:focus-visible { outline: 3px solid #0D9E59; outline-offset: 3px; }
         </style>
       </head>
-      <body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>${actionMarkup}</main></body>
+      <body><main><div class="brand">sendípides</div><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>${actionMarkup}</main></body>
     </html>`;
 
   return new NextResponse(html, {
@@ -126,8 +129,8 @@ export async function GET(req: NextRequest) {
     return pageResponse(
       isEnglish ? 'Confirm your unsubscribe request' : 'Confirma tu solicitud de baja',
       isEnglish
-        ? 'Confirm to exclude your address from all future sends managed through MiSender, not just this campaign. This page has not changed your subscription.'
-        : 'Confirma para excluir tu dirección de todos los futuros envíos gestionados mediante MiSender, no solo de esta campaña. Esta página aún no ha cambiado tu suscripción.',
+        ? 'Confirm to exclude your address from all future sends managed through Sendípides, not just this campaign. This page has not changed your subscription.'
+        : 'Confirma para excluir tu dirección de todos los futuros envíos gestionados mediante Sendípides, no solo de esta campaña. Esta página aún no ha cambiado tu suscripción.',
       200,
       action,
       isEnglish
@@ -203,15 +206,24 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    lead.status = 'unsubscribed';
-    if (lead.customVariables) {
-      if ('ESTADO' in lead.customVariables) {
-        lead.customVariables = { ...lead.customVariables, ESTADO: 'Desuscrito' };
-      } else if ('Estado' in lead.customVariables) {
-        lead.customVariables = { ...lead.customVariables, Estado: 'Desuscrito' };
+    const unsubscribedPrimary = markLeadUnsubscribed(lead);
+    await container.leadRepo.updateLead(unsubscribedPrimary);
+
+    // Propagate unsubscribe status across sibling leads with same email in the workspace
+    if (typeof container.leadRepo.getLeads === 'function') {
+      const targetWs = lead.workspaceId || 'ws-primary';
+      const targetEmail = normalizeEmail(lead.email);
+      const wsLeads = await Promise.resolve(container.leadRepo.getLeads(undefined, targetWs));
+      for (const sibling of wsLeads) {
+        if (
+          sibling.id !== lead.id &&
+          sibling.status !== 'unsubscribed' &&
+          normalizeEmail(sibling.email) === targetEmail
+        ) {
+          await Promise.resolve(container.leadRepo.updateLead(markLeadUnsubscribed(sibling)));
+        }
       }
     }
-    await container.leadRepo.updateLead(lead);
 
     container.webhookDispatcher
       .trigger('lead.unsubscribed', {
@@ -226,8 +238,8 @@ export async function POST(req: NextRequest) {
     return pageResponse(
       isEnglish ? 'Unsubscribe confirmed' : 'Baja confirmada',
       isEnglish
-        ? 'Your address has been excluded from all future sends managed through MiSender.'
-        : 'Tu dirección quedó excluida de todos los futuros envíos gestionados mediante MiSender.',
+        ? 'Your address has been excluded from all future sends managed through Sendípides.'
+        : 'Tu dirección quedó excluida de todos los futuros envíos gestionados mediante Sendípides.',
       200,
       undefined,
       isEnglish

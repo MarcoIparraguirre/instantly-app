@@ -25,8 +25,8 @@ const VARIANT_STYLES: Record<
   }
 > = {
   success: {
-    borderAccent: 'border-l-4 border-l-emerald-600',
-    iconBadge: 'bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D]',
+    borderAccent: 'border-l-4 border-l-[#0D9E59]',
+    iconBadge: 'bg-[#E6F6EE] border border-[#B3E2CA] text-[#143326]',
     Icon: CheckCircle2,
   },
   error: {
@@ -41,7 +41,7 @@ const VARIANT_STYLES: Record<
   },
   info: {
     borderAccent: 'border-l-4 border-l-[#14213D]',
-    iconBadge: 'bg-[#EEF3F0] border border-[#DCE3DF] text-[#14213D]',
+    iconBadge: 'bg-[#ECF2EF] border border-[#D6E2DC] text-[#14213D]',
     Icon: Info,
   },
 };
@@ -65,7 +65,7 @@ export function ToastNotification({ toasts, onDismiss }: ToastNotificationProps)
           <div
             key={toast.id}
             role={toast.variant === 'error' ? 'alert' : 'status'}
-            className={`pointer-events-auto bg-white border border-[#DCE3DF] text-[#14213D] ${style.borderAccent} rounded-xl shadow-xl p-3.5 flex items-start gap-3`}
+            className={`pointer-events-auto bg-white border border-[#D6E2DC] text-[#14213D] ${style.borderAccent} rounded-xl shadow-xl p-3.5 flex items-start gap-3`}
           >
             <div
               className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${style.iconBadge}`}
@@ -77,7 +77,7 @@ export function ToastNotification({ toasts, onDismiss }: ToastNotificationProps)
                 {toast.title}
               </p>
               {toast.description && (
-                <p className="text-[11px] text-[#5C6F68] mt-0.5 leading-relaxed break-words">
+                <p className="text-[11px] text-[#475D54] mt-0.5 leading-relaxed break-words">
                   {toast.description}
                 </p>
               )}
@@ -86,7 +86,7 @@ export function ToastNotification({ toasts, onDismiss }: ToastNotificationProps)
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label="Cerrar notificación"
-              className="p-1 rounded-md text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0] transition shrink-0 cursor-pointer"
+              className="p-1 rounded-md text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF] transition shrink-0 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>

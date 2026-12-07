@@ -4,28 +4,25 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   Search,
   CheckCircle2,
-  Filter,
   CheckSquare,
   Square,
-  Users,
   Edit3,
   FileSpreadsheet,
   RefreshCw,
-  FolderKanban,
   Clock,
   AlertTriangle,
   MessageSquare,
   Eye,
   Flag,
   Ban,
-  ShieldAlert,
-  Plus,
-  Trash2
 } from 'lucide-react';
-import { BlocklistItem, Campaign, Lead, LeadStatus, ROLE_PERMISSIONS, normalizeRole } from '@/types';
+import { Campaign, Lead, LeadStatus, ROLE_PERMISSIONS, normalizeRole } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
 import EditLeadModal from './EditLeadModal';
 import LeadImportModal from './LeadImportModal';
 
@@ -61,27 +58,21 @@ function LeadFinderViewContent({
   leads: propLeads,
   onLeadsInjected
 }: LeadFinderViewContentProps) {
-  const { language } = useLanguage();
+  const { t, language } = useLanguage();
   const { showToast, confirm } = useFeedback();
   const isEs = language === 'es';
 
-  const [activeSubView, setActiveSubView] = useState<'leads' | 'blocklist'>('leads');
   const [fetchedLeads, setFetchedLeads] = useState<Lead[]>([]);
   const [selectedCampaignFilter, setSelectedCampaignFilter] = useState<string>('all');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('all');
+  const [selectedCountryFilter, setSelectedCountryFilter] = useState<string>('all');
+  const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>('all');
+  const [selectedAudienceFilter, setSelectedAudienceFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-
-  // Blocklist state
-  const [blocklistItems, setBlocklistItems] = useState<BlocklistItem[]>([]);
-  const [blocklistLoading, setBlocklistLoading] = useState(false);
-  const [blocklistError, setBlocklistError] = useState<string | null>(null);
-  const [blocklistSearch, setBlocklistSearch] = useState('');
-  const [newBlockValue, setNewBlockValue] = useState('');
-  const [isAddingBlock, setIsAddingBlock] = useState(false);
 
   const allLeads = propLeads ?? fetchedLeads;
 
@@ -107,31 +98,6 @@ function LeadFinderViewContent({
     }
   }, [workspaceId, onLeadsInjected, showToast, isEs]);
 
-  const fetchBlocklist = useCallback(async () => {
-    setBlocklistLoading(true);
-    setBlocklistError(null);
-    try {
-      const res = await fetch(`/api/blocklist?workspaceId=${encodeURIComponent(workspaceId)}`, {
-        cache: 'no-store'
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to load suppression list');
-      }
-      setBlocklistItems(Array.isArray(data) ? data : []);
-    } catch (err) {
-      setBlocklistError(
-        err instanceof Error
-          ? err.message
-          : isEs
-            ? 'No se pudo cargar la lista de exclusión'
-            : 'Unable to load suppression list'
-      );
-    } finally {
-      setBlocklistLoading(false);
-    }
-  }, [workspaceId, isEs]);
-
   useEffect(() => {
     if (propLeads !== undefined) return;
     let active = true;
@@ -152,12 +118,6 @@ function LeadFinderViewContent({
     };
   }, [propLeads, workspaceId]);
 
-  useEffect(() => {
-    if (activeSubView === 'blocklist') {
-      void Promise.resolve().then(() => fetchBlocklist());
-    }
-  }, [activeSubView, fetchBlocklist]);
-
   const getCampaignName = (campId: string) => {
     return (
       campaigns.find((c) => c.id === campId)?.name ||
@@ -170,7 +130,7 @@ function LeadFinderViewContent({
       case 'sent':
         return {
           label: isEs ? 'Enviado' : 'Sent',
-          cls: 'bg-[#D5ECD4] text-[#14213D] border-[#C3DAC3]',
+          cls: 'bg-[#E6F6EE] text-[#14213D] border-[#B3E2CA]',
           Icon: CheckCircle2
         };
       case 'opened':
@@ -194,13 +154,13 @@ function LeadFinderViewContent({
       case 'unsubscribed':
         return {
           label: isEs ? 'Baja' : 'Unsubscribed',
-          cls: 'bg-[#EEF3F0] text-[#5C6F68] border-[#DCE3DF]',
+          cls: 'bg-[#ECF2EF] text-[#475D54] border-[#D6E2DC]',
           Icon: Ban
         };
       case 'completed':
         return {
           label: isEs ? 'Secuencia Completa' : 'Completed',
-          cls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+          cls: 'bg-[#E6F6EE] text-[#143326] border-[#B3E2CA]',
           Icon: Flag
         };
       case 'pending':
@@ -213,11 +173,45 @@ function LeadFinderViewContent({
     }
   };
 
+  const uniqueCountries = Array.from(
+    new Set(
+      allLeads
+        .map((l) => l.processingContext?.countryCode?.trim())
+        .filter((v): v is string => Boolean(v))
+    )
+  ).sort();
+
+  const uniqueSources = Array.from(
+    new Set(
+      allLeads
+        .map((l) => l.processingContext?.source?.trim())
+        .filter((v): v is string => Boolean(v))
+    )
+  ).sort();
+
   const filteredLeads = allLeads.filter((lead) => {
     if (selectedCampaignFilter !== 'all' && lead.campaignId !== selectedCampaignFilter) {
       return false;
     }
     if (selectedStatusFilter !== 'all' && lead.status !== selectedStatusFilter) {
+      return false;
+    }
+    if (
+      selectedCountryFilter !== 'all' &&
+      (lead.processingContext?.countryCode || '') !== selectedCountryFilter
+    ) {
+      return false;
+    }
+    if (
+      selectedSourceFilter !== 'all' &&
+      (lead.processingContext?.source || '') !== selectedSourceFilter
+    ) {
+      return false;
+    }
+    if (
+      selectedAudienceFilter !== 'all' &&
+      (lead.processingContext?.audienceType || '') !== selectedAudienceFilter
+    ) {
       return false;
     }
     if (searchQuery.trim()) {
@@ -227,7 +221,10 @@ function LeadFinderViewContent({
         (lead.firstName || '').toLowerCase().includes(q) ||
         (lead.lastName || '').toLowerCase().includes(q) ||
         (lead.companyName || '').toLowerCase().includes(q) ||
-        (lead.processingContext?.countryCode || '').toLowerCase().includes(q);
+        (lead.processingContext?.countryCode || '').toLowerCase().includes(q) ||
+        (lead.processingContext?.source || '').toLowerCase().includes(q) ||
+        (lead.processingContext?.audienceType || '').toLowerCase().includes(q) ||
+        (lead.processingContext?.evidenceNote || '').toLowerCase().includes(q);
       const inCustom = Object.values(lead.customVariables || {}).some((v) =>
         String(v || '').toLowerCase().includes(q)
       );
@@ -235,6 +232,23 @@ function LeadFinderViewContent({
     }
     return true;
   });
+
+  const hasActiveFilters =
+    selectedCampaignFilter !== 'all' ||
+    selectedStatusFilter !== 'all' ||
+    selectedCountryFilter !== 'all' ||
+    selectedSourceFilter !== 'all' ||
+    selectedAudienceFilter !== 'all' ||
+    searchQuery.trim().length > 0;
+
+  const clearFilters = () => {
+    setSelectedCampaignFilter('all');
+    setSelectedStatusFilter('all');
+    setSelectedCountryFilter('all');
+    setSelectedSourceFilter('all');
+    setSelectedAudienceFilter('all');
+    setSearchQuery('');
+  };
 
   const dynamicColumns = Array.from(
     new Set(filteredLeads.flatMap((l) => Object.keys(l.customVariables || {})))
@@ -273,14 +287,39 @@ function LeadFinderViewContent({
       return;
     }
 
+    const statusActionLabel =
+      newStatus === 'unsubscribed'
+        ? isEs
+          ? 'Dar de baja'
+          : 'Unsubscribe'
+        : newStatus === 'pending'
+          ? isEs
+            ? 'Pendiente'
+            : 'Pending'
+          : isEs
+            ? 'Enviado'
+            : 'Sent';
+
     const confirmed = await confirm({
-      title: isEs ? 'Cambiar estado en lote' : 'Bulk status update',
-      description: isEs
-        ? `¿Actualizar ${toUpdate.length} contacto(s) a "${newStatus}"?${protectedCount > 0 ? ` (${protectedCount} dado(s) de baja permanecerán excluidos.)` : ''}`
-        : `Update ${toUpdate.length} contact(s) to "${newStatus}"?${protectedCount > 0 ? ` (${protectedCount} unsubscribed will remain excluded.)` : ''}`,
-      confirmLabel: isEs ? 'Actualizar' : 'Update',
+      title:
+        newStatus === 'unsubscribed'
+          ? isEs
+            ? 'Dar de baja contactos seleccionados'
+            : 'Unsubscribe selected contacts'
+          : isEs
+            ? 'Cambiar estado en lote'
+            : 'Bulk status update',
+      description:
+        newStatus === 'unsubscribed'
+          ? isEs
+            ? `¿Dar de baja y agregar a la lista global de supresión a ${toUpdate.length} contacto(s)? Esta acción detiene envíos en todas las secuencias actuales y futuras.`
+            : `Unsubscribe and add ${toUpdate.length} contact(s) to global suppression? This stops dispatches across all current and future sequences.`
+          : isEs
+            ? `¿Actualizar ${toUpdate.length} contacto(s) a "${statusActionLabel}"?${protectedCount > 0 ? ` (${protectedCount} dado(s) de baja permanecerán excluidos.)` : ''}`
+            : `Update ${toUpdate.length} contact(s) to "${statusActionLabel}"?${protectedCount > 0 ? ` (${protectedCount} unsubscribed will remain excluded.)` : ''}`,
+      confirmLabel: newStatus === 'unsubscribed' ? (isEs ? 'Confirmar baja' : 'Confirm opt-out') : (isEs ? 'Actualizar' : 'Update'),
       cancelLabel: isEs ? 'Cancelar' : 'Cancel',
-      variant: 'primary',
+      variant: newStatus === 'unsubscribed' ? 'danger' : 'primary',
       initialFocus: 'cancel'
     });
     if (!confirmed) return;
@@ -290,34 +329,56 @@ function LeadFinderViewContent({
       let updatedCount = 0;
       let skippedSuppressed = protectedCount;
 
-      for (const lead of toUpdate) {
-        const nextCustom = lead.customVariables ? { ...lead.customVariables } : {};
-        if ('ESTADO' in nextCustom) {
-          nextCustom.ESTADO =
-            newStatus === 'pending' ? 'Pendiente' : newStatus === 'sent' ? 'Enviado' : newStatus;
-        }
-        const res = await fetch('/api/leads', {
+      if (newStatus === 'unsubscribed') {
+        const bulkRes = await fetch('/api/leads', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            action: 'update_lead',
+            action: 'bulk_unsubscribe',
             workspaceId,
-            lead: {
-              ...lead,
-              workspaceId: lead.workspaceId || workspaceId,
-              status: newStatus,
-              customVariables: nextCustom
-            }
-          })
+            leadIds: toUpdate.map((l) => l.id),
+            reason: 'unsubscribed',
+          }),
         });
-        if (res.status === 409) {
-          skippedSuppressed++;
-          continue;
+        const bulkData = await bulkRes.json().catch(() => ({}));
+        if (!bulkRes.ok) {
+          throw new Error(bulkData?.error || 'Failed to bulk unsubscribe contacts');
         }
-        if (!res.ok) {
-          throw new Error('Failed to update lead status');
+        updatedCount = bulkData.unsubscribedCount ?? toUpdate.length;
+      } else {
+        for (const lead of toUpdate) {
+          const nextCustom = lead.customVariables ? { ...lead.customVariables } : {};
+          if ('ESTADO' in nextCustom) {
+            nextCustom.ESTADO =
+              newStatus === 'pending'
+                ? 'Pendiente'
+                : newStatus === 'sent'
+                  ? 'Enviado'
+                  : newStatus;
+          }
+          const res = await fetch('/api/leads', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'update_lead',
+              workspaceId,
+              lead: {
+                ...lead,
+                workspaceId: lead.workspaceId || workspaceId,
+                status: newStatus,
+                customVariables: nextCustom
+              }
+            })
+          });
+          if (res.status === 409) {
+            skippedSuppressed++;
+            continue;
+          }
+          if (!res.ok) {
+            throw new Error('Failed to update lead status');
+          }
+          updatedCount++;
         }
-        updatedCount++;
       }
 
       setSelectedLeadIds([]);
@@ -345,693 +406,350 @@ function LeadFinderViewContent({
     }
   };
 
-  const handleAddBlocklistItem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = newBlockValue.trim().toLowerCase();
-    if (!cleaned || isReadOnly) return;
-
-    setIsAddingBlock(true);
-    try {
-      const res = await fetch(`/api/blocklist?workspaceId=${encodeURIComponent(workspaceId)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId,
-          value: cleaned,
-          type: cleaned.includes('@') ? 'email' : 'domain',
-          reason: 'manual'
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'Failed to add entry');
-
-      setNewBlockValue('');
-      await fetchBlocklist();
-      showToast({
-        title: isEs ? 'Exclusión añadida' : 'Suppression entry added',
-        description: cleaned,
-        variant: 'success'
-      });
-    } catch (err) {
-      showToast({
-        title: isEs ? 'Error al añadir exclusión' : 'Failed to add exclusion',
-        description: err instanceof Error ? err.message : undefined,
-        variant: 'error'
-      });
-    } finally {
-      setIsAddingBlock(false);
-    }
-  };
-
-  const handleRemoveBlocklistItem = async (item: BlocklistItem) => {
-    if (isReadOnly) return;
-    const confirmed = await confirm({
-      title: isEs ? 'Quitar de la lista de exclusión' : 'Remove from suppression list',
-      description: isEs
-        ? `¿Quitar "${item.value}" de la lista de exclusión de este workspace? Solo hazlo si verificaste que el destinatario no pidió la baja o que existe base válida para contactarlo.`
-        : `Remove "${item.value}" from this workspace suppression list? Only proceed if you verified no active opt-out applies.`,
-      confirmLabel: isEs ? 'Quitar exclusión' : 'Remove entry',
-      cancelLabel: isEs ? 'Cancelar' : 'Cancel',
-      variant: 'danger',
-      initialFocus: 'cancel'
-    });
-    if (!confirmed) return;
-
-    try {
-      const res = await fetch(
-        `/api/blocklist?id=${encodeURIComponent(item.id)}&workspaceId=${encodeURIComponent(workspaceId)}`,
-        { method: 'DELETE' }
-      );
-      if (!res.ok) throw new Error('Failed to remove entry');
-      await fetchBlocklist();
-      showToast({
-        title: isEs ? 'Registro eliminado de la lista' : 'Suppression entry removed',
-        variant: 'success'
-      });
-    } catch {
-      showToast({
-        title: isEs ? 'Error al eliminar exclusión' : 'Failed to remove entry',
-        variant: 'error'
-      });
-    }
-  };
-
   const activeCampaignIdForImport =
     selectedCampaignFilter !== 'all'
       ? selectedCampaignFilter
-      : campaigns[0]?.id || 'campaign-1';
+      : campaigns[0]?.id || '';
 
-  const filteredBlocklist = blocklistItems.filter((item) =>
-    !blocklistSearch.trim()
-      ? true
-      : item.value.toLowerCase().includes(blocklistSearch.toLowerCase()) ||
-        item.reason.toLowerCase().includes(blocklistSearch.toLowerCase())
-  );
+  const getAudienceLabel = (audience?: string) => {
+    if (audience === 'business') return 'B2B';
+    if (audience === 'consumer') return 'B2C';
+    if (audience === 'unknown') return isEs ? 'Desconocido' : 'Unknown';
+    return null;
+  };
 
   return (
-    <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden bg-[#F4F7F5] text-[#14213D]">
-      {/* Left Sidebar: Lead Groups (By Campaign) & Status Filters */}
-      <div className="w-full md:w-72 bg-white border-b md:border-b-0 md:border-r border-[#DCE3DF] p-4 md:p-5 overflow-y-auto space-y-5 shrink-0 max-h-64 md:max-h-none">
-        {/* Sub-view switcher */}
-        <div className="grid grid-cols-2 gap-1.5 bg-[#EEF3F0] p-1 rounded-xl border border-[#DCE3DF]">
-          <button
-            type="button"
-            onClick={() => setActiveSubView('leads')}
-            className={`px-2.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
-              activeSubView === 'leads'
-                ? 'bg-[#14213D] text-white shadow-sm'
-                : 'text-[#5C6F68] hover:text-[#14213D]'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>{isEs ? 'Contactos' : 'Contacts'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveSubView('blocklist')}
-            className={`px-2.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 ${
-              activeSubView === 'blocklist'
-                ? 'bg-[#14213D] text-white shadow-sm'
-                : 'text-[#5C6F68] hover:text-[#14213D]'
-            }`}
-          >
-            <Ban className="w-3.5 h-3.5" />
-            <span>{isEs ? 'Exclusiones' : 'Blocklist'}</span>
-          </button>
-        </div>
-
-        {activeSubView === 'leads' ? (
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#F5F8F6] text-[#14213D]">
+      <PageHeader
+        title={t('nav.finder')}
+        subtitle={
+          isEs
+            ? `${filteredLeads.length} de ${allLeads.length} contactos · Base importada con contexto de origen`
+            : `${filteredLeads.length} of ${allLeads.length} contacts · Imported list with origin context`
+        }
+        actions={
           <>
-            {/* Search Box */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <Filter className="w-4 h-4 text-[#14213D]" />
-                <h2 className="text-xs font-bold text-[#14213D] uppercase tracking-wider">
-                  {isEs ? 'Buscador y Grupos' : 'Search & Lead Groups'}
-                </h2>
-              </div>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[#5C6F68] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={
-                    isEs
-                      ? 'Buscar email, país, variable...'
-                      : 'Search email, country, variable...'
-                  }
-                  className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg pl-8 pr-3 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Groups by Campaign */}
-            <div className="space-y-1.5 border-t border-[#DCE3DF] pt-4">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6F68] flex items-center gap-1.5 mb-2">
-                <FolderKanban className="w-3.5 h-3.5 text-[#14213D]" />
-                <span>{isEs ? 'Grupos por Campaña' : 'Groups by Campaign'}</span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSelectedCampaignFilter('all')}
-                className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-                  selectedCampaignFilter === 'all'
-                    ? 'bg-[#14213D] text-white'
-                    : 'text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0]'
-                }`}
-              >
-                <span className="truncate">
-                  {isEs ? 'Todos los Contactos' : 'All Contacts'}
+            {!isReadOnly && selectedLeadIds.length > 0 && (
+              <div className="flex items-center gap-2 bg-[#ECF2EF] border border-[#D6E2DC] px-3 py-1.5 rounded-lg text-xs">
+                <span className="text-[#14213D] font-semibold font-mono tabular-nums">
+                  {selectedLeadIds.length}
                 </span>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-lg font-mono tabular-nums ${
-                    selectedCampaignFilter === 'all'
-                      ? 'bg-white/15 text-white'
-                      : 'bg-[#EEF3F0] border border-[#DCE3DF] text-[#5C6F68]'
-                  }`}
-                >
-                  {allLeads.length}
-                </span>
-              </button>
-
-              {campaigns.map((camp) => {
-                const count = allLeads.filter((l) => l.campaignId === camp.id).length;
-                const active = selectedCampaignFilter === camp.id;
-                return (
-                  <button
-                    key={camp.id}
-                    type="button"
-                    onClick={() => setSelectedCampaignFilter(camp.id)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-                      active
-                        ? 'bg-[#14213D] text-white'
-                        : 'text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0]'
-                    }`}
-                  >
-                    <span className="truncate pr-2">{camp.name}</span>
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-lg font-mono tabular-nums shrink-0 ${
-                        active
-                          ? 'bg-white/15 text-white'
-                          : 'bg-[#EEF3F0] border border-[#DCE3DF] text-[#5C6F68]'
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Filter by Contact Status */}
-            <div className="space-y-1.5 border-t border-[#DCE3DF] pt-4">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6F68] mb-2">
-                {isEs ? 'Filtrar por Estado de Envío' : 'Filter by Dispatch Status'}
-              </div>
-
-              {[
-                {
-                  id: 'all',
-                  label: isEs ? 'Todos los estados' : 'All statuses',
-                  icon: Users,
-                  color: 'text-[#5C6F68]'
-                },
-                {
-                  id: 'pending',
-                  label: isEs ? 'Pendientes' : 'Pending',
-                  icon: Clock,
-                  color: 'text-amber-600'
-                },
-                {
-                  id: 'sent',
-                  label: isEs ? 'Enviados' : 'Sent',
-                  icon: CheckCircle2,
-                  color: 'text-emerald-700'
-                },
-                {
-                  id: 'opened',
-                  label: isEs ? 'Abiertos' : 'Opened',
-                  icon: Eye,
-                  color: 'text-sky-700'
-                },
-                {
-                  id: 'replied',
-                  label: isEs ? 'Respondidos' : 'Replied',
-                  icon: MessageSquare,
-                  color: 'text-[#14213D]'
-                },
-                {
-                  id: 'bounced',
-                  label: isEs ? 'Rebotados' : 'Bounced',
-                  icon: AlertTriangle,
-                  color: 'text-rose-600'
-                },
-                {
-                  id: 'unsubscribed',
-                  label: isEs ? 'Dados de baja' : 'Unsubscribed',
-                  icon: Ban,
-                  color: 'text-[#5C6F68]'
-                }
-              ].map((st) => {
-                const StatusFilterIcon = st.icon;
-                const count = allLeads.filter((l) => {
-                  const matchCamp =
-                    selectedCampaignFilter === 'all' || l.campaignId === selectedCampaignFilter;
-                  const matchStatus = st.id === 'all' || l.status === st.id;
-                  return matchCamp && matchStatus;
-                }).length;
-                const active = selectedStatusFilter === st.id;
-
-                return (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => setSelectedStatusFilter(st.id)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-                      active
-                        ? 'bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3]'
-                        : 'text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0]'
-                    }`}
-                  >
-                    <span
-                      className={`flex items-center gap-2 truncate ${
-                        active ? 'text-[#14213D]' : st.color
-                      }`}
-                    >
-                      <StatusFilterIcon className={`w-3.5 h-3.5 shrink-0 ${st.color}`} />
-                      <span className="truncate">{st.label}</span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-lg font-mono tabular-nums shrink-0 border ${
-                        active
-                          ? 'bg-white text-[#14213D] border-[#C3DAC3]'
-                          : 'bg-[#EEF3F0] border-[#DCE3DF] text-[#5C6F68]'
-                      }`}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-[#14213D]" />
-              <h2 className="text-xs font-bold text-[#14213D] uppercase tracking-wider">
-                {isEs ? 'Alcance de exclusión' : 'Suppression scope'}
-              </h2>
-            </div>
-            <p className="text-[11px] text-[#5C6F68] leading-relaxed">
-              {isEs
-                ? 'Las bajas y exclusiones se aplican de forma global en todos los envíos e importaciones gestionados por MiSender. Esta lista muestra los registros cargados en el workspace activo.'
-                : 'Opt-outs and exclusions apply globally across all sends and imports managed by MiSender. This view lists entries recorded in the active workspace.'}
-            </p>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#5C6F68] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={blocklistSearch}
-                onChange={(e) => setBlocklistSearch(e.target.value)}
-                placeholder={isEs ? 'Buscar email o dominio...' : 'Search email or domain...'}
-                className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg pl-8 pr-3 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none"
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Main Panel */}
-      {activeSubView === 'leads' ? (
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          {/* Top Action Bar */}
-          <div className="min-h-16 px-4 md:px-6 py-3 border-b border-[#DCE3DF] flex flex-wrap items-center justify-between gap-3 bg-white shrink-0">
-            <div>
-              <h1 className="text-base font-bold text-[#14213D] flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#14213D]" />
-                <span>
-                  {isEs ? 'Visor y Editor de Grupos de Leads' : 'Lead Groups Viewer & Editor'}
-                </span>
-              </h1>
-              <p className="text-[11px] text-[#5C6F68] mt-0.5">
-                <span className="font-mono tabular-nums font-semibold text-[#14213D]">
-                  {filteredLeads.length}
-                </span>{' '}
-                {isEs
-                  ? 'contactos en vista • Haz clic en "Editar" en cualquier fila para modificar sus datos o estado'
-                  : 'contacts in view • Click "Edit" on any row to modify data or status'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {!isReadOnly && selectedLeadIds.length > 0 && (
-                <div className="flex items-center gap-2 bg-[#EEF3F0] border border-[#DCE3DF] px-3 py-1.5 rounded-lg text-xs">
-                  <span className="text-[#14213D] font-semibold font-mono tabular-nums">
-                    {selectedLeadIds.length} {isEs ? 'seleccionados:' : 'selected:'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleBulkStatusChange('pending')}
-                    className="text-amber-700 hover:underline font-semibold cursor-pointer"
-                  >
-                    {isEs ? 'Marcar Pendiente' : 'Mark Pending'}
-                  </button>
-                  <span className="text-[#A1B0AB]">|</span>
-                  <button
-                    type="button"
-                    onClick={() => handleBulkStatusChange('sent')}
-                    className="text-emerald-700 hover:underline font-semibold cursor-pointer"
-                  >
-                    {isEs ? 'Marcar Enviado' : 'Mark Sent'}
-                  </button>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={refreshLeads}
-                className="p-2 rounded-lg bg-[#EEF3F0] hover:bg-[#DCE3DF] text-[#5C6F68] hover:text-[#14213D] border border-[#DCE3DF] transition cursor-pointer"
-                title={isEs ? 'Actualizar lista' : 'Refresh list'}
-              >
-                <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-[#14213D]' : ''}`} />
-              </button>
-
-              {!isReadOnly && (
                 <button
                   type="button"
-                  onClick={() => setIsImportModalOpen(true)}
-                  className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1E3158] text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer shadow-sm"
+                  onClick={() => handleBulkStatusChange('pending')}
+                  className="text-amber-800 hover:underline font-semibold cursor-pointer"
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>
-                    {isEs
-                      ? 'Importar / Sincronizar (Sheets o CSV)'
-                      : 'Import / Sync (Sheets or CSV)'}
-                  </span>
+                  {isEs ? 'Pendiente' : 'Pending'}
                 </button>
-              )}
-            </div>
-          </div>
-
-          {/* Table Area */}
-          <div className="flex-1 overflow-y-auto p-4 md:p-6">
-            <div className="bg-white border border-[#DCE3DF] shadow-sm rounded-xl overflow-hidden">
-              <div className="overflow-x-auto w-full max-w-full">
-                <table className="w-full text-left text-xs whitespace-nowrap min-w-max">
-                  <thead className="bg-[#EEF3F0] text-[#5C6F68] uppercase tracking-wider text-[10px] border-b border-[#DCE3DF]">
-                    <tr>
-                      <th className="py-3.5 px-4 w-12 sm:sticky left-0 z-20 bg-[#EEF3F0]">
-                        <button
-                          type="button"
-                          onClick={toggleSelectAll}
-                          className="text-[#5C6F68] hover:text-[#14213D] cursor-pointer"
-                          aria-label={isEs ? 'Seleccionar todos' : 'Select all'}
-                        >
-                          {selectedLeadIds.length > 0 &&
-                          selectedLeadIds.length === filteredLeads.length ? (
-                            <CheckSquare className="w-4 h-4 text-[#14213D]" />
-                          ) : (
-                            <Square className="w-4 h-4" />
-                          )}
-                        </button>
-                      </th>
-                      <th className="py-3.5 px-4 font-bold text-[#14213D] w-36 min-w-[144px] sm:sticky left-12 z-20 bg-[#EEF3F0]">
-                        {isEs ? 'Nombre' : 'Name'}
-                      </th>
-                      <th className="py-3.5 px-4 font-bold text-[#14213D] min-w-[200px] sm:sticky left-[192px] z-20 bg-[#EEF3F0] border-r border-[#DCE3DF] shadow-[2px_0_6px_rgba(20,33,61,0.06)]">
-                        Email
-                      </th>
-                      <th className="py-3.5 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'Estado' : 'Status'}
-                      </th>
-                      <th className="py-3.5 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'País / Contexto' : 'Country / Context'}
-                      </th>
-                      <th className="py-3.5 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'Acción' : 'Action'}
-                      </th>
-                      <th className="py-3.5 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'Grupo / Campaña' : 'Group / Campaign'}
-                      </th>
-                      <th className="py-3.5 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'Último Envío' : 'Last Contacted'}
-                      </th>
-                      {dynamicColumns.map((col) => (
-                        <th
-                          key={col}
-                          className="py-3.5 px-4 text-[#14213D] bg-[#D5ECD4]/60 border-l border-[#DCE3DF] font-mono font-bold"
-                        >
-                          {`{{${col}}}`}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#DCE3DF] text-[#14213D]">
-                    {filteredLeads.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={8 + dynamicColumns.length}
-                          className="py-12 text-center text-[#5C6F68]"
-                        >
-                          {isEs
-                            ? 'No hay contactos que coincidan con este filtro.'
-                            : 'No contacts match the selected filter.'}
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredLeads.map((lead) => {
-                        const isSelected = selectedLeadIds.includes(lead.id);
-                        const badge = getStatusBadge(lead.status);
-                        const StatusIcon = badge.Icon;
-                        const stickyBg = isSelected
-                          ? 'bg-[#EBF5EB]'
-                          : 'bg-white group-hover:bg-[#F4F7F5]';
-                        return (
-                          <tr
-                            key={lead.id}
-                            className={`group transition ${
-                              isSelected ? 'bg-[#EBF5EB]' : 'bg-white hover:bg-[#F4F7F5]'
-                            }`}
-                          >
-                            <td className={`py-3 px-4 w-12 sm:sticky left-0 z-10 ${stickyBg}`}>
-                              <button
-                                type="button"
-                                onClick={() => toggleSelectLead(lead.id)}
-                                className="cursor-pointer"
-                                aria-label={lead.email}
-                              >
-                                {isSelected ? (
-                                  <CheckSquare className="w-4 h-4 text-[#14213D]" />
-                                ) : (
-                                  <Square className="w-4 h-4 text-[#A1B0AB]" />
-                                )}
-                              </button>
-                            </td>
-                            <td
-                              className={`py-3 px-4 text-[#14213D] w-36 min-w-[144px] max-w-[144px] truncate sm:sticky left-12 z-10 ${stickyBg}`}
-                            >
-                              {[lead.firstName, lead.lastName].filter(Boolean).join(' ') || '-'}
-                            </td>
-                            <td
-                              className={`py-3 px-4 font-mono text-[#14213D] font-semibold min-w-[200px] sm:sticky left-[192px] z-10 border-r border-[#DCE3DF] shadow-[2px_0_6px_rgba(20,33,61,0.06)] ${stickyBg}`}
-                            >
-                              {lead.email}
-                            </td>
-                            <td className="py-3 px-4">
-                              <span
-                                className={`inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-lg border ${badge.cls}`}
-                              >
-                                <StatusIcon className="w-3 h-3 shrink-0" />
-                                <span>{badge.label}</span>
-                              </span>
-                            </td>
-                            <td className="py-3 px-4">
-                              <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-lg bg-[#EEF3F0] border border-[#DCE3DF] text-[#14213D]">
-                                {lead.processingContext?.countryCode || '—'}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4">
-                              <button
-                                type="button"
-                                disabled={isReadOnly}
-                                onClick={() => setEditingLead(lead)}
-                                className="flex items-center gap-1.5 bg-[#EEF3F0] hover:bg-[#14213D] text-[#14213D] hover:text-white px-2.5 py-1 rounded-lg border border-[#DCE3DF] hover:border-[#14213D] text-[11px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                              >
-                                <Edit3 className="w-3 h-3" />
-                                <span>{isEs ? 'Editar' : 'Edit'}</span>
-                              </button>
-                            </td>
-                            <td className="py-3 px-4 text-[#5C6F68]">
-                              <span className="bg-[#EEF3F0] border border-[#DCE3DF] px-2 py-0.5 rounded-lg text-[11px] text-[#14213D]">
-                                {getCampaignName(lead.campaignId)}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-[11px] text-[#5C6F68] font-mono tabular-nums">
-                              {lead.lastContactedAt
-                                ? new Date(lead.lastContactedAt).toLocaleString([], {
-                                    dateStyle: 'short',
-                                    timeStyle: 'short'
-                                  })
-                                : '-'}
-                            </td>
-                            {dynamicColumns.map((col) => (
-                              <td
-                                key={col}
-                                className="py-3 px-4 font-mono text-[#5C6F68] border-l border-[#DCE3DF] bg-[#F4F7F5]/60 max-w-xs truncate"
-                                title={String(lead.customVariables?.[col] ?? '')}
-                              >
-                                {lead.customVariables?.[col] !== undefined
-                                  ? String(lead.customVariables[col])
-                                  : '-'}
-                              </td>
-                            ))}
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <div className="min-h-16 px-4 md:px-6 py-3 border-b border-[#DCE3DF] flex flex-wrap items-center justify-between gap-3 bg-white shrink-0">
-            <div>
-              <h1 className="text-base font-bold text-[#14213D] flex items-center gap-2">
-                <Ban className="w-4 h-4 text-[#14213D]" />
-                <span>
-                  {isEs ? 'Lista de Exclusión (Blocklist)' : 'Suppression List (Blocklist)'}
-                </span>
-              </h1>
-              <p className="text-[11px] text-[#5C6F68] mt-0.5">
-                <span className="font-mono tabular-nums font-semibold text-[#14213D]">
-                  {filteredBlocklist.length}
-                </span>{' '}
-                {isEs
-                  ? 'registros bloqueados en este workspace • La supresión aplica de forma global a envíos e importaciones'
-                  : 'entries in this workspace • Suppression applies globally across sends and imports'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {!isReadOnly && (
-                <form onSubmit={handleAddBlocklistItem} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={newBlockValue}
-                    onChange={(e) => setNewBlockValue(e.target.value)}
-                    placeholder={isEs ? 'email@dominio.com o dominio.com' : 'email@domain.com or domain.com'}
-                    className="bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] font-mono focus:outline-none w-56"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isAddingBlock || !newBlockValue.trim()}
-                    className="flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{isEs ? 'Excluir' : 'Add'}</span>
-                  </button>
-                </form>
-              )}
-
-              <button
-                type="button"
-                onClick={() => void fetchBlocklist()}
-                className="p-2 rounded-lg bg-[#EEF3F0] hover:bg-[#DCE3DF] text-[#5C6F68] hover:text-[#14213D] border border-[#DCE3DF] transition cursor-pointer"
-                title={isEs ? 'Actualizar lista de exclusión' : 'Refresh suppression list'}
-              >
-                <RefreshCw className={`w-4 h-4 ${blocklistLoading ? 'animate-spin text-[#14213D]' : ''}`} />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4">
-            {blocklistError && (
-              <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-rose-700 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{blocklistError}</span>
+                <span className="text-[#6E8279]">·</span>
+                <button
+                  type="button"
+                  onClick={() => handleBulkStatusChange('sent')}
+                  className="text-[#143326] hover:underline font-semibold cursor-pointer"
+                >
+                  {isEs ? 'Enviado' : 'Sent'}
+                </button>
+                <span className="text-[#6E8279]">·</span>
+                <button
+                  type="button"
+                  onClick={() => handleBulkStatusChange('unsubscribed')}
+                  className="text-rose-700 hover:underline font-semibold cursor-pointer"
+                >
+                  {isEs ? 'Dar de baja' : 'Unsubscribe'}
+                </button>
               </div>
             )}
 
-            <div className="bg-white border border-[#DCE3DF] shadow-sm rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-[#EEF3F0] text-[#5C6F68] uppercase tracking-wider text-[10px] border-b border-[#DCE3DF]">
-                    <tr>
-                      <th className="py-3 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'Dirección o Dominio' : 'Address or Domain'}
-                      </th>
-                      <th className="py-3 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'Tipo' : 'Type'}
-                      </th>
-                      <th className="py-3 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'Motivo' : 'Reason'}
-                      </th>
-                      <th className="py-3 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'Registrado' : 'Recorded'}
-                      </th>
-                      <th className="py-3 px-4 font-bold text-[#14213D]">
-                        {isEs ? 'Acción' : 'Action'}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#DCE3DF] text-[#14213D]">
-                    {filteredBlocklist.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="py-12 text-center text-[#5C6F68]">
-                          {blocklistLoading
-                            ? isEs
-                              ? 'Cargando lista de exclusión...'
-                              : 'Loading suppression list...'
-                            : isEs
-                              ? 'No hay registros en la lista de exclusión de este workspace.'
-                              : 'No entries in this workspace suppression list.'}
+            <Button variant="secondary" size="sm" onClick={() => void refreshLeads()} loading={isRefreshing}>
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{t('common.refresh')}</span>
+            </Button>
+
+            {!isReadOnly && (
+              <Button variant="primary" size="md" onClick={() => setIsImportModalOpen(true)}>
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{isEs ? 'Importar lista' : 'Import list'}</span>
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {/* Horizontal Filter Bar */}
+      <div className="px-5 py-3 bg-white border-b border-[#D6E2DC] flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="relative flex-1 min-w-[200px] max-w-xs">
+          <Search className="w-3.5 h-3.5 text-[#6E8279] absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={
+              isEs
+                ? 'Buscar email, origen, país o variable...'
+                : 'Search email, source, country, variable...'
+            }
+            className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
+          />
+        </div>
+
+        <select
+          value={selectedCampaignFilter}
+          onChange={(e) => setSelectedCampaignFilter(e.target.value)}
+          aria-label={isEs ? 'Secuencia' : 'Sequence'}
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[180px]"
+        >
+          <option value="all">{isEs ? 'Todas las secuencias' : 'All sequences'}</option>
+          {campaigns.map((camp) => (
+            <option key={camp.id} value={camp.id}>
+              {camp.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={selectedStatusFilter}
+          onChange={(e) => setSelectedStatusFilter(e.target.value)}
+          aria-label={isEs ? 'Estado' : 'Status'}
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
+        >
+          <option value="all">{isEs ? 'Todos los estados' : 'All statuses'}</option>
+          <option value="pending">{isEs ? 'Pendiente' : 'Pending'}</option>
+          <option value="sent">{isEs ? 'Enviado' : 'Sent'}</option>
+          <option value="opened">{isEs ? 'Abierto' : 'Opened'}</option>
+          <option value="replied">{isEs ? 'Respondido' : 'Replied'}</option>
+          <option value="bounced">{isEs ? 'Rebotado' : 'Bounced'}</option>
+          <option value="unsubscribed">{isEs ? 'Baja' : 'Unsubscribed'}</option>
+          <option value="completed">{isEs ? 'Completado' : 'Completed'}</option>
+        </select>
+
+        <select
+          value={selectedCountryFilter}
+          onChange={(e) => setSelectedCountryFilter(e.target.value)}
+          aria-label={isEs ? 'País' : 'Country'}
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
+        >
+          <option value="all">{isEs ? 'Todos los países' : 'All countries'}</option>
+          {uniqueCountries.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={selectedSourceFilter}
+          onChange={(e) => setSelectedSourceFilter(e.target.value)}
+          aria-label={isEs ? 'Origen' : 'Source'}
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[170px]"
+        >
+          <option value="all">{isEs ? 'Todos los orígenes' : 'All sources'}</option>
+          {uniqueSources.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={selectedAudienceFilter}
+          onChange={(e) => setSelectedAudienceFilter(e.target.value)}
+          aria-label={isEs ? 'Audiencia' : 'Audience'}
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
+        >
+          <option value="all">{isEs ? 'Toda audiencia' : 'All audiences'}</option>
+          <option value="business">B2B</option>
+          <option value="consumer">B2C</option>
+          <option value="unknown">{isEs ? 'Desconocido' : 'Unknown'}</option>
+        </select>
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="text-xs font-semibold text-[#475D54] hover:text-[#14213D] px-2 py-1 cursor-pointer"
+          >
+            {isEs ? 'Limpiar' : 'Clear'}
+          </button>
+        )}
+      </div>
+
+      {/* Table Area */}
+      <div className="flex-1 overflow-y-auto p-5">
+        <div className="bg-white border border-[#D6E2DC] rounded-xl overflow-hidden">
+          <div className="overflow-x-auto w-full max-w-full">
+            <table className="w-full text-left text-xs whitespace-nowrap min-w-max border-collapse">
+              <thead className="bg-[#ECF2EF] text-[#475D54] uppercase tracking-wider text-[10px] border-b border-[#D6E2DC]">
+                <tr>
+                  <th className="py-3 px-4 w-12 sm:sticky left-0 z-20 bg-[#ECF2EF]">
+                    <button
+                      type="button"
+                      onClick={toggleSelectAll}
+                      className="text-[#475D54] hover:text-[#14213D] cursor-pointer"
+                      aria-label={isEs ? 'Seleccionar todos' : 'Select all'}
+                    >
+                      {selectedLeadIds.length > 0 &&
+                      selectedLeadIds.length === filteredLeads.length ? (
+                        <CheckSquare className="w-4 h-4 text-[#14213D]" />
+                      ) : (
+                        <Square className="w-4 h-4" />
+                      )}
+                    </button>
+                  </th>
+                  <th className="py-3 px-4 font-bold text-[#14213D] w-36 min-w-[144px] sm:sticky left-12 z-20 bg-[#ECF2EF]">
+                    {isEs ? 'Nombre' : 'Name'}
+                  </th>
+                  <th className="py-3 px-4 font-bold text-[#14213D] min-w-[200px] sm:sticky left-[192px] z-20 bg-[#ECF2EF] border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)]">
+                    Email
+                  </th>
+                  <th className="py-3 px-4 font-bold text-[#14213D]">
+                    {isEs ? 'Estado' : 'Status'}
+                  </th>
+                  <th className="py-3 px-4 font-bold text-[#14213D]">
+                    {isEs ? 'Origen y Contexto' : 'Origin & Context'}
+                  </th>
+                  <th className="py-3 px-4 font-bold text-[#14213D]">
+                    {isEs ? 'Secuencia' : 'Sequence'}
+                  </th>
+                  <th className="py-3 px-4 font-bold text-[#14213D]">
+                    {isEs ? 'Último Envío' : 'Last Contacted'}
+                  </th>
+                  {dynamicColumns.map((col) => (
+                    <th
+                      key={col}
+                      className="py-3 px-4 text-[#14213D] bg-[#E6F6EE]/60 border-l border-[#D6E2DC] font-mono font-bold"
+                    >
+                      {`{{${col}}}`}
+                    </th>
+                  ))}
+                  <th className="py-3 px-4 font-bold text-[#14213D] text-right">
+                    {isEs ? 'Acción' : 'Action'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#D6E2DC] text-[#14213D]">
+                {filteredLeads.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={8 + dynamicColumns.length}
+                      className="py-12 text-center text-[#475D54]"
+                    >
+                      {isEs
+                        ? 'No hay contactos que coincidan con este filtro.'
+                        : 'No contacts match the selected filter.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredLeads.map((lead) => {
+                    const isSelected = selectedLeadIds.includes(lead.id);
+                    const badge = getStatusBadge(lead.status);
+                    const StatusIcon = badge.Icon;
+                    const stickyBg = isSelected
+                      ? 'bg-[#E6F6EE]'
+                      : 'bg-white group-hover:bg-[#F5F8F6]';
+                    const audienceChip = getAudienceLabel(lead.processingContext?.audienceType);
+                    const sourceText = lead.processingContext?.source;
+                    const countryText = lead.processingContext?.countryCode;
+
+                    return (
+                      <tr
+                        key={lead.id}
+                        className={`group transition ${
+                          isSelected ? 'bg-[#E6F6EE]' : 'bg-white hover:bg-[#F5F8F6]'
+                        }`}
+                      >
+                        <td className={`py-3 px-4 w-12 sm:sticky left-0 z-10 ${stickyBg}`}>
+                          <button
+                            type="button"
+                            onClick={() => toggleSelectLead(lead.id)}
+                            className="cursor-pointer"
+                            aria-label={lead.email}
+                          >
+                            {isSelected ? (
+                              <CheckSquare className="w-4 h-4 text-[#14213D]" />
+                            ) : (
+                              <Square className="w-4 h-4 text-[#6E8279]" />
+                            )}
+                          </button>
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-[#14213D] w-36 min-w-[144px] max-w-[144px] truncate sm:sticky left-12 z-10 ${stickyBg}`}
+                        >
+                          {[lead.firstName, lead.lastName].filter(Boolean).join(' ') || '-'}
+                        </td>
+                        <td
+                          className={`py-3 px-4 font-mono text-[#14213D] font-semibold min-w-[200px] sm:sticky left-[192px] z-10 border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)] ${stickyBg}`}
+                        >
+                          {lead.email}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-md border ${badge.cls}`}
+                          >
+                            <StatusIcon className="w-3 h-3 shrink-0" />
+                            <span>{badge.label}</span>
+                          </span>
+                        </td>
+                        <td
+                          className="py-3 px-4 max-w-[240px]"
+                          title={lead.processingContext?.evidenceNote || sourceText || undefined}
+                        >
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {countryText && <Badge variant="neutral" mono>{countryText}</Badge>}
+                            {audienceChip && <Badge variant="neutral">{audienceChip}</Badge>}
+                            {sourceText ? (
+                              <span className="text-[11px] text-[#475D54] truncate max-w-[150px]">
+                                {sourceText}
+                              </span>
+                            ) : (
+                              !countryText &&
+                              !audienceChip && <span className="text-[11px] text-[#6E8279]">—</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-[#475D54]">
+                          <span className="text-[11px] text-[#14213D]">
+                            {getCampaignName(lead.campaignId)}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-[11px] text-[#475D54] font-mono tabular-nums">
+                          {lead.lastContactedAt
+                            ? new Date(lead.lastContactedAt).toLocaleString([], {
+                                dateStyle: 'short',
+                                timeStyle: 'short'
+                              })
+                            : '—'}
+                        </td>
+                        {dynamicColumns.map((col) => (
+                          <td
+                            key={col}
+                            className="py-3 px-4 font-mono text-[#475D54] border-l border-[#D6E2DC] bg-[#F5F8F6]/60 max-w-xs truncate"
+                            title={String(lead.customVariables?.[col] ?? '')}
+                          >
+                            {lead.customVariables?.[col] !== undefined
+                              ? String(lead.customVariables[col])
+                              : '-'}
+                          </td>
+                        ))}
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() => setEditingLead(lead)}
+                            className="inline-flex items-center gap-1 bg-[#ECF2EF] hover:bg-[#14213D] text-[#14213D] hover:text-white px-2.5 py-1 rounded-lg border border-[#D6E2DC] hover:border-[#14213D] text-[11px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>{t('common.edit')}</span>
+                          </button>
                         </td>
                       </tr>
-                    ) : (
-                      filteredBlocklist.map((item) => (
-                        <tr key={item.id} className="hover:bg-[#F4F7F5] transition">
-                          <td className="py-3 px-4 font-mono text-[#14213D] font-semibold">
-                            {item.value}
-                          </td>
-                          <td className="py-3 px-4">
-                            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-lg bg-[#EEF3F0] border border-[#DCE3DF]">
-                              {item.type}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-[#5C6F68]">{item.reason}</td>
-                          <td className="py-3 px-4 text-[11px] text-[#5C6F68] font-mono tabular-nums">
-                            {new Date(item.createdAt).toLocaleString([], {
-                              dateStyle: 'short',
-                              timeStyle: 'short'
-                            })}
-                          </td>
-                          <td className="py-3 px-4">
-                            <button
-                              type="button"
-                              disabled={isReadOnly}
-                              onClick={() => void handleRemoveBlocklistItem(item)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-[#5C6F68] hover:text-rose-700 border border-[#DCE3DF] hover:border-rose-200 text-[11px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                              <span>{isEs ? 'Quitar' : 'Remove'}</span>
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
-      )}
+      </div>
 
       {/* Edit Lead Modal */}
       <EditLeadModal
@@ -1048,6 +766,7 @@ function LeadFinderViewContent({
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         campaignId={activeCampaignIdForImport}
+        campaigns={campaigns}
         onImportSuccess={() => {
           void refreshLeads();
         }}

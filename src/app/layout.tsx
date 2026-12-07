@@ -1,11 +1,18 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { Outfit, Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./providers";
 
-const plusJakartaSans = Plus_Jakarta_Sans({
+const outfit = Outfit({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-outfit",
+  display: "swap",
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
   variable: "--font-jakarta",
   display: "swap",
 });
@@ -18,8 +25,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MiSender — Cold Email & Deliverability Platform",
-  description: "Plataforma de prospección en frío, secuencias automatizadas y entregabilidad B2B con Supabase.",
+  title: "Sendípides — Cold Email & Deliverability Platform",
+  description: "Plataforma de prospección en frío, secuencias automatizadas y entregabilidad B2B.",
 };
 
 export default function RootLayout({
@@ -30,9 +37,9 @@ export default function RootLayout({
   return (
     <html
       lang="es"
-      className={`${plusJakartaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${outfit.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#F4F7F5] text-[#14213D] font-sans">
+      <body className="min-h-full flex flex-col bg-[#F5F8F6] text-[#14213D] font-sans">
         <Providers>{children}</Providers>
       </body>
     </html>

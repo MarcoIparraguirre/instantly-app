@@ -7,7 +7,6 @@ import {
   Upload,
   CheckCircle2,
   AlertCircle,
-  Sparkles,
   RefreshCw,
   Layers,
   CheckSquare,
@@ -15,20 +14,22 @@ import {
   ArrowLeft,
   ArrowRight,
   FileText,
-  ShieldCheck,
   Mail,
 } from 'lucide-react';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
-import { Lead } from '@/types';
+import { Campaign, Lead } from '@/types';
 import { GoogleSheetsService } from '@/core/services/GoogleSheetsService';
+import { normalizeCountryInput } from '@/core/services/LeadContextValidator';
+import { MetricStrip } from '@/components/ui/MetricStrip';
 import MarketReviewNotice from './MarketReviewNotice';
 
 interface LeadImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   campaignId: string;
+  campaigns?: Campaign[];
   onImportSuccess: (newLeads: Lead[], detectedColumns: string[]) => void;
 }
 
@@ -41,10 +42,23 @@ interface SyncSummary {
   selectedColumns: string[];
 }
 
+interface DryRunPreview {
+  totalRows: number;
+  invalidEmailCount: number;
+  duplicateInFileCount: number;
+  newAddedCount: number;
+  updatedPendingCount: number;
+  skippedSentCount: number;
+  skippedSuppressedCount: number;
+  suppressedSample: string[];
+  quota?: { allowed: boolean; error?: string; status?: number };
+}
+
 export default function LeadImportModal({
   isOpen,
   onClose,
   campaignId,
+  campaigns,
   onImportSuccess,
 }: LeadImportModalProps) {
   const { language } = useLanguage();
@@ -54,6 +68,9 @@ export default function LeadImportModal({
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  const [selectedCampaignOverride, setSelectedCampaignOverride] = useState<string | null>(null);
+  const targetCampaignId = selectedCampaignOverride ?? (campaignId || campaigns?.[0]?.id || '');
 
   const [activeTab, setActiveTab] = useState<'sheets' | 'csv'>('sheets');
   const [wizardStep, setWizardStep] = useState<'source' | 'columns' | 'done'>('source');
@@ -80,12 +97,16 @@ export default function LeadImportModal({
 
   // Status states
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  const [isCheckingDryRun, setIsCheckingDryRun] = useState(false);
+  const [dryRunPreview, setDryRunPreview] = useState<DryRunPreview | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [syncSummary, setSyncSummary] = useState<SyncSummary | null>(null);
 
   const resetModalState = useCallback(() => {
     setWizardStep('source');
+    setSelectedCampaignOverride(null);
+    setDryRunPreview(null);
     setErrorMsg(null);
     setSyncSummary(null);
     setParsedRows([]);
@@ -141,6 +162,96 @@ export default function LeadImportModal({
     };
   }, [isOpen, handleClose]);
 
+  const runDryRunPreview = useCallback(
+    async (signal?: AbortSignal) => {
+      const resolvedCampaignId = targetCampaignId || campaignId;
+      if (!resolvedCampaignId || !emailColumn || parsedRows.length === 0) return;
+
+      setIsCheckingDryRun(true);
+      try {
+        const res = await fetch('/api/leads/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            dryRun: true,
+            campaignId: resolvedCampaignId,
+            workspaceId: currentWorkspace.id,
+            rows: parsedRows,
+            emailColumn,
+            selectedColumns,
+            ...(countryColumn ? { countryColumn } : {}),
+            processingContext: {
+              countryCode,
+              audienceType,
+              source: sourceDescription,
+              collectedAt,
+              evidenceNote,
+            },
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data.dryRun) {
+          setDryRunPreview({
+            totalRows: data.totalRows ?? parsedRows.length,
+            invalidEmailCount: data.invalidEmailCount ?? 0,
+            duplicateInFileCount: data.duplicateInFileCount ?? 0,
+            newAddedCount: data.newAddedCount ?? 0,
+            updatedPendingCount: data.updatedPendingCount ?? 0,
+            skippedSentCount: data.skippedSentCount ?? 0,
+            skippedSuppressedCount: data.skippedSuppressedCount ?? 0,
+            suppressedSample: Array.isArray(data.suppressedSample) ? data.suppressedSample : [],
+            quota: data.quota,
+          });
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          setDryRunPreview(null);
+        }
+      } finally {
+        if (!signal?.aborted) {
+          setIsCheckingDryRun(false);
+        }
+      }
+    },
+    [
+      targetCampaignId,
+      campaignId,
+      currentWorkspace.id,
+      parsedRows,
+      emailColumn,
+      selectedColumns,
+      countryColumn,
+      countryCode,
+      audienceType,
+      sourceDescription,
+      collectedAt,
+      evidenceNote,
+    ]
+  );
+
+  useEffect(() => {
+    if (
+      !isOpen ||
+      wizardStep !== 'columns' ||
+      parsedRows.length === 0 ||
+      !emailColumn ||
+      !(targetCampaignId || campaignId)
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void runDryRunPreview(controller.signal);
+    }, 250);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, wizardStep, parsedRows.length, emailColumn, targetCampaignId, campaignId, runDryRunPreview]);
+
   if (!isOpen) return null;
 
   // Transition to Step 2 with rows & detected columns
@@ -172,12 +283,13 @@ export default function LeadImportModal({
     setErrorMsg(null);
 
     try {
+      const effectiveCampaignId = targetCampaignId || campaignId || campaigns?.[0]?.id || '';
       const res = await fetch('/api/leads/sheets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           sheetUrlOrId: sheetUrl.trim(),
-          campaignId,
+          campaignId: effectiveCampaignId,
           workspaceId: currentWorkspace.id,
           previewOnly: true,
         }),
@@ -279,6 +391,15 @@ export default function LeadImportModal({
 
   // Step 2 -> Final Sync to backend
   const handleSyncLeads = async () => {
+    const resolvedCampaignId = targetCampaignId || campaignId;
+    if (!resolvedCampaignId) {
+      setErrorMsg(
+        isEs
+          ? 'Seleccioná una secuencia de destino para importar los contactos.'
+          : 'Please select a target sequence before importing.'
+      );
+      return;
+    }
     if (!emailColumn) {
       setErrorMsg(
         isEs
@@ -296,7 +417,7 @@ export default function LeadImportModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          campaignId,
+          campaignId: resolvedCampaignId,
           workspaceId: currentWorkspace.id,
           rows: parsedRows,
           emailColumn,
@@ -357,9 +478,24 @@ export default function LeadImportModal({
     }
   };
 
+  const resolvedCountryCodes = (() => {
+    if (countryColumn) {
+      const set = new Set<string>();
+      for (const row of parsedRows) {
+        const rawVal = row[countryColumn];
+        const norm = typeof rawVal === 'string' ? normalizeCountryInput(rawVal) : undefined;
+        if (norm) set.add(norm);
+        else if (countryCode) set.add(countryCode);
+        else set.add('UNKNOWN');
+      }
+      if (set.size > 0) return Array.from(set);
+    }
+    return [countryCode || 'UNKNOWN'];
+  })();
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
       onClick={handleClose}
     >
       <div
@@ -367,13 +503,13 @@ export default function LeadImportModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="bg-white border border-[#DCE3DF] text-[#14213D] rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]"
+        className="bg-white border border-[#D6E2DC] text-[#14213D] rounded-2xl w-full max-w-3xl overflow-hidden shadow-md flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="px-6 py-5 border-b border-[#DCE3DF] flex items-center justify-between bg-[#F4F7F5] shrink-0">
+        <div className="px-6 py-5 border-b border-[#D6E2DC] flex items-center justify-between bg-[#F5F8F6] shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-[#E6F6EE] border border-[#B3E2CA] text-[#14213D] flex items-center justify-center">
               <FileSpreadsheet className="w-5 h-5" />
             </div>
             <div>
@@ -383,7 +519,7 @@ export default function LeadImportModal({
                     ? 'Importar y Sincronizar Contactos'
                     : 'Import & Sync Contacts Database'}
                 </h2>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-lg bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3]">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]">
                   {wizardStep === 'source'
                     ? isEs
                       ? 'Paso 1 de 2: Origen'
@@ -397,7 +533,7 @@ export default function LeadImportModal({
                         : 'Synced'}
                 </span>
               </div>
-              <p className="text-xs text-[#5C6F68] mt-0.5">
+              <p className="text-xs text-[#475D54] mt-0.5">
                 {isEs
                   ? 'Conecta tu Google Sheets público o sube un archivo .CSV y elige exactamente qué columnas usar en tu campaña.'
                   : 'Connect a public Google Sheet or upload a .CSV file and choose which columns to use in your campaign.'}
@@ -409,7 +545,7 @@ export default function LeadImportModal({
             data-close-dialog="true"
             aria-label={isEs ? 'Cerrar modal' : 'Close modal'}
             onClick={handleClose}
-            className="text-[#5C6F68] hover:text-[#14213D] p-2 rounded-lg hover:bg-[#EEF3F0] transition cursor-pointer"
+            className="text-[#475D54] hover:text-[#14213D] p-2 rounded-lg hover:bg-[#ECF2EF] transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -419,7 +555,7 @@ export default function LeadImportModal({
         {wizardStep === 'source' && (
           <>
             {/* Tab Switcher */}
-            <div className="flex border-b border-[#DCE3DF] px-6 bg-[#EEF3F0]/60 shrink-0">
+            <div className="flex border-b border-[#D6E2DC] px-6 bg-[#ECF2EF]/60 shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -429,7 +565,7 @@ export default function LeadImportModal({
                 className={`py-3.5 px-4 font-semibold text-xs border-b-2 flex items-center gap-2 transition cursor-pointer ${
                   activeTab === 'sheets'
                     ? 'border-[#14213D] text-[#14213D]'
-                    : 'border-transparent text-[#5C6F68] hover:text-[#14213D]'
+                    : 'border-transparent text-[#475D54] hover:text-[#14213D]'
                 }`}
               >
                 <FileSpreadsheet className="w-4 h-4" />
@@ -446,7 +582,7 @@ export default function LeadImportModal({
                 className={`py-3.5 px-4 font-semibold text-xs border-b-2 flex items-center gap-2 transition cursor-pointer ${
                   activeTab === 'csv'
                     ? 'border-[#14213D] text-[#14213D]'
-                    : 'border-transparent text-[#5C6F68] hover:text-[#14213D]'
+                    : 'border-transparent text-[#475D54] hover:text-[#14213D]'
                 }`}
               >
                 <Upload className="w-4 h-4" />
@@ -458,47 +594,24 @@ export default function LeadImportModal({
               {/* TAB 1: GOOGLE SHEETS */}
               {activeTab === 'sheets' && (
                 <form onSubmit={handleFetchSheetPreview} className="space-y-4">
-                  <div className="bg-[#F4F7F5] border border-[#DCE3DF] rounded-xl p-4 text-xs space-y-2">
-                    <div className="font-semibold text-[#14213D] flex items-center gap-1.5">
-                      <Sparkles className="w-4 h-4 text-[#14213D]" />
-                      <span>
-                        {isEs
-                          ? 'Sincronización Inteligente con Google Sheets:'
-                          : 'Smart Google Sheets Synchronization:'}
-                      </span>
-                    </div>
-                    <ol className="text-[#5C6F68] space-y-1.5 pl-4 list-decimal marker:text-[#14213D] text-[11px] leading-relaxed">
-                      <li>
-                        {isEs
-                          ? 'En tu hoja de Google Sheets, haz clic en Compartir > Acceso general > "Cualquier persona con el enlace (Lector)".'
-                          : 'In your Google Sheet, click Share > General access > "Anyone with the link (Viewer)".'}
-                      </li>
-                      <li>
-                        {isEs
-                          ? 'Pega el enlace abajo. En el siguiente paso podrás marcar con tildes qué columnas puntuales quieres usar.'
-                          : 'Paste the link below. In the next step you will choose which specific columns to use.'}
-                      </li>
-                      <li>
-                        {isEs
-                          ? 'Cuando tu hoja crezca con filas nuevas, vuelve a sincronizarla aquí: el sistema solo enviará correos a los registros nuevos sin repetir los ya enviados.'
-                          : 'When your sheet grows with new rows, re-sync here: only new records will be queued, never repeating already sent emails.'}
-                      </li>
-                    </ol>
-                  </div>
-
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-[#14213D] block">
                       {isEs
-                        ? 'Enlace de tu archivo público de Google Sheets:'
-                        : 'Public Google Sheet URL:'}
+                        ? 'Enlace público de Google Sheets'
+                        : 'Public Google Sheet URL'}
                     </label>
+                    <p className="text-[11px] text-[#475D54]">
+                      {isEs
+                        ? 'Compartí la hoja como "Cualquier persona con el enlace (Lector)". Al volver a sincronizar, solo se agregan filas nuevas sin reenviar a contactos previos.'
+                        : 'Share the sheet as "Anyone with the link (Viewer)". Re-syncing only queues new rows without repeating already sent contacts.'}
+                    </p>
                     <input
                       type="url"
                       required
                       value={sheetUrl}
                       onChange={(e) => setSheetUrl(e.target.value)}
                       placeholder="https://docs.google.com/spreadsheets/d/1X7c.../edit#gid=0"
-                      className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-4 py-3 text-xs text-[#14213D] placeholder-[#5C6F68]/70 focus:outline-none transition font-mono"
+                      className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-4 py-2.5 text-xs text-[#14213D] placeholder-[#475D54]/70 focus:outline-none transition font-mono"
                     />
                   </div>
 
@@ -506,7 +619,7 @@ export default function LeadImportModal({
                     <button
                       type="submit"
                       disabled={isLoadingPreview || !sheetUrl.trim()}
-                      className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white font-semibold text-xs px-5 py-2.5 rounded-lg transition cursor-pointer"
+                      className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white font-semibold text-xs px-5 py-2.5 rounded-lg transition cursor-pointer"
                     >
                       {isLoadingPreview ? (
                         <>
@@ -546,8 +659,8 @@ export default function LeadImportModal({
                     onClick={() => fileInputRef.current?.click()}
                     className={`border-2 border-dashed rounded-xl p-8 text-center transition cursor-pointer flex flex-col items-center justify-center gap-3 ${
                       isDragging
-                        ? 'border-[#14213D] bg-[#D5ECD4]/40'
-                        : 'border-[#DCE3DF] hover:border-[#14213D]/60 bg-[#F4F7F5] hover:bg-[#EEF3F0]/60'
+                        ? 'border-[#14213D] bg-[#E6F6EE]/40'
+                        : 'border-[#D6E2DC] hover:border-[#14213D]/60 bg-[#F5F8F6] hover:bg-[#ECF2EF]/60'
                     }`}
                   >
                     <input
@@ -557,7 +670,7 @@ export default function LeadImportModal({
                       onChange={handleFileChange}
                       className="hidden"
                     />
-                    <div className="w-12 h-12 rounded-xl bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] flex items-center justify-center">
+                    <div className="w-12 h-12 rounded-xl bg-[#E6F6EE] border border-[#B3E2CA] text-[#14213D] flex items-center justify-center">
                       <Upload className="w-6 h-6" />
                     </div>
                     <div className="space-y-1">
@@ -568,13 +681,13 @@ export default function LeadImportModal({
                             ? 'Haz clic para seleccionar un archivo .CSV o arrástralo aquí'
                             : 'Click to select a .CSV file or drag and drop it here'}
                       </p>
-                      <p className="text-[11px] text-[#5C6F68]">
+                      <p className="text-[11px] text-[#475D54]">
                         {isEs
                           ? 'Soporta archivos CSV exportados de Excel o Google Sheets (separados por comas o punto y coma).'
                           : 'Supports CSV files exported from Excel or Google Sheets (comma or semicolon separated).'}
                       </p>
                     </div>
-                    <span className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#14213D] bg-[#D5ECD4] border border-[#A1B0AB]/50 px-3.5 py-1.5 rounded-lg">
+                    <span className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#14213D] bg-[#E6F6EE] border border-[#6E8279]/50 px-3.5 py-1.5 rounded-lg">
                       <FileText className="w-3.5 h-3.5" />
                       {isEs ? 'Examinar archivo .CSV en mi equipo' : 'Browse .CSV file'}
                     </span>
@@ -585,7 +698,7 @@ export default function LeadImportModal({
                     <button
                       type="button"
                       onClick={() => setShowRawCsvInput(!showRawCsvInput)}
-                      className="text-[11px] text-[#5C6F68] hover:text-[#14213D] underline cursor-pointer"
+                      className="text-[11px] text-[#475D54] hover:text-[#14213D] underline cursor-pointer"
                     >
                       {showRawCsvInput
                         ? isEs
@@ -605,14 +718,14 @@ export default function LeadImportModal({
                           placeholder={
                             'MAIL, Nombre, Empresa, DOLOR, ASUNTO\ncontacto@empresa.com, Juan, Acme, Demora en entregas, Propuesta para Acme'
                           }
-                          className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg p-3 text-xs font-mono text-[#14213D] placeholder-[#5C6F68]/70 focus:outline-none leading-relaxed transition"
+                          className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg p-3 text-xs font-mono text-[#14213D] placeholder-[#475D54]/70 focus:outline-none leading-relaxed transition"
                         />
                         <div className="flex justify-end">
                           <button
                             type="button"
                             onClick={() => processCsvString(csvText, 'Texto CSV Manual')}
                             disabled={!csvText.trim()}
-                            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white font-semibold text-xs px-4 py-2 rounded-lg transition cursor-pointer"
+                            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white font-semibold text-xs px-4 py-2 rounded-lg transition cursor-pointer"
                           >
                             <span>
                               {isEs
@@ -629,7 +742,7 @@ export default function LeadImportModal({
               )}
 
               {errorMsg && (
-                <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start gap-3 text-xs text-rose-700 animate-in fade-in">
+                <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start gap-3 text-xs text-rose-700">
                   <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <div className="font-bold">{isEs ? 'Aviso de lectura' : 'Read notice'}</div>
@@ -641,76 +754,191 @@ export default function LeadImportModal({
           </>
         )}
 
-        {/* STEP 2: INTERACTIVE COLUMN SELECTOR & PREVIEW */}
+        {/* STEP 2: TARGET SEQUENCE, EMAIL COLUMN, VARIABLES & ORIGIN CONTEXT */}
         {wizardStep === 'columns' && (
           <div className="p-6 overflow-y-auto space-y-5 flex-1">
-            {/* Top summary bar with Back button */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#EEF3F0] border border-[#DCE3DF] rounded-xl p-3.5">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWizardStep('source');
-                    setErrorMsg(null);
-                    setCountryCode('');
-                    setAudienceType('');
-                    setCollectedAt('');
-                    setEvidenceNote('');
-                  }}
-                  className="flex items-center gap-1.5 text-xs text-[#14213D] bg-white hover:bg-[#F4F7F5] border border-[#DCE3DF] px-3 py-1.5 rounded-lg transition cursor-pointer"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>{isEs ? 'Cambiar origen' : 'Change source'}</span>
-                </button>
-                <div className="text-xs">
-                  <span className="font-bold text-[#14213D] font-mono tabular-nums">
-                    {parsedRows.length}
-                  </span>{' '}
-                  <span className="text-[#5C6F68]">
-                    {isEs ? 'registros leídos' : 'rows detected'}
-                  </span>
-                  <span className="mx-2 text-[#A1B0AB]">•</span>
-                  <span className="font-bold text-[#14213D] font-mono tabular-nums">
-                    {detectedColumns.length}
-                  </span>{' '}
-                  <span className="text-[#5C6F68]">
-                    {isEs ? 'columnas encontradas' : 'columns found'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="text-[11px] text-[#5C6F68] flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[#14213D]" />
-                <span>
-                  {isEs
-                    ? 'Los contactos ya enviados y los de la lista global de exclusión no se reactivarán'
-                    : "Already sent contacts and contacts in MiSender's global suppression list will not be reactivated"}
+            {/* Top summary strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#D6E2DC] text-xs">
+              <div>
+                <span className="font-bold text-[#14213D] font-mono tabular-nums">
+                  {parsedRows.length}
+                </span>{' '}
+                <span className="text-[#475D54]">
+                  {isEs ? 'filas leídas' : 'rows detected'}
                 </span>
+                <span className="mx-2 text-[#6E8279]">·</span>
+                <span className="font-bold text-[#14213D] font-mono tabular-nums">
+                  {detectedColumns.length}
+                </span>{' '}
+                <span className="text-[#475D54]">
+                  {isEs ? 'columnas' : 'columns'}
+                </span>
+              </div>
+              <span className="text-[11px] text-[#475D54]">
+                {isEs
+                  ? 'Las direcciones en lista global de supresión serán excluidas automáticamente.'
+                  : 'Addresses in the global suppression list will be skipped automatically.'}
+              </span>
+            </div>
+
+            {/* 1. Target Sequence (if selecting globally) + Mandatory Email Column */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-4">
+              {campaigns && campaigns.length > 0 && (
+                <div className="space-y-1">
+                  <label htmlFor="lead-import-campaign" className="text-xs font-bold text-[#14213D] block">
+                    {isEs ? 'Secuencia destino *' : 'Target sequence *'}
+                  </label>
+                  <select
+                    id="lead-import-campaign"
+                    value={targetCampaignId}
+                    onChange={(e) => setSelectedCampaignOverride(e.target.value)}
+                    className="w-full bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                  >
+                    <option value="">
+                      {isEs ? 'Seleccionar secuencia...' : 'Select sequence...'}
+                    </option>
+                    {campaigns.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className={`space-y-1 ${!campaigns || campaigns.length === 0 ? 'sm:col-span-2' : ''}`}>
+                <label htmlFor="lead-import-email-col" className="text-xs font-bold text-[#14213D] block">
+                  {isEs ? 'Columna con Email *' : 'Email column *'}
+                </label>
+                <select
+                  id="lead-import-email-col"
+                  value={emailColumn}
+                  onChange={(e) => setEmailColumn(e.target.value)}
+                  className="w-full bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono text-[#14213D] focus:outline-none"
+                >
+                  {detectedColumns.map((col) => (
+                    <option key={col} value={col}>
+                      {col}
+                    </option>
+                  ))}
+                </select>
+                {parsedRows[0] && emailColumn && (
+                  <p className="text-[11px] text-[#475D54] truncate">
+                    {isEs ? 'Fila 1:' : 'Row 1:'}{' '}
+                    <span className="font-mono text-[#14213D] font-semibold">
+                      {parsedRows[0][emailColumn] || '(vacío)'}
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
 
-            <section className="bg-white border border-[#DCE3DF] rounded-xl p-4 space-y-3">
+            {/* 2. Variables Checkboxes (no nested scroll container) */}
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-[#14213D] flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-[#14213D]" />
+                    <span>
+                      {isEs
+                        ? 'Columnas y variables a importar'
+                        : 'Columns & template variables to import'}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-[#475D54] mt-0.5">
+                    {isEs
+                      ? 'Las columnas marcadas estarán disponibles como {{Variable}} en la secuencia.'
+                      : 'Checked columns will be available as {{Variable}} tags in the sequence.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllColumns}
+                    className="text-[11px] text-[#143326] bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 border border-[#B3E2CA] px-2.5 py-1 rounded-lg transition cursor-pointer font-semibold"
+                  >
+                    {isEs ? 'Marcar todas' : 'Select all'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeselectAllColumns}
+                    className="text-[11px] text-[#475D54] hover:text-[#14213D] bg-white hover:bg-[#ECF2EF] border border-[#D6E2DC] px-2.5 py-1 rounded-lg transition cursor-pointer"
+                  >
+                    {isEs ? 'Desmarcar todas' : 'Deselect all'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                {detectedColumns.map((col) => {
+                  const isChecked = selectedColumns.includes(col);
+                  const isEmailCol = col === emailColumn;
+                  const sampleVal =
+                    parsedRows.find((r) => (r[col] || '').trim().length > 0)?.[col] || '';
+
+                  return (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() => toggleColumnSelection(col)}
+                      className={`flex items-start gap-2.5 p-2.5 rounded-lg border text-left transition cursor-pointer ${
+                        isChecked
+                          ? 'bg-[#E6F6EE]/50 border-[#0D9E59] text-[#14213D]'
+                          : 'bg-white border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279]'
+                      }`}
+                    >
+                      <div className="mt-0.5 shrink-0">
+                        {isChecked ? (
+                          <CheckSquare className="w-4 h-4 text-[#0D9E59]" />
+                        ) : (
+                          <Square className="w-4 h-4 text-[#6E8279]" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-xs font-bold truncate">
+                            {`{{${col}}}`}
+                          </span>
+                          {isEmailCol && (
+                            <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-[#14213D] text-white rounded">
+                              Email
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-[#475D54] truncate mt-0.5" title={sampleVal}>
+                          {sampleVal ? `Ej: ${sampleVal}` : '—'}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. Batch Origin Context (below mandatory email/columns) */}
+            <section className="border-t border-[#D6E2DC] pt-4 space-y-3">
               <div>
                 <h3 className="text-xs font-bold text-[#14213D]">
-                  {isEs ? 'Contexto del lote (opcional)' : 'Import batch context (optional)'}
+                  {isEs ? 'Contexto de origen del lote (opcional)' : 'Batch origin context (optional)'}
                 </h3>
-                <p className="text-[11px] leading-relaxed text-[#5C6F68] mt-1">
+                <p className="text-[11px] leading-relaxed text-[#475D54] mt-0.5">
                   {isEs
-                    ? 'Estos datos se aplican a todos los contactos del lote. Si mezclas países o audiencias, sepáralos en lotes distintos.'
-                    : 'These values apply to every contact in this batch. Split mixed countries or audiences into separate batches.'}
+                    ? 'Se guarda en cada contacto para filtrarlo en Contactos y verlo en Bandeja.'
+                    : 'Saved on every contact for filtering in Contacts and context in Inbox.'}
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label htmlFor="lead-import-country" className="text-[11px] font-semibold text-[#14213D]">
-                    {isEs ? 'País del destinatario' : 'Recipient country'}
+                    {isEs ? 'País por defecto' : 'Default country'}
                   </label>
                   <select
                     id="lead-import-country"
                     value={countryCode}
                     onChange={(e) => setCountryCode(e.target.value)}
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
                   >
                     <option value="">{isEs ? 'Sin indicar' : 'Not specified'}</option>
                     <option value="AR">Argentina</option>
@@ -732,7 +960,7 @@ export default function LeadImportModal({
                     id="lead-import-audience"
                     value={audienceType}
                     onChange={(e) => setAudienceType(e.target.value)}
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
                   >
                     <option value="">{isEs ? 'Sin indicar' : 'Not specified'}</option>
                     <option value="business">{isEs ? 'Empresas (B2B)' : 'Businesses (B2B)'}</option>
@@ -752,35 +980,35 @@ export default function LeadImportModal({
                     value={sourceDescription}
                     onChange={(e) => setSourceDescription(e.target.value)}
                     placeholder={isEs ? 'CRM, evento, formulario...' : 'CRM, event, form...'}
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
                   />
                 </div>
 
                 <div className="space-y-1">
                   <label htmlFor="lead-import-collected-at" className="text-[11px] font-semibold text-[#14213D]">
-                    {isEs ? 'Fecha de obtención (si se conoce)' : 'Date collected (if known)'}
+                    {isEs ? 'Fecha de obtención' : 'Date collected'}
                   </label>
                   <input
                     id="lead-import-collected-at"
                     type="date"
                     value={collectedAt}
                     onChange={(e) => setCollectedAt(e.target.value)}
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
                   />
                 </div>
 
-                <div className="space-y-1 sm:col-span-2">
+                <div className="space-y-1">
                   <label htmlFor="lead-import-country-column" className="text-[11px] font-semibold text-[#14213D]">
-                    {isEs ? 'Columna de país por fila (opcional, para lotes mixtos)' : 'Per-row country column (optional, for mixed batches)'}
+                    {isEs ? 'Columna de país por fila (opcional)' : 'Per-row country column (optional)'}
                   </label>
                   <select
                     id="lead-import-country-column"
                     value={countryColumn}
                     onChange={(e) => setCountryColumn(e.target.value)}
-                    className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none font-mono"
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none font-mono"
                   >
                     <option value="">
-                      {isEs ? 'Usar país único del lote para todas las filas' : 'Use batch country above for all rows'}
+                      {isEs ? 'Usar país por defecto' : 'Use default country'}
                     </option>
                     {detectedColumns.map((col) => (
                       <option key={col} value={col}>
@@ -790,167 +1018,45 @@ export default function LeadImportModal({
                   </select>
                 </div>
 
-                <div className="space-y-1 sm:col-span-2">
+                <div className="space-y-1">
                   <label htmlFor="lead-import-evidence-note" className="text-[11px] font-semibold text-[#14213D]">
-                    {isEs ? 'Nota o referencia de procedencia (opcional)' : 'Source note or reference (optional)'}
+                    {isEs ? 'Nota de procedencia (opcional)' : 'Source note (optional)'}
                   </label>
-                  <textarea
+                  <input
                     id="lead-import-evidence-note"
-                    rows={2}
+                    type="text"
                     maxLength={1000}
                     value={evidenceNote}
                     onChange={(e) => setEvidenceNote(e.target.value)}
-                    placeholder={isEs ? 'Identificador interno o enlace a documentación de origen' : 'Internal reference or link to source documentation'}
-                    className="w-full resize-y bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                    placeholder={isEs ? 'Referencia o enlace interno' : 'Internal reference or link'}
+                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
                   />
                 </div>
               </div>
 
-              <MarketReviewNotice countryCodes={[countryCode || 'UNKNOWN']} isEs={isEs} />
-
-              <p className="text-[10px] leading-relaxed text-[#5C6F68]">
-                {isEs
-                  ? 'Este registro aporta contexto; no determina la base jurídica ni confirma que el uso esté permitido.'
-                  : 'This records context only; it does not determine a legal basis or confirm that the use is permitted.'}
-              </p>
+              <MarketReviewNotice countryCodes={resolvedCountryCodes} isEs={isEs} />
             </section>
 
-            {/* 1. Mandatory Email Column Selector */}
-            <div className="bg-[#F4F7F5] border border-[#DCE3DF] rounded-xl p-4 space-y-2.5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <label className="text-xs font-bold text-[#14213D] flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-[#14213D]" />
-                  <span>
-                    {isEs
-                      ? '1. ¿Cuál es la columna que contiene la dirección de Email?'
-                      : '1. Which column contains the Email address?'}
-                  </span>
-                </label>
-                <select
-                  value={emailColumn}
-                  onChange={(e) => setEmailColumn(e.target.value)}
-                  className="bg-white border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3.5 py-2 text-xs font-mono text-[#14213D] focus:outline-none transition"
-                >
-                  {detectedColumns.map((col) => (
-                    <option key={col} value={col}>
-                      {col}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {parsedRows[0] && emailColumn && (
-                <p className="text-[11px] text-[#5C6F68]">
-                  {isEs ? 'Ejemplo detectado en fila 1:' : 'Sample from row 1:'}{' '}
-                  <span className="font-mono text-[#14213D] font-semibold">
-                    {parsedRows[0][emailColumn] || '(vacío)'}
-                  </span>
-                </p>
-              )}
-            </div>
-
-            {/* 2. Interactive Checkboxes for Campaign Variables */}
-            <div className="bg-[#F4F7F5] border border-[#DCE3DF] rounded-xl p-4 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-bold text-[#14213D] flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-[#14213D]" />
-                    <span>
-                      {isEs
-                        ? '2. Selecciona qué columnas quieres importar y usar como variables en tu campaña:'
-                        : '2. Select which columns to import and use as variables in your campaign:'}
-                    </span>
-                  </h3>
-                  <p className="text-[11px] text-[#5C6F68] mt-0.5">
-                    {isEs
-                      ? 'Solo las columnas marcadas se guardarán en la tabla de la campaña y aparecerán como botones {{Variable}} en el editor.'
-                      : 'Only checked columns will be saved to the campaign table and shown as {{Variable}} tags in the editor.'}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleSelectAllColumns}
-                    className="text-[11px] text-[#14213D] bg-[#D5ECD4] hover:bg-[#C3DAC3] border border-[#A1B0AB]/50 px-2.5 py-1 rounded-lg transition cursor-pointer font-semibold"
-                  >
-                    {isEs ? 'Marcar todas' : 'Select all'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeselectAllColumns}
-                    className="text-[11px] text-[#5C6F68] hover:text-[#14213D] bg-white hover:bg-[#EEF3F0] border border-[#DCE3DF] px-2.5 py-1 rounded-lg transition cursor-pointer"
-                  >
-                    {isEs ? 'Desmarcar todas' : 'Deselect all'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 pt-1 max-h-52 overflow-y-auto pr-1">
-                {detectedColumns.map((col) => {
-                  const isChecked = selectedColumns.includes(col);
-                  const isEmailCol = col === emailColumn;
-                  const sampleVal =
-                    parsedRows.find((r) => (r[col] || '').trim().length > 0)?.[col] || '';
-
-                  return (
-                    <button
-                      key={col}
-                      type="button"
-                      onClick={() => toggleColumnSelection(col)}
-                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                        isChecked
-                          ? 'bg-[#D5ECD4]/50 border-[#14213D] text-[#14213D]'
-                          : 'bg-white border-[#DCE3DF] text-[#5C6F68] hover:border-[#A1B0AB]'
-                      }`}
-                    >
-                      <div className="mt-0.5 shrink-0">
-                        {isChecked ? (
-                          <CheckSquare className="w-4 h-4 text-[#14213D]" />
-                        ) : (
-                          <Square className="w-4 h-4 text-[#A1B0AB]" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs font-bold truncate">
-                            {`{{${col}}}`}
-                          </span>
-                          {isEmailCol && (
-                            <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 bg-[#14213D] text-white rounded-lg">
-                              Email
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[10px] text-[#5C6F68] truncate mt-0.5" title={sampleVal}>
-                          {sampleVal ? `Ej: ${sampleVal}` : '(Sin vista previa)'}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 3. Live Table Preview of Selected Columns */}
+            {/* 4. Live Table Preview of Selected Columns */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-[#14213D]">
                   {isEs
-                    ? 'Vista previa de cómo quedará tu tabla en la campaña (primeros 3 registros):'
-                    : 'Preview of your campaign table (first 3 records):'}
+                    ? 'Vista previa (primeras 3 filas)'
+                    : 'Preview (first 3 rows)'}
                 </span>
                 <span className="text-[11px] text-[#14213D] font-semibold font-mono tabular-nums">
                   {selectedColumns.length}{' '}
-                  {isEs ? 'variables seleccionadas' : 'variables selected'}
+                  {isEs ? 'variables' : 'variables'}
                 </span>
               </div>
 
-              <div className="bg-white border border-[#DCE3DF] rounded-xl overflow-hidden">
+              <div className="bg-white border border-[#D6E2DC] rounded-xl overflow-hidden">
                 <div className="overflow-x-auto max-w-full">
                   <table className="w-full text-left text-[11px] whitespace-nowrap">
-                    <thead className="bg-[#EEF3F0] text-[#5C6F68] border-b border-[#DCE3DF]">
+                    <thead className="bg-[#ECF2EF] text-[#475D54] border-b border-[#D6E2DC]">
                       <tr>
-                        <th className="py-2.5 px-3 font-bold text-[#14213D]">
+                        <th className="py-2 px-3 font-bold text-[#14213D]">
                           <span className="inline-flex items-center gap-1.5">
                             <Mail className="w-3.5 h-3.5" />
                             <span>{emailColumn || 'Email'}</span>
@@ -961,14 +1067,14 @@ export default function LeadImportModal({
                           .map((col) => (
                             <th
                               key={col}
-                              className="py-2.5 px-3 font-mono text-[#14213D] border-l border-[#DCE3DF]"
+                              className="py-2 px-3 font-mono text-[#14213D] border-l border-[#D6E2DC]"
                             >
                               {`{{${col}}}`}
                             </th>
                           ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#DCE3DF] text-[#14213D]">
+                    <tbody className="divide-y divide-[#D6E2DC] text-[#14213D]">
                       {parsedRows.slice(0, 3).map((row, rIdx) => (
                         <tr key={rIdx}>
                           <td className="py-2 px-3 font-mono text-[#14213D] font-medium">
@@ -979,7 +1085,7 @@ export default function LeadImportModal({
                             .map((col) => (
                               <td
                                 key={col}
-                                className="py-2 px-3 max-w-[200px] truncate border-l border-[#DCE3DF] text-[#5C6F68]"
+                                className="py-2 px-3 max-w-[200px] truncate border-l border-[#D6E2DC] text-[#475D54]"
                                 title={row[col] || ''}
                               >
                                 {row[col] || '-'}
@@ -993,6 +1099,89 @@ export default function LeadImportModal({
               </div>
             </div>
 
+            {/* 5. Server Dry-Run Impact Summary */}
+            <div className="space-y-2.5 border-t border-[#D6E2DC] pt-4">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#14213D]">
+                  {isEs ? 'Validación previa al guardado' : 'Pre-import validation'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void runDryRunPreview()}
+                  disabled={isCheckingDryRun || !emailColumn || !(targetCampaignId || campaignId)}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#14213D] hover:bg-[#ECF2EF] border border-[#D6E2DC] px-2.5 py-1 rounded-lg transition cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isCheckingDryRun ? 'animate-spin' : ''}`} />
+                  <span>{isEs ? 'Revalidar' : 'Revalidate'}</span>
+                </button>
+              </div>
+
+              {dryRunPreview && (
+                <>
+                  <MetricStrip
+                    items={[
+                      {
+                        id: 'dry-new',
+                        label: isEs ? 'Nuevos' : 'New',
+                        value: dryRunPreview.newAddedCount,
+                        tone: dryRunPreview.newAddedCount > 0 ? 'positive' : 'default',
+                      },
+                      {
+                        id: 'dry-pending',
+                        label: isEs ? 'Actualizables' : 'Updatable',
+                        value: dryRunPreview.updatedPendingCount,
+                      },
+                      {
+                        id: 'dry-sent',
+                        label: isEs ? 'Ya enviados' : 'Already sent',
+                        value: dryRunPreview.skippedSentCount,
+                        sublabel: isEs ? 'Se conservan' : 'Preserved',
+                      },
+                      {
+                        id: 'dry-suppressed',
+                        label: isEs ? 'Excluidos (supresión)' : 'Suppressed',
+                        value: dryRunPreview.skippedSuppressedCount,
+                        tone: dryRunPreview.skippedSuppressedCount > 0 ? 'warning' : 'default',
+                      },
+                      {
+                        id: 'dry-invalid',
+                        label: isEs ? 'Inválidos / Duplicados' : 'Invalid / Duplicates',
+                        value: dryRunPreview.invalidEmailCount + dryRunPreview.duplicateInFileCount,
+                        sublabel: `${dryRunPreview.invalidEmailCount} inv · ${dryRunPreview.duplicateInFileCount} dup`,
+                        tone: dryRunPreview.invalidEmailCount > 0 ? 'warning' : 'default',
+                      },
+                    ]}
+                  />
+
+                  {dryRunPreview.suppressedSample.length > 0 && (
+                    <div className="text-[11px] text-[#475D54] flex flex-wrap items-center gap-1.5">
+                      <span>{isEs ? 'Muestra excluida:' : 'Suppressed sample:'}</span>
+                      {dryRunPreview.suppressedSample.map((em) => (
+                        <span
+                          key={em}
+                          className="font-mono bg-[#ECF2EF] border border-[#D6E2DC] px-1.5 py-0.5 rounded text-[#14213D]"
+                        >
+                          {em}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {dryRunPreview.quota && !dryRunPreview.quota.allowed && (
+                    <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-700 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>
+                        {dryRunPreview.quota.error ||
+                          (isEs
+                            ? 'La importación supera el límite de contactos del plan actual.'
+                            : 'This import exceeds the current plan lead quota.')}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
             {errorMsg && (
               <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start gap-3 text-xs text-rose-700">
                 <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
@@ -1000,12 +1189,15 @@ export default function LeadImportModal({
               </div>
             )}
 
-            {/* Action Footer */}
-            <div className="flex items-center justify-between pt-3 border-t border-[#DCE3DF]">
+            {/* Single Action Footer */}
+            <div className="flex items-center justify-between pt-3 border-t border-[#D6E2DC]">
               <button
                 type="button"
-                onClick={() => setWizardStep('source')}
-                className="flex items-center gap-1.5 text-xs text-[#5C6F68] hover:text-[#14213D] px-4 py-2 rounded-lg hover:bg-[#EEF3F0] transition cursor-pointer"
+                onClick={() => {
+                  setWizardStep('source');
+                  setErrorMsg(null);
+                }}
+                className="flex items-center gap-1.5 text-xs text-[#475D54] hover:text-[#14213D] px-4 py-2 rounded-lg hover:bg-[#ECF2EF] transition cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>{isEs ? 'Atrás' : 'Back'}</span>
@@ -1014,14 +1206,19 @@ export default function LeadImportModal({
               <button
                 type="button"
                 onClick={handleSyncLeads}
-                disabled={isSyncing || !emailColumn}
-                className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white font-bold text-xs px-6 py-2.5 rounded-lg transition cursor-pointer"
+                disabled={
+                  isSyncing ||
+                  !emailColumn ||
+                  (Boolean(campaigns?.length) && !targetCampaignId) ||
+                  dryRunPreview?.quota?.allowed === false
+                }
+                className="flex items-center gap-2 bg-[#0D9E59] hover:bg-[#0A844A] disabled:opacity-50 text-white font-semibold text-xs px-6 py-2.5 rounded-lg transition cursor-pointer"
               >
                 {isSyncing ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
                     <span>
-                      {isEs ? 'Sincronizando tabla de contactos...' : 'Syncing contacts table...'}
+                      {isEs ? 'Sincronizando...' : 'Syncing...'}
                     </span>
                   </>
                 ) : (
@@ -1029,8 +1226,8 @@ export default function LeadImportModal({
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
                       {isEs
-                        ? `Sincronizar e Importar Contactos (${selectedColumns.length} columnas)`
-                        : `Sync & Import Contacts (${selectedColumns.length} columns)`}
+                        ? `Importar contactos (${selectedColumns.length} variables)`
+                        : `Import contacts (${selectedColumns.length} variables)`}
                     </span>
                   </>
                 )}
@@ -1039,88 +1236,71 @@ export default function LeadImportModal({
           </div>
         )}
 
-        {/* STEP 3: SYNC SUMMARY */}
+        {/* STEP 3: SYNC SUMMARY (flat MetricStrip) */}
         {wizardStep === 'done' && syncSummary && (
-          <div className="p-6 space-y-5">
-            <div className="bg-[#D5ECD4]/45 border border-[#C3DAC3] rounded-xl p-5 space-y-4 text-xs">
-              <div className="flex items-center gap-2.5 font-bold text-[#14213D] text-sm">
-                <CheckCircle2 className="w-5 h-5 text-[#14213D]" />
-                <span>
-                  {isEs
-                    ? '¡Tabla de la campaña sincronizada con éxito!'
-                    : 'Campaign table synchronized successfully!'}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-                <div className="bg-white border border-[#C3DAC3] p-3.5 rounded-xl">
-                  <div className="text-[10px] uppercase text-[#5C6F68] font-semibold">
-                    {isEs ? 'Nuevos (Pendientes de envío)' : 'New (Pending send)'}
-                  </div>
-                  <div className="text-xl font-bold text-[#14213D] mt-1 font-mono tabular-nums">
-                    +{syncSummary.newAddedCount}
-                  </div>
-                </div>
-
-                <div className="bg-white border border-[#DCE3DF] p-3.5 rounded-xl">
-                  <div className="text-[10px] uppercase text-[#5C6F68] font-semibold">
-                    {isEs ? 'Pendientes Actualizados' : 'Updated Pending'}
-                  </div>
-                  <div className="text-xl font-bold text-[#14213D] mt-1 font-mono tabular-nums">
-                    {syncSummary.updatedPendingCount}
-                  </div>
-                </div>
-
-                <div className="bg-amber-50 border border-amber-200 p-3.5 rounded-xl">
-                  <div className="text-[10px] uppercase text-amber-800 font-semibold">
-                    {isEs ? 'Ya Enviados (Protegidos)' : 'Already Sent (Protected)'}
-                  </div>
-                  <div className="text-xl font-bold text-amber-800 mt-1 font-mono tabular-nums">
-                    {syncSummary.skippedSentCount}
-                  </div>
-                </div>
-
-                <div className="bg-rose-50 border border-rose-200 p-3.5 rounded-xl">
-                  <div className="text-[10px] uppercase text-rose-800 font-semibold">
-                    {isEs ? 'Excluidos (lista global)' : 'Excluded (global list)'}
-                  </div>
-                  <div className="text-xl font-bold text-rose-800 mt-1 font-mono tabular-nums">
-                    {syncSummary.skippedSuppressedCount}
-                  </div>
-                </div>
-              </div>
-
-              {syncSummary.selectedColumns.length > 0 && (
-                <div className="space-y-1.5 pt-2 border-t border-[#C3DAC3]">
-                  <div className="text-[11px] font-semibold text-[#14213D] flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-[#14213D]" />
-                    <span>
-                      {isEs
-                        ? 'Variables habilitadas para tus plantillas de correo:'
-                        : 'Variables enabled for your email templates:'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {syncSummary.selectedColumns.map((col, idx) => (
-                      <span
-                        key={idx}
-                        className="bg-white border border-[#C3DAC3] text-[#14213D] font-mono text-[11px] px-2.5 py-1 rounded-lg"
-                      >
-                        {`{{${col}}}`}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
+          <div className="p-6 space-y-5 text-xs">
+            <div className="flex items-center gap-2.5 font-bold text-[#143326] text-sm">
+              <CheckCircle2 className="w-5 h-5 text-[#0D9E59]" />
+              <span>
+                {isEs
+                  ? 'Importación completada'
+                  : 'Import completed'}
+              </span>
             </div>
 
-            <div className="flex justify-end">
+            <MetricStrip
+              items={[
+                {
+                  id: 'sync-new',
+                  label: isEs ? 'Nuevos' : 'New',
+                  value: `+${syncSummary.newAddedCount}`,
+                  tone: 'positive',
+                },
+                {
+                  id: 'sync-updated',
+                  label: isEs ? 'Pendientes actualizados' : 'Updated pending',
+                  value: syncSummary.updatedPendingCount,
+                },
+                {
+                  id: 'sync-sent',
+                  label: isEs ? 'Ya enviados' : 'Already sent',
+                  value: syncSummary.skippedSentCount,
+                  tone: syncSummary.skippedSentCount > 0 ? 'warning' : 'default',
+                },
+                {
+                  id: 'sync-suppressed',
+                  label: isEs ? 'Excluidos (supresión)' : 'Suppressed',
+                  value: syncSummary.skippedSuppressedCount,
+                  tone: syncSummary.skippedSuppressedCount > 0 ? 'danger' : 'default',
+                },
+              ]}
+            />
+
+            {syncSummary.selectedColumns.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-[#475D54]">
+                  {isEs ? 'Variables habilitadas:' : 'Enabled variables:'}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {syncSummary.selectedColumns.map((col, idx) => (
+                    <span
+                      key={idx}
+                      className="bg-[#ECF2EF] border border-[#D6E2DC] text-[#14213D] font-mono text-[11px] px-2 py-0.5 rounded"
+                    >
+                      {`{{${col}}}`}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2 border-t border-[#D6E2DC]">
               <button
                 type="button"
                 onClick={handleClose}
-                className="bg-[#14213D] hover:bg-[#1E3158] text-white font-bold text-xs px-6 py-2.5 rounded-lg transition cursor-pointer"
+                className="bg-[#14213D] hover:bg-[#1D2F54] text-white font-semibold text-xs px-5 py-2 rounded-lg transition cursor-pointer"
               >
-                {isEs ? 'Listo, volver a la campaña' : 'Done, return to campaign'}
+                {isEs ? 'Listo' : 'Done'}
               </button>
             </div>
           </div>

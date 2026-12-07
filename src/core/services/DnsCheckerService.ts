@@ -1,5 +1,69 @@
 import dns from 'dns';
-import { DnsAuditResult } from '@/types';
+import { DnsAuditResult, DnsCheckItem } from '@/types';
+
+export function buildDnsChecksFromAudit(
+  audit: DnsAuditResult,
+  provider?: 'google' | 'microsoft' | 'smtp'
+): DnsCheckItem[] {
+  const spfExpected =
+    provider === 'google'
+      ? 'v=spf1 include:_spf.google.com ~all'
+      : provider === 'microsoft'
+        ? 'v=spf1 include:spf.protection.outlook.com -all'
+        : 'v=spf1 a mx ~all';
+
+  const dkimExpected =
+    provider === 'google'
+      ? 'google._domainkey'
+      : provider === 'microsoft'
+        ? 'selector1._domainkey'
+        : `${audit.dkim?.selector || 'default'}._domainkey`;
+
+  const mxExpected =
+    provider === 'google'
+      ? 'ASPMX.L.GOOGLE.COM'
+      : provider === 'microsoft'
+        ? 'mail.protection.outlook.com'
+        : 'Registros MX activos';
+
+  return [
+    {
+      type: 'SPF',
+      valid: Boolean(audit.spf?.valid),
+      expected: spfExpected,
+      current: audit.spf?.record || 'No detectado',
+      description: audit.spf?.details || 'Resultado auditoría SPF',
+    },
+    {
+      type: 'DKIM',
+      valid: Boolean(audit.dkim?.valid),
+      expected: dkimExpected,
+      current: audit.dkim?.selector ? `Selector: ${audit.dkim.selector}` : 'No detectado',
+      description: audit.dkim?.details || 'Resultado auditoría DKIM',
+    },
+    {
+      type: 'DMARC',
+      valid: Boolean(audit.dmarc?.valid),
+      expected: 'v=DMARC1; p=quarantine',
+      current: audit.dmarc?.record || 'No detectado',
+      description: audit.dmarc?.details || 'Resultado auditoría DMARC',
+    },
+    {
+      type: 'MX',
+      valid: Boolean(audit.mx?.valid),
+      expected: mxExpected,
+      current: audit.mx?.records?.join(', ') || 'Sin MX',
+      description: audit.mx?.details || 'Resultado auditoría MX',
+    },
+    {
+      type: 'CTD',
+      valid: Boolean(audit.ctd?.valid),
+      expected: `track.${audit.domain} CNAME`,
+      current: audit.ctd?.valid ? 'Activo' : 'Inactivo',
+      description: audit.ctd?.details || 'Resultado auditoría CTD',
+    },
+  ];
+}
 
 export class DnsCheckerService {
   async auditDomain(domain: string, dkimSelector: string = 'google'): Promise<DnsAuditResult> {
@@ -40,8 +104,9 @@ export class DnsCheckerService {
         return { valid: true, record: spf, details: 'Registro SPF detectado y válido en DNS.' };
       }
       return { valid: false, details: 'No se encontró registro TXT con prefijo v=spf1.' };
-    } catch (err: any) {
-      return { valid: false, details: `Error consultando SPF: ${err.message || 'Sin registros TXT'}` };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Sin registros TXT';
+      return { valid: false, details: `Error consultando SPF: ${msg}` };
     }
   }
 
@@ -62,8 +127,9 @@ export class DnsCheckerService {
         };
       }
       return { valid: false, details: `No se encontró registro TXT en ${dmarcDomain}.` };
-    } catch (err: any) {
-      return { valid: false, details: `Error consultando DMARC: ${err.message || 'Sin registro _dmarc'}` };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Sin registro _dmarc';
+      return { valid: false, details: `Error consultando DMARC: ${msg}` };
     }
   }
 
@@ -93,8 +159,9 @@ export class DnsCheckerService {
         return { valid: true, records: sorted, details: `${mx.length} servidor(es) MX detectados.` };
       }
       return { valid: false, records: [], details: 'No se encontraron servidores MX configurados.' };
-    } catch (err: any) {
-      return { valid: false, records: [], details: `Error consultando MX: ${err.message || 'Sin registros MX'}` };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Sin registros MX';
+      return { valid: false, records: [], details: `Error consultando MX: ${msg}` };
     }
   }
 

@@ -7,6 +7,8 @@ import { checkLeadQuota } from '@/core/services/WorkspaceQuotaService';
 import { buildBlocklistMatcher, normalizeEmail } from '@/core/security/suppression';
 import { normalizeCountryInput, parseProcessingContext } from '@/core/services/LeadContextValidator';
 
+const EMAIL_VALIDATION_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -17,6 +19,7 @@ export async function POST(req: NextRequest) {
       emailColumn,
       selectedColumns,
       countryColumn,
+      dryRun,
       processingContext: rawProcessingContext
     }: {
       campaignId?: string;
@@ -25,8 +28,11 @@ export async function POST(req: NextRequest) {
       emailColumn?: string;
       selectedColumns?: string[];
       countryColumn?: string;
+      dryRun?: boolean;
       processingContext?: unknown;
     } = body;
+
+    const isDryRun = dryRun === true;
 
     const parsedProcessingContext = parseProcessingContext(rawProcessingContext);
     if (parsedProcessingContext.error) {
@@ -56,9 +62,35 @@ export async function POST(req: NextRequest) {
     const activeEmailCol = emailColumn || sheetsService.detectEmailColumn(detectedCols, rows);
     const activeSelectedCols = Array.isArray(selectedColumns) ? selectedColumns : detectedCols;
 
+    let invalidEmailCount = 0;
+    for (const row of rows) {
+      const rawEmail = typeof row?.[activeEmailCol] === 'string' ? row[activeEmailCol].trim() : '';
+      if (!rawEmail || !EMAIL_VALIDATION_REGEX.test(rawEmail)) {
+        invalidEmailCount++;
+      }
+    }
+
     const mappedRows = sheetsService.mapRowsWithSelection(rows, activeEmailCol, activeSelectedCols);
 
     if (mappedRows.length === 0) {
+      if (isDryRun) {
+        return NextResponse.json({
+          success: true,
+          dryRun: true,
+          totalRows: rows.length,
+          invalidEmailCount,
+          duplicateInFileCount: 0,
+          newAddedCount: 0,
+          updatedPendingCount: 0,
+          skippedSentCount: 0,
+          skippedSuppressedCount: 0,
+          totalProcessed: 0,
+          detectedCountries: [],
+          suppressedSample: [],
+          selectedColumns: activeSelectedCols,
+          quota: { allowed: true }
+        });
+      }
       return NextResponse.json(
         {
           error: `No se encontraron correos válidos en la columna "${activeEmailCol}". Verifica que la columna seleccionada contenga direcciones con "@".`
@@ -81,11 +113,12 @@ export async function POST(req: NextRequest) {
     for (const item of mappedRows) {
       uniqueIncomingMap.set(normalizeEmail(item.email), item);
     }
+    const duplicateInFileCount = Math.max(0, mappedRows.length - uniqueIncomingMap.size);
 
     const blocklistItems = await container.blocklistRepo.getBlocklist();
     const isSuppressed = buildBlocklistMatcher(blocklistItems);
 
-    // Load existing leads for this campaign & workspace to perform incremental sync
+    // Load existing leads for this campaign & workspace to perform non-destructive incremental sync
     const existingLeads = await container.leadRepo.getLeads(targetCampaignId, targetWorkspaceId);
     const existingByEmail = new Map<string, Lead>();
     for (const lead of existingLeads) {
@@ -99,7 +132,8 @@ export async function POST(req: NextRequest) {
     let skippedSentCount = 0;
     let skippedSuppressedCount = 0;
     const leadsToUpsert: Lead[] = [];
-    const selectedSet = new Set(activeSelectedCols);
+    const detectedCountries = new Set<string>();
+    const suppressedSample: string[] = [];
 
     const resolveRowContext = (normEmail: string): LeadProcessingContext => {
       if (typeof countryColumn === 'string' && countryColumn.trim()) {
@@ -117,10 +151,15 @@ export async function POST(req: NextRequest) {
 
     for (const [normEmail, item] of uniqueIncomingMap.entries()) {
       const existing = existingByEmail.get(normEmail);
+      const rowContext = resolveRowContext(normEmail);
+      detectedCountries.add(rowContext.countryCode || 'UNKNOWN');
 
       if (isSuppressed(normEmail) || existing?.status === 'unsubscribed') {
         skippedSuppressedCount++;
-        if (existing && existing.status !== 'unsubscribed') {
+        if (suppressedSample.length < 5) {
+          suppressedSample.push(normEmail);
+        }
+        if (!isDryRun && existing && existing.status !== 'unsubscribed') {
           const nextVars = existing.customVariables ? { ...existing.customVariables } : {};
           if ('ESTADO' in nextVars) nextVars.ESTADO = 'Desuscrito';
           if ('Estado' in nextVars) nextVars.Estado = 'Desuscrito';
@@ -130,13 +169,17 @@ export async function POST(req: NextRequest) {
             customVariables: nextVars
           });
         }
-        existingByEmail.delete(normEmail);
         continue;
       }
 
-      const rowContext = resolveRowContext(normEmail);
-
       if (existing) {
+        if (existing.status !== 'pending') {
+          // Never overwrite leads already sent, opened, replied, bounced, or completed
+          skippedSentCount++;
+          continue;
+        }
+
+        updatedPendingCount++;
         const updatedLead: Lead = {
           ...existing,
           workspaceId: existing.workspaceId || targetWorkspaceId,
@@ -144,21 +187,17 @@ export async function POST(req: NextRequest) {
           lastName: item.lastName || existing.lastName || '',
           companyName: item.companyName || existing.companyName || '',
           website: item.website || existing.website || '',
-          customVariables: item.customVariables || {},
+          customVariables: {
+            ...(existing.customVariables || {}),
+            ...(item.customVariables || {})
+          },
           processingContext: {
-            ...existing.processingContext,
+            ...(existing.processingContext || {}),
             ...rowContext
           }
         };
 
-        if (existing.status !== 'pending') {
-          skippedSentCount++;
-        } else {
-          updatedPendingCount++;
-        }
-
         leadsToUpsert.push(updatedLead);
-        existingByEmail.delete(normEmail);
       } else {
         const newLead: Lead = {
           id: uuidv4(),
@@ -179,21 +218,26 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Prune unselected customVariables from remaining existing leads in the campaign
-    for (const remainingLead of existingByEmail.values()) {
-      if (remainingLead.customVariables) {
-        const filteredVars: Record<string, string> = {};
-        for (const [k, v] of Object.entries(remainingLead.customVariables)) {
-          if (selectedSet.has(k)) {
-            filteredVars[k] = v;
-          }
-        }
-        leadsToUpsert.push({
-          ...remainingLead,
-          workspaceId: remainingLead.workspaceId || targetWorkspaceId,
-          customVariables: filteredVars
-        });
-      }
+    if (isDryRun) {
+      const quota =
+        newAddedCount > 0 ? await checkLeadQuota(targetWorkspaceId, newAddedCount) : { allowed: true };
+
+      return NextResponse.json({
+        success: true,
+        dryRun: true,
+        totalRows: rows.length,
+        invalidEmailCount,
+        duplicateInFileCount,
+        newAddedCount,
+        updatedPendingCount,
+        skippedSentCount,
+        skippedSuppressedCount,
+        totalProcessed: uniqueIncomingMap.size,
+        detectedCountries: Array.from(detectedCountries),
+        suppressedSample,
+        selectedColumns: activeSelectedCols,
+        quota
+      });
     }
 
     if (newAddedCount > 0) {
@@ -203,15 +247,22 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    await container.leadRepo.addLeads(leadsToUpsert);
+    if (leadsToUpsert.length > 0) {
+      await container.leadRepo.addLeads(leadsToUpsert);
+    }
 
     return NextResponse.json({
       success: true,
+      totalRows: rows.length,
+      invalidEmailCount,
+      duplicateInFileCount,
       newAddedCount,
       updatedPendingCount,
       skippedSentCount,
       skippedSuppressedCount,
       totalProcessed: uniqueIncomingMap.size,
+      detectedCountries: Array.from(detectedCountries),
+      suppressedSample,
       selectedColumns: activeSelectedCols,
       leads: leadsToUpsert.filter(l => l.status !== 'unsubscribed')
     });

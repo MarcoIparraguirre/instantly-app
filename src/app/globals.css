@@ -1,27 +1,44 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+  --font-brand: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+
+  --color-prussian: #14213D;
+  --color-prussian-hover: #1D2F54;
+  --color-evergreen: #143326;
+  --color-evergreen-hover: #1C4735;
+  --color-shamrock: #0D9E59;
+  --color-shamrock-hover: #0A844A;
+  --color-shamrock-tint: #E6F6EE;
+  --color-shamrock-border: #B3E2CA;
 }
 
 :root {
   --prussian-blue: #14213D;
-  --frosted-mint: #D5ECD4;
-  --tea-green: #C3DAC3;
-  --ash-grey: #A1B0AB;
-  --granite: #5C6F68;
-  --bg-canvas: #F4F7F5;
+  --evergreen: #143326;
+  --shamrock: #0D9E59;
+  --shamrock-hover: #0A844A;
+  --shamrock-tint: #E6F6EE;
+  --shamrock-border: #B3E2CA;
+  --slate-evergreen: #475D54;
+  --sidebar-muted: #94A6B8;
+  --bg-canvas: #F5F8F6;
   --bg-card: #FFFFFF;
-  --bg-subtle: #EEF3F0;
-  --border-subtle: #DCE3DF;
+  --bg-subtle: #ECF2EF;
+  --border-subtle: #D6E2DC;
 }
 
 @layer base {
   body {
-    background-color: #F4F7F5;
+    background-color: #F5F8F6;
     color: #14213D;
   }
+}
+
+.font-brand {
+  font-family: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
 }
 
 .tabular-metric {
@@ -34,12 +51,12 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #EEF3F0;
+  background: #ECF2EF;
 }
 ::-webkit-scrollbar-thumb {
-  background: #A1B0AB;
+  background: #6E8279;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #5C6F68;
+  background: #143326;
 }

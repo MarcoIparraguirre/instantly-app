@@ -1,5 +1,11 @@
 import crypto from 'crypto';
 import { BlocklistItem } from '@/types';
+export {
+  FREE_EMAIL_DOMAINS,
+  parseSuppressionEntry,
+  markLeadUnsubscribed,
+  type ParsedSuppressionEntry,
+} from './suppressionParser';
 
 /**
  * Normalizes an email address for suppression comparisons.
