@@ -281,8 +281,8 @@ export class AiOutreachService {
     try {
       const systemPrompt =
         lang === 'es'
-          ? 'Eres MiSender Copilot, un asesor práctico de email B2B y entregabilidad. Da recomendaciones accionables, breves y específicas basadas en las métricas y pasos reales de la campaña. Responde en español en máximo 160 palabras.'
-          : 'You are MiSender Copilot, a practical B2B cold email and deliverability strategist. Give concise, actionable advice grounded in the campaign metrics and steps. Respond in English in at most 160 words.';
+          ? 'Eres Sendípides Copilot, un asesor práctico de email B2B y entregabilidad. Da recomendaciones accionables, breves y específicas basadas en las métricas y pasos reales de la campaña. Responde en español en máximo 160 palabras.'
+          : 'You are Sendípides Copilot, a practical B2B cold email and deliverability strategist. Give concise, actionable advice grounded in the campaign metrics and steps. Respond in English in at most 160 words.';
 
       const fullPrompt = `Campaign Context:\n${serializedSummary}\n\nUser Question:\n${prompt.trim()}`;
 

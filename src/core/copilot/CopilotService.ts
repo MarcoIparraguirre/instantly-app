@@ -312,14 +312,14 @@ export class CopilotService {
     // F. Fallback / Overview
     else {
       if (isSpanish) {
-        reply = `¡Hola! Soy tu **Copilot de MiSender**. Aquí tienes algunas acciones que puedo realizar por ti:\n\n` +
+        reply = `¡Hola! Soy tu **Copilot de Sendípides**. Aquí tienes algunas acciones que puedo realizar por ti:\n\n` +
           `1. *"Ayúdame a crear una secuencia completa de prospección"*\n` +
           `2. *"Revisar palabras de spam en esta campaña"*\n` +
           `3. *"Aplicar variaciones spintax para evitar filtros"*\n` +
           `4. *"Diagnóstico de salud y entregabilidad"*\n` +
           `5. *"Activar o pausar la campaña"*`;
       } else {
-        reply = `I'm your **MiSender Copilot**. Here are some things I can do for you right now:\n\n` +
+        reply = `I'm your **Sendípides Copilot**. Here are some things I can do for you right now:\n\n` +
           `1. *"Help me create a complete cold email sequence"*\n` +
           `2. *"Check this campaign for spam words"*\n` +
           `3. *"Apply spintax to prevent spam filters"*\n` +

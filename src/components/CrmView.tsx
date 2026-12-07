@@ -106,8 +106,8 @@ function CrmViewContent({
       { id: 'positive', label: t('crm.stagePositive'), dotColor: 'bg-sky-600' },
       { id: 'demo', label: t('crm.stageDemo'), dotColor: 'bg-[#14213D]' },
       { id: 'proposal', label: t('crm.stageProposal'), dotColor: 'bg-amber-500' },
-      { id: 'won', label: t('crm.stageWon'), dotColor: 'bg-emerald-600' },
-      { id: 'lost', label: t('crm.stageLost'), dotColor: 'bg-[#A1B0AB]' }
+      { id: 'won', label: t('crm.stageWon'), dotColor: 'bg-[#0D9E59]' },
+      { id: 'lost', label: t('crm.stageLost'), dotColor: 'bg-[#6E8279]' }
     ],
     [t]
   );
@@ -239,9 +239,9 @@ function CrmViewContent({
     .reduce((sum, d) => sum + d.value, 0);
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden bg-[#F4F7F5] text-[#14213D]">
+    <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden bg-[#F5F8F6] text-[#14213D]">
       {/* Header */}
-      <div className="h-16 px-8 border-b border-[#DCE3DF] flex items-center justify-between bg-white shrink-0">
+      <div className="h-16 px-8 border-b border-[#D6E2DC] flex items-center justify-between bg-white shrink-0">
         <div>
           <h1 className="text-base font-bold text-[#14213D] flex items-center gap-2.5">
             <Kanban className="w-5 h-5 text-[#14213D]" />
@@ -253,16 +253,16 @@ function CrmViewContent({
               </span>
             )}
           </h1>
-          <p className="text-xs text-[#5C6F68] mt-0.5">{t('crm.subtitle')}</p>
+          <p className="text-xs text-[#475D54] mt-0.5">{t('crm.subtitle')}</p>
         </div>
 
         <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] px-3 py-1.5 rounded-xl text-xs font-bold">
+          <div className="flex items-center gap-2 bg-[#E6F6EE] border border-[#B3E2CA] text-[#14213D] px-3 py-1.5 rounded-xl text-xs font-bold">
             <DollarSign className="w-4 h-4 text-[#14213D]" />
             <span className="font-mono tabular-nums text-[#14213D]">
               ${totalValue.toLocaleString()} USD
             </span>
-            <span className="text-[10px] text-[#5C6F68] font-normal">
+            <span className="text-[10px] text-[#475D54] font-normal">
               {language === 'es' ? 'Pipeline Activo' : 'Active Pipeline'}
             </span>
           </div>
@@ -271,7 +271,7 @@ function CrmViewContent({
             <button
               type="button"
               onClick={() => setShowAddModal(true)}
-              className="flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1E3158] text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer shadow-sm"
+              className="flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1D2F54] text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer shadow-sm"
             >
               <Plus className="w-4 h-4" />
               <span>{t('crm.addDealBtn')}</span>
@@ -313,18 +313,18 @@ function CrmViewContent({
                   void handleDropDeal(dealId, stage.id);
                 }
               }}
-              className={`w-72 bg-[#EEF3F0] border rounded-xl flex flex-col shrink-0 min-h-0 overflow-hidden transition ${
+              className={`w-72 bg-[#ECF2EF] border rounded-xl flex flex-col shrink-0 min-h-0 overflow-hidden transition ${
                 isDragTarget
-                  ? 'border-[#14213D] ring-2 ring-[#14213D]/20 bg-[#D5ECD4]/40'
-                  : 'border-[#DCE3DF]'
+                  ? 'border-[#14213D] ring-2 ring-[#14213D]/20 bg-[#E6F6EE]/40'
+                  : 'border-[#D6E2DC]'
               }`}
             >
               {/* Column Header */}
-              <div className="p-3.5 border-b border-[#DCE3DF] flex items-center justify-between bg-white shrink-0">
+              <div className="p-3.5 border-b border-[#D6E2DC] flex items-center justify-between bg-white shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className={`w-2 h-2 rounded-full shrink-0 ${stage.dotColor}`} />
                   <span className="font-bold text-xs text-[#14213D] truncate">{stage.label}</span>
-                  <span className="text-[10px] bg-[#EEF3F0] border border-[#DCE3DF] text-[#5C6F68] px-1.5 py-0.5 rounded-lg font-mono tabular-nums">
+                  <span className="text-[10px] bg-[#ECF2EF] border border-[#D6E2DC] text-[#475D54] px-1.5 py-0.5 rounded-lg font-mono tabular-nums">
                     {stageDeals.length}
                   </span>
                 </div>
@@ -336,13 +336,13 @@ function CrmViewContent({
               {/* Column Deal Cards */}
               <div className="flex-1 min-h-0 p-3 overflow-y-auto space-y-3">
                 {isLoading ? (
-                  <div className="h-24 rounded-xl bg-white/80 border border-[#DCE3DF] animate-pulse" />
+                  <div className="h-24 rounded-xl bg-white/80 border border-[#D6E2DC] animate-pulse" />
                 ) : stageDeals.length === 0 ? (
                   <div
                     className={`h-28 border border-dashed rounded-xl flex items-center justify-center text-[11px] transition ${
                       isDragTarget
-                        ? 'border-[#14213D] text-[#14213D] bg-[#D5ECD4]/50'
-                        : 'border-[#A1B0AB]/60 text-[#5C6F68]'
+                        ? 'border-[#14213D] text-[#14213D] bg-[#E6F6EE]/50'
+                        : 'border-[#6E8279]/60 text-[#475D54]'
                     }`}
                   >
                     {isReadOnly
@@ -373,7 +373,7 @@ function CrmViewContent({
                         } ${
                           isInactive
                             ? 'bg-rose-50 border-rose-200 hover:border-rose-300'
-                            : 'bg-white border-[#DCE3DF] hover:border-[#A1B0AB]'
+                            : 'bg-white border-[#D6E2DC] hover:border-[#6E8279]'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -381,19 +381,19 @@ function CrmViewContent({
                             <div className="font-bold text-xs text-[#14213D] leading-snug">
                               {deal.title}
                             </div>
-                            <div className="text-[11px] text-[#5C6F68] flex items-center gap-1 mt-0.5 truncate">
-                              <Building2 className="w-3 h-3 text-[#5C6F68] shrink-0" />
+                            <div className="text-[11px] text-[#475D54] flex items-center gap-1 mt-0.5 truncate">
+                              <Building2 className="w-3 h-3 text-[#475D54] shrink-0" />
                               <span className="truncate">{deal.companyName}</span>
                             </div>
                           </div>
 
-                          <span className="text-xs font-mono tabular-nums font-bold text-[#14213D] bg-[#D5ECD4] px-2 py-0.5 rounded-lg border border-[#C3DAC3] shrink-0">
+                          <span className="text-xs font-mono tabular-nums font-bold text-[#14213D] bg-[#E6F6EE] px-2 py-0.5 rounded-lg border border-[#B3E2CA] shrink-0">
                             ${deal.value.toLocaleString()}
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-[#DCE3DF]">
-                          <span className="text-[#5C6F68] truncate max-w-[130px]">
+                        <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-[#D6E2DC]">
+                          <span className="text-[#475D54] truncate max-w-[130px]">
                             {deal.contactName}
                           </span>
 
@@ -405,7 +405,7 @@ function CrmViewContent({
                               </span>
                             </span>
                           ) : (
-                            <span className="flex items-center gap-1 text-[10px] text-[#5C6F68] font-mono tabular-nums">
+                            <span className="flex items-center gap-1 text-[10px] text-[#475D54] font-mono tabular-nums">
                               <Clock className="w-3 h-3" />
                               <span>{language === 'es' ? 'Activo' : 'Active'}</span>
                             </span>
@@ -416,7 +416,7 @@ function CrmViewContent({
                           <button
                             type="button"
                             onClick={() => moveDealNext(deal.id)}
-                            className="w-full mt-1 bg-[#F4F7F5] hover:bg-[#14213D] hover:text-white hover:border-[#14213D] text-[#14213D] text-[10px] font-semibold py-1.5 rounded-lg transition flex items-center justify-center gap-1 border border-[#DCE3DF] cursor-pointer"
+                            className="w-full mt-1 bg-[#F5F8F6] hover:bg-[#14213D] hover:text-white hover:border-[#14213D] text-[#14213D] text-[10px] font-semibold py-1.5 rounded-lg transition flex items-center justify-center gap-1 border border-[#D6E2DC] cursor-pointer"
                           >
                             <span>{language === 'es' ? 'Avanzar Etapa' : 'Advance Stage'}</span>
                             <ChevronRight className="w-3 h-3" />
@@ -438,13 +438,13 @@ function CrmViewContent({
           role="dialog"
           aria-modal="true"
           onClick={() => setShowAddModal(false)}
-          className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-[#DCE3DF] rounded-2xl p-6 max-w-md w-full space-y-4 shadow-2xl text-[#14213D]"
+            className="bg-white border border-[#D6E2DC] rounded-2xl p-6 max-w-md w-full space-y-4 shadow-md text-[#14213D]"
           >
-            <div className="flex items-center justify-between border-b border-[#DCE3DF] pb-3">
+            <div className="flex items-center justify-between border-b border-[#D6E2DC] pb-3">
               <h2 className="text-base font-bold text-[#14213D] flex items-center gap-2">
                 <Plus className="w-4 h-4 text-[#14213D]" />
                 <span>{t('crm.modalAddTitle')}</span>
@@ -453,7 +453,7 @@ function CrmViewContent({
                 type="button"
                 onClick={() => setShowAddModal(false)}
                 aria-label={t('common.close')}
-                className="p-1.5 rounded-lg text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0] transition cursor-pointer"
+                className="p-1.5 rounded-lg text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF] transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -461,7 +461,7 @@ function CrmViewContent({
 
             <form onSubmit={handleAddDeal} className="space-y-3">
               <div>
-                <label className="text-xs text-[#5C6F68] font-medium">
+                <label className="text-xs text-[#475D54] font-medium">
                   {t('crm.contactNameLabel')}
                 </label>
                 <input
@@ -469,13 +469,13 @@ function CrmViewContent({
                   required
                   value={formData.contactName}
                   onChange={(e) => setFormData({ ...formData, contactName: e.target.value })}
-                  className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none"
+                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none"
                   placeholder="e.g. John Doe"
                 />
               </div>
 
               <div>
-                <label className="text-xs text-[#5C6F68] font-medium">
+                <label className="text-xs text-[#475D54] font-medium">
                   {t('crm.companyLabel')}
                 </label>
                 <input
@@ -483,14 +483,14 @@ function CrmViewContent({
                   required
                   value={formData.companyName}
                   onChange={(e) => setFormData({ ...formData, companyName: e.target.value })}
-                  className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none"
+                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none"
                   placeholder="e.g. Acme Corp"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs text-[#5C6F68] font-medium">
+                  <label className="text-xs text-[#475D54] font-medium">
                     {t('crm.dealValueLabel')}
                   </label>
                   <input
@@ -499,13 +499,13 @@ function CrmViewContent({
                     min="0"
                     value={formData.value}
                     onChange={(e) => setFormData({ ...formData, value: e.target.value })}
-                    className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-[#14213D] focus:outline-none"
+                    className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-[#14213D] focus:outline-none"
                     placeholder="5000"
                   />
                 </div>
 
                 <div>
-                  <label className="text-xs text-[#5C6F68] font-medium">
+                  <label className="text-xs text-[#475D54] font-medium">
                     {t('crm.stageLabel')}
                   </label>
                   <select
@@ -513,7 +513,7 @@ function CrmViewContent({
                     onChange={(e) =>
                       setFormData({ ...formData, stage: e.target.value as DealStage })
                     }
-                    className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                    className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
                   >
                     {stages.map((st) => (
                       <option key={st.id} value={st.id}>
@@ -528,14 +528,14 @@ function CrmViewContent({
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 bg-[#EEF3F0] hover:bg-[#DCE3DF] border border-[#DCE3DF] text-[#14213D] text-xs font-semibold rounded-lg transition cursor-pointer"
+                  className="px-4 py-2 bg-[#ECF2EF] hover:bg-[#D6E2DC] border border-[#D6E2DC] text-[#14213D] text-xs font-semibold rounded-lg transition cursor-pointer"
                 >
                   {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingDeal}
-                  className="px-4 py-2 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+                  className="px-4 py-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
                 >
                   {isSavingDeal
                     ? language === 'es'

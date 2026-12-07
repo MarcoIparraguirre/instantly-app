@@ -157,15 +157,15 @@ export default function CreateCampaignModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       onClick={onClose}
     >
       <div
-        className="bg-white border border-[#DCE3DF] text-[#14213D] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col"
+        className="bg-white border border-[#D6E2DC] text-[#14213D] rounded-2xl w-full max-w-lg shadow-md overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="px-6 py-5 border-b border-[#DCE3DF] flex items-center justify-between bg-[#F4F7F5]">
+        <div className="px-6 py-5 border-b border-[#D6E2DC] flex items-center justify-between bg-[#F5F8F6]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#14213D] flex items-center justify-center text-white">
               <Plus className="w-5 h-5" />
@@ -174,7 +174,7 @@ export default function CreateCampaignModal({
               <h3 className="text-base font-bold text-[#14213D] leading-tight">
                 {isEs ? 'Crear Nueva Campaña' : 'Create New Campaign'}
               </h3>
-              <p className="text-xs text-[#5C6F68]">
+              <p className="text-xs text-[#475D54]">
                 {isEs ? 'Configura tu secuencia de correos en frío' : 'Set up your cold email sequence'}
               </p>
             </div>
@@ -182,7 +182,7 @@ export default function CreateCampaignModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0] rounded-lg transition cursor-pointer"
+            className="p-1.5 text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF] rounded-lg transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -208,7 +208,7 @@ export default function CreateCampaignModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={isEs ? 'ej: Prospección SaaS Q4' : 'e.g., Q4 SaaS Outbound'}
-              className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] focus:bg-white rounded-lg px-4 py-2.5 text-sm text-[#14213D] placeholder-[#5C6F68]/70 focus:outline-none transition"
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-4 py-2.5 text-sm text-[#14213D] placeholder-[#475D54]/70 focus:outline-none transition"
             />
           </div>
 
@@ -223,14 +223,14 @@ export default function CreateCampaignModal({
                 onClick={() => setTemplateType('b2b')}
                 className={`p-3 rounded-xl border text-left transition flex flex-col justify-between cursor-pointer ${
                   templateType === 'b2b'
-                    ? 'bg-[#D5ECD4]/55 border-[#14213D] text-[#14213D]'
-                    : 'bg-[#F4F7F5] border-[#DCE3DF] text-[#5C6F68] hover:border-[#A1B0AB] hover:text-[#14213D]'
+                    ? 'bg-[#E6F6EE]/55 border-[#14213D] text-[#14213D]'
+                    : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279] hover:text-[#14213D]'
                 }`}
               >
                 <div className="text-xs font-bold text-[#14213D] mb-1">
                   {isEs ? 'Pitch Directo' : 'Direct Pitch'}
                 </div>
-                <div className="text-[10px] text-[#5C6F68]">
+                <div className="text-[10px] text-[#475D54]">
                   {isEs ? 'Eficaz para founders y ejecutivos' : 'High reply rate for founders'}
                 </div>
               </button>
@@ -240,14 +240,14 @@ export default function CreateCampaignModal({
                 onClick={() => setTemplateType('short')}
                 className={`p-3 rounded-xl border text-left transition flex flex-col justify-between cursor-pointer ${
                   templateType === 'short'
-                    ? 'bg-[#D5ECD4]/55 border-[#14213D] text-[#14213D]'
-                    : 'bg-[#F4F7F5] border-[#DCE3DF] text-[#5C6F68] hover:border-[#A1B0AB] hover:text-[#14213D]'
+                    ? 'bg-[#E6F6EE]/55 border-[#14213D] text-[#14213D]'
+                    : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279] hover:text-[#14213D]'
                 }`}
               >
                 <div className="text-xs font-bold text-[#14213D] mb-1">
                   {isEs ? 'Consulta Corta' : 'Quick Question'}
                 </div>
-                <div className="text-[10px] text-[#5C6F68]">
+                <div className="text-[10px] text-[#475D54]">
                   {isEs ? 'Solo 3 líneas, alta apertura' : '3 lines, max open rate'}
                 </div>
               </button>
@@ -257,14 +257,14 @@ export default function CreateCampaignModal({
                 onClick={() => setTemplateType('blank')}
                 className={`p-3 rounded-xl border text-left transition flex flex-col justify-between cursor-pointer ${
                   templateType === 'blank'
-                    ? 'bg-[#D5ECD4]/55 border-[#14213D] text-[#14213D]'
-                    : 'bg-[#F4F7F5] border-[#DCE3DF] text-[#5C6F68] hover:border-[#A1B0AB] hover:text-[#14213D]'
+                    ? 'bg-[#E6F6EE]/55 border-[#14213D] text-[#14213D]'
+                    : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279] hover:text-[#14213D]'
                 }`}
               >
                 <div className="text-xs font-bold text-[#14213D] mb-1">
                   {isEs ? 'En Blanco' : 'Blank'}
                 </div>
-                <div className="text-[10px] text-[#5C6F68]">
+                <div className="text-[10px] text-[#475D54]">
                   {isEs ? 'Redacta desde cero' : 'Start from scratch'}
                 </div>
               </button>
@@ -293,8 +293,8 @@ export default function CreateCampaignModal({
                       }}
                       className={`p-2.5 rounded-xl border flex items-center justify-between text-xs cursor-pointer transition ${
                         isSelected
-                          ? 'bg-[#D5ECD4]/45 border-[#14213D] text-[#14213D]'
-                          : 'bg-[#F4F7F5] border-[#DCE3DF] text-[#5C6F68] hover:border-[#A1B0AB]'
+                          ? 'bg-[#E6F6EE]/45 border-[#14213D] text-[#14213D]'
+                          : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279]'
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
@@ -302,14 +302,14 @@ export default function CreateCampaignModal({
                           className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-[10px] font-mono ${
                             isSelected
                               ? 'bg-[#14213D] text-white'
-                              : 'bg-white border border-[#DCE3DF] text-[#5C6F68]'
+                              : 'bg-white border border-[#D6E2DC] text-[#475D54]'
                           }`}
                         >
                           {acc.provider === 'google' ? 'G' : acc.provider === 'microsoft' ? 'M' : 'S'}
                         </div>
                         <div>
                           <span className="font-semibold text-[#14213D]">{acc.name || acc.email}</span>
-                          <span className="text-[11px] text-[#5C6F68] ml-2 font-mono">
+                          <span className="text-[11px] text-[#475D54] ml-2 font-mono">
                             ({acc.email})
                           </span>
                         </div>
@@ -317,7 +317,7 @@ export default function CreateCampaignModal({
                       {isSelected ? (
                         <CheckCircle2 className="w-4 h-4 text-[#14213D]" />
                       ) : (
-                        <div className="w-4 h-4 rounded-full border border-[#A1B0AB]" />
+                        <div className="w-4 h-4 rounded-full border border-[#6E8279]" />
                       )}
                     </div>
                   );
@@ -343,9 +343,9 @@ export default function CreateCampaignModal({
               step="10"
               value={dailyLimit}
               onChange={(e) => setDailyLimit(Number(e.target.value))}
-              className="w-full accent-[#14213D] bg-[#EEF3F0] rounded-lg cursor-pointer h-2"
+              className="w-full accent-[#0D9E59] bg-[#ECF2EF] rounded-lg cursor-pointer h-2"
             />
-            <div className="text-[10px] text-[#5C6F68] mt-1.5 flex items-center gap-1.5">
+            <div className="text-[10px] text-[#475D54] mt-1.5 flex items-center gap-1.5">
               <Lightbulb className="w-3 h-3 text-amber-600 shrink-0" />
               <span>
                 {isEs
@@ -356,18 +356,18 @@ export default function CreateCampaignModal({
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#DCE3DF]">
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#D6E2DC]">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-[#14213D] bg-[#EEF3F0] hover:bg-[#DCE3DF] border border-[#DCE3DF] rounded-lg transition cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-[#14213D] bg-[#ECF2EF] hover:bg-[#D6E2DC] border border-[#D6E2DC] rounded-lg transition cursor-pointer"
             >
               {isEs ? 'Cancelar' : 'Cancel'}
             </button>
             <button
               type="submit"
               disabled={isSubmitting || !name.trim()}
-              className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold px-5 py-2 rounded-lg text-xs transition disabled:opacity-50 cursor-pointer"
+              className="flex items-center gap-2 bg-[#0D9E59] hover:bg-[#0A844A] text-white font-semibold px-5 py-2 rounded-lg text-xs transition disabled:opacity-50 cursor-pointer"
             >
               {isSubmitting ? (
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />

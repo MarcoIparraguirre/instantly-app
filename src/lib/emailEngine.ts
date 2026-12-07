@@ -6,7 +6,7 @@ export interface DispatchLog {
   senderEmail: string;
   subject: string;
   stepNumber: number;
-  status: 'sent' | 'simulated' | 'suppressed' | 'error';
+  status: 'sent' | 'simulated' | 'suppressed' | 'skipped' | 'error';
   error?: string;
 }
 
@@ -17,7 +17,11 @@ export interface CampaignRunResult {
   sentCount: number;
   bouncedCount?: number;
   suppressedCount?: number;
+  skippedCount?: number;
   remainingPending?: number;
+  dailyLimitReached?: boolean;
+  campaignSentToday?: number;
+  campaignDailyLimit?: number;
   outsideScheduleWindow?: boolean;
   scheduledWindow?: string;
   logs: DispatchLog[];

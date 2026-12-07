@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer';
 import { SenderAccount } from '@/types';
-import { IMailer, MailOptions, MailResult } from './interfaces';
+import { IMailer, MailOptions, MailResult, SmtpVerifyResult } from './interfaces';
 
 export class SmtpMailer implements IMailer {
   private transporters = new Map<string, ReturnType<typeof nodemailer.createTransport>>();
@@ -66,6 +66,43 @@ export class SmtpMailer implements IMailer {
         mode: 'smtp',
         error: err instanceof Error ? err.message : 'SMTP sending error'
       };
+    }
+  }
+
+  async verify(account: SenderAccount): Promise<SmtpVerifyResult> {
+    const startedAt = Date.now();
+    const transporter = nodemailer.createTransport({
+      pool: false,
+      host: account.smtpHost,
+      port: account.smtpPort,
+      secure: account.smtpPort === 465,
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 8000,
+      auth: {
+        user: account.smtpUser,
+        pass: account.smtpPass
+      }
+    });
+
+    try {
+      await transporter.verify();
+      return {
+        success: true,
+        latencyMs: Date.now() - startedAt
+      };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        latencyMs: Date.now() - startedAt,
+        error: err instanceof Error ? err.message : 'SMTP verification failed'
+      };
+    } finally {
+      if (typeof transporter.close === 'function') {
+        try {
+          transporter.close();
+        } catch {}
+      }
     }
   }
 }

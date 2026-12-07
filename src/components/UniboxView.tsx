@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Inbox,
   Send,
-  User,
+  Search,
   Sparkles,
   Building2,
   ArrowUpRight,
@@ -13,15 +13,26 @@ import {
   CheckCircle2,
   Eye,
   Ban,
-  Clock
 } from 'lucide-react';
-import { EmailThread, AiSentimentTag, ROLE_PERMISSIONS, normalizeRole } from '@/types';
+import {
+  EmailThread,
+  AiSentimentTag,
+  Lead,
+  Campaign,
+  SenderAccount,
+  ROLE_PERMISSIONS,
+  normalizeRole,
+} from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAdminProfile } from '@/context/AdminProfileContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
+import { Badge } from '@/components/ui/Badge';
 
 interface UniboxViewProps {
+  leads?: Lead[];
+  campaigns?: Campaign[];
+  accounts?: SenderAccount[];
   onPromoteToCrm?: (thread: EmailThread) => void;
   onUnreadCountChange?: (count: number) => void;
   onLeadsSynced?: () => void;
@@ -49,6 +60,9 @@ interface UniboxViewContentProps extends UniboxViewProps {
 function UniboxViewContent({
   workspaceId,
   isReadOnly,
+  leads = [],
+  campaigns = [],
+  accounts = [],
   onPromoteToCrm,
   onUnreadCountChange,
   onLeadsSynced
@@ -59,13 +73,19 @@ function UniboxViewContent({
 
   const [threads, setThreads] = useState<EmailThread[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string>('');
-  const [activeFilter, setActiveFilter] = useState<'all' | 'unread' | 'awaiting_reply' | AiSentimentTag>('all');
+  const [activeFilter, setActiveFilter] = useState<'human' | 'awaiting_reply' | 'auto_bounce' | 'all'>('human');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [campaignFilter, setCampaignFilter] = useState<string>('all');
+  const [accountFilter, setAccountFilter] = useState<string>('all');
+  const [sentimentFilter, setSentimentFilter] = useState<'all' | AiSentimentTag>('all');
   const [replyText, setReplyText] = useState('');
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [isUnsubscribingThread, setIsUnsubscribingThread] = useState(false);
   const [isSyncingImap, setIsSyncingImap] = useState(false);
   const [isGeneratingSuggestion, setIsGeneratingSuggestion] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [syncErrors, setSyncErrors] = useState<string[]>([]);
+  const [locallyUnsubscribedEmails, setLocallyUnsubscribedEmails] = useState<string[]>([]);
 
   const onUnreadCountChangeRef = useRef(onUnreadCountChange);
   const onLeadsSyncedRef = useRef(onLeadsSynced);
@@ -145,21 +165,30 @@ function UniboxViewContent({
               ? prev
               : data.threads[0]?.id || ''
           );
+          const errList = Array.isArray(data.errors) ? (data.errors as string[]) : [];
+          setSyncErrors(errList);
           const bounceCount = data.bouncedEmails?.length || 0;
           const replyCount = data.repliedEmails?.length || 0;
           const noticeText =
             language === 'es'
-              ? `Sincronizado con Gmail IMAP: ${replyCount} respuestas y ${bounceCount} rebotes detectados.`
-              : `Synced with Gmail IMAP: ${replyCount} replies and ${bounceCount} bounces detected.`;
+              ? `Sincronizado vía IMAP: ${replyCount} respuestas y ${bounceCount} rebotes detectados.`
+              : `Synced via IMAP: ${replyCount} replies and ${bounceCount} bounces detected.`;
 
           if (manual || replyCount > 0 || bounceCount > 0) {
             setSyncNotice(noticeText);
           }
           if (manual) {
             showToast({
-              title: language === 'es' ? 'Bandeja sincronizada' : 'Inbox synced',
-              description: noticeText,
-              variant: 'success'
+              title:
+                errList.length > 0
+                  ? language === 'es'
+                    ? 'Bandeja sincronizada con advertencias IMAP'
+                    : 'Inbox synced with IMAP warnings'
+                  : language === 'es'
+                    ? 'Bandeja sincronizada'
+                    : 'Inbox synced',
+              description: errList.length > 0 ? errList[0] : noticeText,
+              variant: errList.length > 0 ? 'warning' : 'success'
             });
           }
           if (onLeadsSyncedRef.current) {
@@ -229,11 +258,188 @@ function UniboxViewContent({
     void syncInbox(workspaceId, { manual: true });
   };
 
-  const selectedThread = threads.find((th) => th.id === selectedThreadId) || threads[0];
+
+  const findLeadForThread = (thread: EmailThread): Lead | undefined => {
+    return leads.find(
+      (l) =>
+        (thread.leadId && l.id === thread.leadId) ||
+        l.email.toLowerCase().trim() === thread.leadEmail.toLowerCase().trim()
+    );
+  };
+
+  const isBounceThread = (thread: EmailThread): boolean => {
+    if (thread.id.startsWith('bounce-')) return true;
+    return findLeadForThread(thread)?.status === 'bounced';
+  };
+
+  const getSentimentBadge = (sentiment: AiSentimentTag, isBounce?: boolean) => {
+    if (isBounce) {
+      return {
+        label: language === 'es' ? 'Rebote (No entregado)' : 'Bounced',
+        variant: 'danger' as const,
+        isAlert: true
+      };
+    }
+    switch (sentiment) {
+      case 'interested':
+        return {
+          label: t('unibox.filterInterested'),
+          variant: 'success' as const,
+          isAlert: false
+        };
+      case 'meeting-booked':
+        return {
+          label: t('unibox.filterMeeting'),
+          variant: 'accent' as const,
+          isAlert: false
+        };
+      case 'not-interested':
+        return {
+          label: t('unibox.filterNotInterested'),
+          variant: 'neutral' as const,
+          isAlert: false
+        };
+      case 'out-of-office':
+        return {
+          label: t('unibox.filterOoo'),
+          variant: 'warning' as const,
+          isAlert: false
+        };
+      case 'wrong-person':
+        return {
+          label: t('unibox.filterWrongPerson'),
+          variant: 'warning' as const,
+          isAlert: false
+        };
+      default:
+        return {
+          label: sentiment,
+          variant: 'neutral' as const,
+          isAlert: false
+        };
+    }
+  };
+
+  const isAwaitingReply = (thread: EmailThread) => {
+    if (isBounceThread(thread)) return false;
+    if (thread.sentiment === 'out-of-office' || thread.sentiment === 'not-interested') {
+      return false;
+    }
+    const last = thread.messages[thread.messages.length - 1];
+    return Boolean(last && last.isIncoming);
+  };
+
+  const isAutoOrBounce = (thread: EmailThread) => {
+    return isBounceThread(thread) || thread.sentiment === 'out-of-office';
+  };
+
+  const resolveThreadMailboxEmail = (thread: EmailThread): string => {
+    if (thread.senderAccountId) {
+      const match = accounts.find((a) => a.id === thread.senderAccountId);
+      if (match?.email) return match.email;
+    }
+    const outgoing = thread.messages.find((m) => !m.isIncoming && m.sender);
+    if (outgoing?.sender) return outgoing.sender;
+    const incoming = thread.messages.find((m) => m.isIncoming && m.recipient);
+    if (incoming?.recipient) return incoming.recipient;
+    return '—';
+  };
+
+  const filteredThreads = threads.filter((thread) => {
+    if (activeFilter === 'human' && isAutoOrBounce(thread)) return false;
+    if (activeFilter === 'awaiting_reply' && !isAwaitingReply(thread)) return false;
+    if (activeFilter === 'auto_bounce' && !isAutoOrBounce(thread)) return false;
+
+    if (campaignFilter !== 'all' && thread.campaignId !== campaignFilter) return false;
+    if (accountFilter !== 'all' && thread.senderAccountId !== accountFilter) return false;
+    if (sentimentFilter !== 'all' && thread.sentiment !== sentimentFilter) return false;
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const inHeader =
+        (thread.leadName || '').toLowerCase().includes(q) ||
+        (thread.leadEmail || '').toLowerCase().includes(q) ||
+        (thread.companyName || '').toLowerCase().includes(q) ||
+        (thread.lastMessageSnippet || '').toLowerCase().includes(q);
+      const inMsgs = thread.messages.some(
+        (m) =>
+          (m.subject || '').toLowerCase().includes(q) ||
+          (m.body || '').toLowerCase().includes(q)
+      );
+      if (!inHeader && !inMsgs) return false;
+    }
+
+    return true;
+  });
+
+  const activeThread =
+    filteredThreads.find((th) => th.id === selectedThreadId) || filteredThreads[0] || null;
+
+  const selectedThreadLead = activeThread ? findLeadForThread(activeThread) : undefined;
+  const selectedThreadUnsubscribed = Boolean(
+    selectedThreadLead?.status === 'unsubscribed' ||
+      (activeThread &&
+        locallyUnsubscribedEmails.includes(activeThread.leadEmail.toLowerCase().trim()))
+  );
+  const selectedThreadCampaignName = activeThread
+    ? campaigns.find((c) => c.id === activeThread.campaignId)?.name
+    : undefined;
+  const selectedThreadMailbox = activeThread ? resolveThreadMailboxEmail(activeThread) : '—';
+
+  const persistThreadPatch = async (
+    threadId: string,
+    patch: { unread?: boolean; sentiment?: AiSentimentTag }
+  ) => {
+    const previousThread = threads.find((th) => th.id === threadId);
+    if (!previousThread) return;
+
+    setThreads((prev) => prev.map((th) => (th.id === threadId ? { ...th, ...patch } : th)));
+
+    try {
+      const res = await fetch(`/api/unibox/threads?workspaceId=${encodeURIComponent(workspaceId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ threadId, workspaceId, ...patch }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error || 'Failed to persist thread update');
+      }
+    } catch (err) {
+      setThreads((prev) => prev.map((th) => (th.id === threadId ? previousThread : th)));
+      showToast({
+        title: language === 'es' ? 'No se pudo actualizar el hilo' : 'Failed to update thread',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error',
+      });
+    }
+  };
+
+  const applyQuickTemplate = (templateId: string) => {
+    if (!activeThread || !templateId) return;
+    const firstName = activeThread.leadName?.split(/\s+/)[0] || (language === 'es' ? 'Hola' : 'Hi');
+    const company = activeThread.companyName || (language === 'es' ? 'tu equipo' : 'your team');
+
+    const templatesEs: Record<string, string> = {
+      call: `Hola ${firstName},\n\nGracias por tu respuesta. ¿Te parece si coordinamos una llamada breve de 15 minutos esta semana para mostrarte cómo lo aplicamos en equipos como ${company}?\n\nSaludos,`,
+      info: `Hola ${firstName},\n\nPerfecto, te resumo en dos líneas cómo trabajamos con empresas como ${company}: configuramos cuentas remitentes, listas con contexto e higiene automática de bajas desde una única consola.\n\n¿Qué día te queda cómodo verlo?\n\nSaludos,`,
+      referral: `Hola ${firstName},\n\nMuchas gracias por avisarme. ¿Podrías indicarme con quién de ${company} conviene hablar de este tema para no molestarte nuevamente?\n\nUn saludo,`,
+    };
+    const templatesEn: Record<string, string> = {
+      call: `Hi ${firstName},\n\nThanks for getting back to me. Would you be open to a quick 15-minute call this week to walk through how this works for ${company}?\n\nBest,`,
+      info: `Hi ${firstName},\n\nGlad to share a quick overview for ${company}: we centralize sender mailboxes, origin-aware lead lists, global suppression, and unified replies in one console.\n\nDoes Thursday or Friday work for a brief look?\n\nBest,`,
+      referral: `Hi ${firstName},\n\nThanks for letting me know. Who on the ${company} team would be the right person to reach out to instead?\n\nBest,`,
+    };
+
+    const selectedText = (language === 'es' ? templatesEs : templatesEn)[templateId];
+    if (selectedText) {
+      setReplyText(selectedText);
+    }
+  };
 
   const handleSuggestAiReply = async () => {
-    if (isReadOnly || !selectedThread) return;
-    const lastMsg = selectedThread.messages[selectedThread.messages.length - 1];
+    if (isReadOnly || !activeThread) return;
+    const lastMsg = activeThread.messages[activeThread.messages.length - 1];
     if (!lastMsg) return;
 
     setIsGeneratingSuggestion(true);
@@ -244,9 +450,9 @@ function UniboxViewContent({
         body: JSON.stringify({
           subject: lastMsg.subject,
           body: lastMsg.body,
-          leadName: selectedThread.leadName,
-          leadEmail: selectedThread.leadEmail,
-          companyName: selectedThread.companyName
+          leadName: activeThread.leadName,
+          leadEmail: activeThread.leadEmail,
+          companyName: activeThread.companyName
         })
       });
       const data = await res.json();
@@ -275,69 +481,8 @@ function UniboxViewContent({
     }
   };
 
-  const getSentimentBadge = (sentiment: AiSentimentTag, isBounce?: boolean) => {
-    if (isBounce) {
-      return {
-        label: language === 'es' ? 'Rebote (No entregado)' : 'Bounced',
-        color: 'bg-rose-50 text-rose-700 border-rose-200',
-        isAlert: true
-      };
-    }
-    switch (sentiment) {
-      case 'interested':
-        return {
-          label: t('unibox.filterInterested'),
-          color: 'bg-[#D5ECD4] text-[#14213D] border-[#C3DAC3]',
-          isAlert: false
-        };
-      case 'meeting-booked':
-        return {
-          label: t('unibox.filterMeeting'),
-          color: 'bg-sky-50 text-sky-800 border-sky-200',
-          isAlert: false
-        };
-      case 'not-interested':
-        return {
-          label: t('unibox.filterNotInterested'),
-          color: 'bg-[#EEF3F0] text-[#5C6F68] border-[#DCE3DF]',
-          isAlert: false
-        };
-      case 'out-of-office':
-        return {
-          label: t('unibox.filterOoo'),
-          color: 'bg-amber-50 text-amber-800 border-amber-200',
-          isAlert: false
-        };
-      case 'wrong-person':
-        return {
-          label: language === 'es' ? 'Rebote / Casilla Inválida' : 'Bounce / Wrong Address',
-          color: 'bg-rose-50 text-rose-700 border-rose-200',
-          isAlert: true
-        };
-      default:
-        return {
-          label: sentiment,
-          color: 'bg-[#EEF3F0] text-[#5C6F68] border-[#DCE3DF]',
-          isAlert: false
-        };
-    }
-  };
-
-  const isAwaitingReply = (thread: EmailThread) => {
-    if (thread.id.startsWith('bounce-')) return false;
-    const last = thread.messages[thread.messages.length - 1];
-    return Boolean(last && last.isIncoming);
-  };
-
-  const filteredThreads = threads.filter((thread) => {
-    if (activeFilter === 'all') return true;
-    if (activeFilter === 'unread') return thread.unread;
-    if (activeFilter === 'awaiting_reply') return isAwaitingReply(thread);
-    return thread.sentiment === activeFilter;
-  });
-
   const handleSendReply = async () => {
-    if (isReadOnly || !replyText.trim() || !selectedThread) return;
+    if (isReadOnly || !replyText.trim() || !activeThread || selectedThreadUnsubscribed) return;
     setIsSendingReply(true);
 
     try {
@@ -346,7 +491,7 @@ function UniboxViewContent({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspaceId,
-          threadId: selectedThread.id,
+          threadId: activeThread.id,
           body: replyText.trim()
         })
       });
@@ -360,7 +505,7 @@ function UniboxViewContent({
 
       if (data.thread) {
         setThreads((prev) =>
-          prev.map((th) => (th.id === selectedThread.id ? data.thread : th))
+          prev.map((th) => (th.id === activeThread.id ? data.thread : th))
         );
       }
       setReplyText('');
@@ -387,13 +532,13 @@ function UniboxViewContent({
   };
 
   const handleUnsubscribeFromThread = async () => {
-    if (isReadOnly || !selectedThread) return;
+    if (isReadOnly || !activeThread) return;
     const confirmed = await confirm({
       title: language === 'es' ? 'Dar de baja y excluir contacto' : 'Unsubscribe & exclude contact',
       description:
         language === 'es'
-          ? `¿Excluir a ${selectedThread.leadEmail} de todos los futuros envíos gestionados por MiSender?`
-          : `Exclude ${selectedThread.leadEmail} from all future sends managed through MiSender?`,
+          ? `¿Excluir a ${activeThread.leadEmail} de todos los futuros envíos gestionados por Sendípides?`
+          : `Exclude ${activeThread.leadEmail} from all future sends managed through Sendípides?`,
       confirmLabel: language === 'es' ? 'Confirmar exclusión' : 'Confirm exclusion',
       cancelLabel: language === 'es' ? 'Cancelar' : 'Cancel',
       variant: 'danger',
@@ -409,7 +554,7 @@ function UniboxViewContent({
         body: JSON.stringify({
           workspaceId,
           type: 'email',
-          value: selectedThread.leadEmail,
+          value: activeThread.leadEmail,
           reason: 'unsubscribed'
         })
       });
@@ -418,34 +563,47 @@ function UniboxViewContent({
         throw new Error(blockErr?.error || 'Failed to add to blocklist');
       }
 
-      if (selectedThread.leadId) {
+      const matchingLead = findLeadForThread(activeThread);
+      if (matchingLead || activeThread.leadId) {
+        const payloadLead = matchingLead
+          ? {
+              ...matchingLead,
+              workspaceId: matchingLead.workspaceId || workspaceId,
+              status: 'unsubscribed' as const,
+            }
+          : {
+              id: activeThread.leadId,
+              workspaceId,
+              campaignId: activeThread.campaignId,
+              email: activeThread.leadEmail,
+              firstName: activeThread.leadName,
+              lastName: '',
+              companyName: activeThread.companyName,
+              status: 'unsubscribed' as const,
+              currentStep: 1,
+            };
+
         await fetch(`/api/leads?workspaceId=${encodeURIComponent(workspaceId)}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             action: 'update_lead',
             workspaceId,
-            lead: {
-              id: selectedThread.leadId,
-              workspaceId,
-              campaignId: selectedThread.campaignId,
-              email: selectedThread.leadEmail,
-              firstName: selectedThread.leadName,
-              lastName: '',
-              companyName: selectedThread.companyName,
-              status: 'unsubscribed',
-              currentStep: 1
-            }
+            lead: payloadLead,
           })
         }).catch(() => {});
       }
 
+      const normEmail = activeThread.leadEmail.toLowerCase().trim();
+      setLocallyUnsubscribedEmails((prev) =>
+        prev.includes(normEmail) ? prev : [...prev, normEmail]
+      );
       if (onLeadsSyncedRef.current) {
         onLeadsSyncedRef.current();
       }
       showToast({
         title: language === 'es' ? 'Contacto excluido' : 'Contact excluded',
-        description: selectedThread.leadEmail,
+        description: activeThread.leadEmail,
         variant: 'success'
       });
     } catch (err) {
@@ -459,233 +617,203 @@ function UniboxViewContent({
     }
   };
 
+  const unreadTotal = threads.filter((th) => th.unread).length;
+
   return (
-    <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#F4F7F5] text-[#14213D]">
-      {/* COLUMN 1: Inbox Filters & AI Sentiments */}
-      <div className="w-full lg:w-64 bg-white border-b lg:border-b-0 lg:border-r border-[#DCE3DF] p-4 space-y-4 shrink-0 overflow-y-auto max-h-56 lg:max-h-none">
-        <div className="flex items-center justify-between border-b border-[#DCE3DF] pb-3">
-          <div className="flex items-center gap-2">
-            <Inbox className="w-4 h-4 text-[#14213D]" />
-            <h2 className="text-xs font-bold text-[#14213D] uppercase tracking-wider">Unibox</h2>
-          </div>
+    <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#F5F8F6] text-[#14213D]">
+      {/* PANEL 1 (LEFT): Compact Search, Segmented Tabs, Filters & Thread List */}
+      <div className="w-full lg:w-80 xl:w-[340px] bg-white border-b lg:border-b-0 lg:border-r border-[#D6E2DC] flex flex-col shrink-0 overflow-hidden max-h-[45vh] lg:max-h-none">
+        {/* Compact Header */}
+        <div className="px-4 py-3 border-b border-[#D6E2DC] space-y-2.5 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-xs font-bold text-[#14213D] uppercase tracking-wider">
+                {t('nav.unibox')}
+              </h2>
+              <Badge variant="neutral" mono>
+                {filteredThreads.length}
+              </Badge>
+              {unreadTotal > 0 && (
+                <Badge variant="success" mono>
+                  {unreadTotal} {language === 'es' ? 'sin leer' : 'unread'}
+                </Badge>
+              )}
+            </div>
 
-          <button
-            type="button"
-            onClick={handleSyncInbox}
-            disabled={isSyncingImap}
-            className="flex items-center gap-1.5 text-[11px] font-semibold bg-[#EEF3F0] hover:bg-[#D5ECD4] text-[#14213D] border border-[#DCE3DF] hover:border-[#C3DAC3] px-2.5 py-1 rounded-lg transition cursor-pointer disabled:opacity-50"
-            title={
-              isReadOnly
-                ? language === 'es'
-                  ? 'Actualizar vista de bandeja'
-                  : 'Refresh inbox view'
-                : language === 'es'
-                ? 'Sincronizar respuestas y rebotes desde Gmail'
-                : 'Sync replies & bounces from Gmail'
-            }
-          >
-            <RefreshCw className={`w-3 h-3 text-[#14213D] ${isSyncingImap ? 'animate-spin' : ''}`} />
-            <span>{language === 'es' ? 'Sincronizar' : 'Sync'}</span>
-          </button>
-        </div>
-
-        {syncNotice && (
-          <div className="p-2.5 rounded-xl bg-[#D5ECD4] border border-[#C3DAC3] text-[10px] text-[#14213D] leading-relaxed flex items-start gap-1.5 font-medium">
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#14213D] shrink-0 mt-0.5" />
-            <span>{syncNotice}</span>
-          </div>
-        )}
-
-        <div className="space-y-1">
-          <button
-            type="button"
-            onClick={() => setActiveFilter('all')}
-            className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-              activeFilter === 'all'
-                ? 'bg-[#14213D] text-white'
-                : 'text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0]'
-            }`}
-          >
-            <span>{t('unibox.filterAll')}</span>
-            <span
-              className={`text-[10px] px-1.5 py-0.5 rounded-lg font-mono tabular-nums ${
-                activeFilter === 'all'
-                  ? 'bg-white/15 text-white'
-                  : 'bg-[#EEF3F0] text-[#5C6F68] border border-[#DCE3DF]'
-              }`}
-            >
-              {threads.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveFilter('unread')}
-            className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-              activeFilter === 'unread'
-                ? 'bg-[#14213D] text-white'
-                : 'text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0]'
-            }`}
-          >
-            <span>{t('unibox.filterUnread')}</span>
-            <span
-              className={`text-[10px] px-1.5 py-0.5 rounded-lg font-bold font-mono tabular-nums border ${
-                activeFilter === 'unread'
-                  ? 'bg-white/15 text-white border-white/20'
-                  : 'bg-[#D5ECD4] text-[#14213D] border-[#C3DAC3]'
-              }`}
-            >
-              {threads.filter((th) => th.unread).length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveFilter('awaiting_reply')}
-            className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-              activeFilter === 'awaiting_reply'
-                ? 'bg-[#14213D] text-white'
-                : 'text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0]'
-            }`}
-          >
-            <span className="flex items-center gap-1.5 truncate">
-              <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                {language === 'es' ? 'Sin respuesta' : 'Awaiting reply'}
-              </span>
-            </span>
-            <span
-              className={`text-[10px] px-1.5 py-0.5 rounded-lg font-bold font-mono tabular-nums border ${
-                activeFilter === 'awaiting_reply'
-                  ? 'bg-white/15 text-white border-white/20'
-                  : 'bg-amber-50 text-amber-800 border-amber-200'
-              }`}
-            >
-              {threads.filter((th) => isAwaitingReply(th)).length}
-            </span>
-          </button>
-        </div>
-
-        {/* AI Sentiment & Bounce Filters */}
-        <div className="pt-3 border-t border-[#DCE3DF] space-y-1">
-          <div className="px-3 py-1 text-[10px] font-semibold text-[#5C6F68] uppercase tracking-wider flex items-center gap-1.5">
-            <Sparkles className="w-3 h-3 text-[#14213D]" />
-            <span>{language === 'es' ? 'Clasificación y Rebotes' : 'Sentiment & Bounces'}</span>
-          </div>
-
-          {(
-            [
-              {
-                id: 'interested',
-                label: t('unibox.filterInterested'),
-                color: 'text-emerald-700',
-                isBounce: false
-              },
-              {
-                id: 'meeting-booked',
-                label: t('unibox.filterMeeting'),
-                color: 'text-sky-700',
-                isBounce: false
-              },
-              {
-                id: 'not-interested',
-                label: t('unibox.filterNotInterested'),
-                color: 'text-[#5C6F68]',
-                isBounce: false
-              },
-              {
-                id: 'out-of-office',
-                label: t('unibox.filterOoo'),
-                color: 'text-amber-700',
-                isBounce: false
-              },
-              {
-                id: 'wrong-person',
-                label: language === 'es' ? 'Rebotados (Bounces)' : 'Bounced Emails',
-                color: 'text-rose-700',
-                isBounce: true
+            <button
+              type="button"
+              onClick={handleSyncInbox}
+              disabled={isSyncingImap}
+              className="flex items-center gap-1.5 text-[11px] font-semibold bg-[#ECF2EF] hover:bg-[#E6F6EE] text-[#14213D] border border-[#D6E2DC] hover:border-[#B3E2CA] px-2.5 py-1 rounded-lg transition cursor-pointer disabled:opacity-50"
+              title={
+                isReadOnly
+                  ? language === 'es'
+                    ? 'Actualizar vista de bandeja'
+                    : 'Refresh inbox view'
+                  : language === 'es'
+                    ? 'Sincronizar respuestas y rebotes IMAP'
+                    : 'Sync IMAP replies & bounces'
               }
-            ] as const
-          ).map((tag) => {
-            const count = threads.filter((th) => th.sentiment === tag.id).length;
-            const active = activeFilter === tag.id;
-            return (
+            >
+              <RefreshCw className={`w-3 h-3 text-[#14213D] ${isSyncingImap ? 'animate-spin' : ''}`} />
+              <span>{language === 'es' ? 'Sincronizar IMAP' : 'Sync IMAP'}</span>
+            </button>
+          </div>
+
+          {syncNotice && (
+            <div className="px-2.5 py-1.5 rounded-lg bg-[#E6F6EE] border border-[#B3E2CA] text-[11px] text-[#143326] flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#0D9E59] shrink-0" />
+              <span className="truncate">{syncNotice}</span>
+            </div>
+          )}
+
+          {syncErrors.length > 0 && (
+            <div className="px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800 space-y-1">
+              <div className="flex items-center justify-between gap-2 font-semibold">
+                <span className="inline-flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {language === 'es'
+                      ? `${syncErrors.length} error(es) de conexión IMAP`
+                      : `${syncErrors.length} IMAP connection warning(s)`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSyncErrors([])}
+                  className="text-[10px] underline cursor-pointer"
+                >
+                  {language === 'es' ? 'Ocultar' : 'Dismiss'}
+                </button>
+              </div>
+              <div className="text-[10px] font-mono break-all">
+                {syncErrors.slice(0, 2).join(' · ')}
+              </div>
+            </div>
+          )}
+
+          {/* Search */}
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#6E8279] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                language === 'es'
+                  ? 'Buscar contacto, email o texto...'
+                  : 'Search contact, email, or text...'
+              }
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
+            />
+          </div>
+
+          {/* Segmented Tabs */}
+          <div className="grid grid-cols-4 gap-1 bg-[#ECF2EF] p-1 rounded-lg">
+            {(
+              [
+                { id: 'human', label: t('unibox.filterHuman') },
+                { id: 'awaiting_reply', label: t('unibox.filterAwaitingReply') },
+                { id: 'auto_bounce', label: t('unibox.filterAutoBounce') },
+                { id: 'all', label: t('unibox.filterAll') },
+              ] as const
+            ).map((tab) => (
               <button
-                key={tag.id}
+                key={tab.id}
                 type="button"
-                onClick={() => setActiveFilter(tag.id)}
-                className={`w-full text-left px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-                  active
-                    ? 'bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3]'
-                    : 'text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0]'
+                onClick={() => setActiveFilter(tab.id)}
+                className={`px-1.5 py-1 rounded text-[11px] font-semibold transition cursor-pointer truncate ${
+                  activeFilter === tab.id
+                    ? 'bg-[#14213D] text-white'
+                    : 'text-[#475D54] hover:text-[#14213D]'
                 }`}
               >
-                <span className={`flex items-center gap-1.5 truncate ${active ? 'text-[#14213D]' : tag.color}`}>
-                  {tag.isBounce && <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />}
-                  <span className="truncate">{tag.label}</span>
-                </span>
-                <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded-lg font-mono tabular-nums shrink-0 border ${
-                    active
-                      ? 'bg-white text-[#14213D] border-[#C3DAC3]'
-                      : 'bg-[#EEF3F0] border-[#DCE3DF] text-[#5C6F68]'
-                  }`}
-                >
-                  {count}
-                </span>
+                {tab.label}
               </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* COLUMN 2: Thread Cards List */}
-      <div className="w-full lg:w-80 bg-[#F4F7F5] border-b lg:border-b-0 lg:border-r border-[#DCE3DF] flex flex-col shrink-0 overflow-hidden max-h-64 lg:max-h-none">
-        <div className="h-14 px-4 border-b border-[#DCE3DF] bg-white flex items-center justify-between shrink-0">
-          <div className="text-xs font-bold text-[#14213D] flex items-center gap-2">
-            <span>{t('unibox.threadListTitle')}</span>
-            <span className="text-[10px] bg-[#EEF3F0] border border-[#DCE3DF] text-[#5C6F68] px-2 py-0.5 rounded-lg font-mono tabular-nums">
-              {filteredThreads.length}
-            </span>
+            ))}
           </div>
+
+          {/* Compact Filters: Sequence, Mailbox & Sentiment */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <select
+              value={campaignFilter}
+              onChange={(e) => setCampaignFilter(e.target.value)}
+              aria-label={language === 'es' ? 'Secuencia' : 'Sequence'}
+              className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-md px-2 py-1 text-[11px] text-[#14213D] focus:outline-none cursor-pointer truncate"
+            >
+              <option value="all">{language === 'es' ? 'Todas secuencias' : 'All sequences'}</option>
+              {campaigns.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={accountFilter}
+              onChange={(e) => setAccountFilter(e.target.value)}
+              aria-label={language === 'es' ? 'Casilla' : 'Mailbox'}
+              className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-md px-2 py-1 text-[11px] text-[#14213D] focus:outline-none cursor-pointer truncate"
+            >
+              <option value="all">{t('unibox.allMailboxes')}</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.email}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <select
+            value={sentimentFilter}
+            onChange={(e) => setSentimentFilter(e.target.value as 'all' | AiSentimentTag)}
+            aria-label={language === 'es' ? 'Sentimiento' : 'Sentiment'}
+            className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-md px-2 py-1 text-[11px] text-[#14213D] focus:outline-none cursor-pointer"
+          >
+            <option value="all">{language === 'es' ? 'Todas las clasificaciones' : 'All classifications'}</option>
+            <option value="interested">{t('unibox.filterInterested')}</option>
+            <option value="meeting-booked">{t('unibox.filterMeeting')}</option>
+            <option value="not-interested">{t('unibox.filterNotInterested')}</option>
+            <option value="out-of-office">{t('unibox.filterOoo')}</option>
+            <option value="wrong-person">{t('unibox.filterWrongPerson')}</option>
+          </select>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-[#DCE3DF]">
+        {/* Thread Cards List */}
+        <div className="flex-1 overflow-y-auto divide-y divide-[#D6E2DC]">
           {filteredThreads.length === 0 ? (
-            <div className="p-6 text-center text-xs text-[#5C6F68]">
+            <div className="p-6 text-center text-xs text-[#475D54]">
               {isSyncingImap
                 ? language === 'es'
-                  ? 'Buscando respuestas y rebotes en Gmail...'
-                  : 'Checking Gmail for replies and bounces...'
+                  ? 'Consultando respuestas y rebotes IMAP...'
+                  : 'Checking IMAP for replies and bounces...'
                 : t('unibox.noThreads')}
             </div>
           ) : (
             filteredThreads.map((thread) => {
-              const isSelected = thread.id === selectedThread?.id;
-              const isBounce = thread.id.startsWith('bounce-');
+              const isSelected = thread.id === activeThread?.id;
+              const isBounce = isBounceThread(thread);
               const sentimentBadge = getSentimentBadge(thread.sentiment, isBounce);
               return (
                 <div
                   key={thread.id}
                   onClick={() => {
                     setSelectedThreadId(thread.id);
-                    if (!isReadOnly) {
-                      setThreads((prev) =>
-                        prev.map((th) => (th.id === thread.id ? { ...th, unread: false } : th))
-                      );
+                    if (!isReadOnly && thread.unread) {
+                      void persistThreadPatch(thread.id, { unread: false });
                     }
                   }}
-                  className={`p-4 cursor-pointer transition space-y-1.5 ${
+                  className={`p-3.5 cursor-pointer transition space-y-1.5 ${
                     isSelected
-                      ? 'bg-[#D5ECD4]/55 border-l-4 border-[#14213D]'
-                      : 'bg-white hover:bg-[#EEF3F0]'
+                      ? 'bg-[#E6F6EE]/65 border-l-4 border-[#0D9E59]'
+                      : 'bg-white hover:bg-[#F5F8F6]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-xs text-[#14213D] truncate max-w-[170px]">
+                    <span className="font-semibold text-xs text-[#14213D] truncate max-w-[190px]">
                       {thread.leadName}
                     </span>
-                    <span className="text-[10px] text-[#5C6F68] font-mono tabular-nums shrink-0">
+                    <span className="text-[10px] text-[#475D54] font-mono tabular-nums shrink-0">
                       {new Date(thread.lastActivityAt).toLocaleTimeString([], {
                         hour: '2-digit',
                         minute: '2-digit'
@@ -693,23 +821,21 @@ function UniboxViewContent({
                     </span>
                   </div>
 
-                  <div className="text-[11px] text-[#5C6F68] truncate">{thread.companyName}</div>
+                  <div className="text-[11px] text-[#475D54] truncate">
+                    {thread.companyName || thread.leadEmail}
+                  </div>
 
                   <p className="text-[11px] text-[#14213D]/80 line-clamp-2 leading-relaxed">
                     {thread.lastMessageSnippet}
                   </p>
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span
-                      className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-lg border ${sentimentBadge.color}`}
-                    >
+                  <div className="flex items-center justify-between pt-0.5">
+                    <Badge variant={sentimentBadge.variant}>
                       {sentimentBadge.isAlert && <AlertTriangle className="w-3 h-3 shrink-0" />}
                       <span>{sentimentBadge.label}</span>
-                    </span>
+                    </Badge>
 
-                    {thread.unread && (
-                      <span className="w-2 h-2 rounded-full bg-[#14213D]" />
-                    )}
+                    {thread.unread && <span className="w-2 h-2 rounded-full bg-[#0D9E59]" />}
                   </div>
                 </div>
               );
@@ -718,230 +844,324 @@ function UniboxViewContent({
         </div>
       </div>
 
-      {/* COLUMN 3: Conversation Thread */}
-      {selectedThread ? (
-        <div className="flex-1 flex min-w-0 overflow-hidden">
-          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            <div className="h-14 px-6 border-b border-[#DCE3DF] flex items-center justify-between bg-white shrink-0">
-              <div className="min-w-0">
-                <h3 className="text-xs font-bold text-[#14213D] flex items-center gap-2 truncate">
-                  <span>{selectedThread.leadName}</span>
-                  <span className="text-[#5C6F68] font-normal font-mono">
-                    ({selectedThread.leadEmail})
-                  </span>
+      {/* PANEL 2 (RIGHT): Thread + Inline Lead Context Bar */}
+      {activeThread ? (
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+          {/* Inline Thread & Lead Context Header */}
+          <div className="px-6 py-3 border-b border-[#D6E2DC] bg-white shrink-0 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-bold text-[#14213D] truncate">
+                  {activeThread.leadName}
                 </h3>
-                <div className="text-[10px] text-[#5C6F68] flex items-center gap-2 mt-0.5">
-                  <span>
-                    {t('unibox.originalMailbox')}{' '}
-                    <span className="text-[#14213D] font-semibold font-mono">
-                      {selectedThread.messages[0]?.recipient}
-                    </span>
-                  </span>
-                </div>
+                <span className="text-xs text-[#475D54] font-mono truncate">
+                  ({activeThread.leadEmail})
+                </span>
+                {(() => {
+                  const badge = getSentimentBadge(
+                    activeThread.sentiment,
+                    isBounceThread(activeThread)
+                  );
+                  return (
+                    <Badge variant={badge.variant}>
+                      {badge.isAlert && <AlertTriangle className="w-3 h-3 shrink-0" />}
+                      <span>{badge.label}</span>
+                    </Badge>
+                  );
+                })()}
+                {selectedThreadUnsubscribed && (
+                  <Badge variant="danger">
+                    <Ban className="w-3 h-3" />
+                    <span>{language === 'es' ? 'Dado de baja' : 'Unsubscribed'}</span>
+                  </Badge>
+                )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                {!isReadOnly && !isBounceThread(activeThread) && (
+                  <>
+                    <select
+                      value={activeThread.sentiment}
+                      onChange={(e) =>
+                        void persistThreadPatch(activeThread.id, {
+                          sentiment: e.target.value as AiSentimentTag,
+                        })
+                      }
+                      aria-label={language === 'es' ? 'Cambiar clasificación' : 'Change sentiment'}
+                      className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1 text-[11px] font-medium text-[#14213D] focus:outline-none cursor-pointer"
+                    >
+                      <option value="interested">{t('unibox.filterInterested')}</option>
+                      <option value="meeting-booked">{t('unibox.filterMeeting')}</option>
+                      <option value="not-interested">{t('unibox.filterNotInterested')}</option>
+                      <option value="out-of-office">{t('unibox.filterOoo')}</option>
+                      <option value="wrong-person">{t('unibox.filterWrongPerson')}</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void persistThreadPatch(activeThread.id, { unread: !activeThread.unread })
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#ECF2EF] text-[#475D54] hover:text-[#14213D] border border-[#D6E2DC] text-[11px] font-semibold transition cursor-pointer"
+                    >
+                      {activeThread.unread
+                        ? language === 'es'
+                          ? 'Marcar leído'
+                          : 'Mark read'
+                        : language === 'es'
+                          ? 'Marcar no leído'
+                          : 'Mark unread'}
+                    </button>
+                  </>
+                )}
+
                 {!isReadOnly && (
                   <button
                     type="button"
-                    disabled={isUnsubscribingThread}
+                    disabled={isUnsubscribingThread || selectedThreadUnsubscribed}
                     onClick={() => void handleUnsubscribeFromThread()}
-                    className="flex items-center gap-1.5 bg-white hover:bg-rose-50 text-[#5C6F68] hover:text-rose-700 border border-[#DCE3DF] hover:border-rose-200 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
+                    className="flex items-center gap-1.5 bg-white hover:bg-rose-50 text-[#475D54] hover:text-rose-700 border border-[#D6E2DC] hover:border-rose-200 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
                     title={language === 'es' ? 'Dar de baja y excluir' : 'Unsubscribe & exclude'}
                   >
                     <Ban className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">
-                      {language === 'es' ? 'Dar de baja' : 'Unsubscribe'}
-                    </span>
+                    <span>{language === 'es' ? 'Dar de baja' : 'Unsubscribe'}</span>
                   </button>
                 )}
 
-                {onPromoteToCrm && !isReadOnly && !selectedThread.id.startsWith('bounce-') && (
+                {onPromoteToCrm && !isReadOnly && !isBounceThread(activeThread) && (
                   <button
                     type="button"
-                    onClick={() => onPromoteToCrm(selectedThread)}
-                    className="flex items-center gap-1.5 bg-[#D5ECD4] hover:bg-[#C3DAC3] text-[#14213D] border border-[#A1B0AB]/50 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0"
+                    onClick={() => onPromoteToCrm(activeThread)}
+                    className="flex items-center gap-1.5 bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 text-[#143326] border border-[#B3E2CA] px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer shrink-0"
                   >
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#14213D]" />
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[#0D9E59]" />
                     <span>{t('unibox.moveToCrm')}</span>
                   </button>
                 )}
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-[#F4F7F5]">
-              {selectedThread.messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`p-4 rounded-xl border space-y-2 text-xs leading-relaxed max-w-2xl shadow-sm ${
-                    selectedThread.id.startsWith('bounce-')
-                      ? 'bg-rose-50 border-rose-200 text-rose-900'
-                      : msg.isIncoming
-                      ? 'bg-white border-[#DCE3DF] mr-auto text-[#14213D]'
-                      : 'bg-[#EEF3F0] border-[#C3DAC3] ml-auto text-[#14213D]'
-                  }`}
+            {/* Inline Context Strip (Company, Sequence, Real Mailbox, Origin Context) */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#475D54]">
+              {activeThread.companyName && (
+                <span className="inline-flex items-center gap-1">
+                  <Building2 className="w-3 h-3 text-[#6E8279]" />
+                  <span className="font-medium text-[#14213D]">{activeThread.companyName}</span>
+                </span>
+              )}
+
+              {selectedThreadCampaignName && (
+                <span>
+                  {language === 'es' ? 'Secuencia:' : 'Sequence:'}{' '}
+                  <span className="font-medium text-[#14213D]">{selectedThreadCampaignName}</span>
+                </span>
+              )}
+
+              <span>
+                {t('unibox.originalMailbox')}{' '}
+                <span className="text-[#14213D] font-semibold font-mono">
+                  {selectedThreadMailbox}
+                </span>
+              </span>
+
+              {selectedThreadLead?.processingContext && (
+                <span
+                  className="inline-flex items-center gap-1.5"
+                  title={selectedThreadLead.processingContext.evidenceNote || undefined}
                 >
-                  <div className="flex items-center justify-between border-b border-[#DCE3DF] pb-2 gap-4">
-                    <span className="font-semibold text-[#14213D]">
-                      {msg.isIncoming ? selectedThread.leadName : profile.name}
+                  {selectedThreadLead.processingContext.countryCode && (
+                    <Badge variant="neutral" mono>
+                      {selectedThreadLead.processingContext.countryCode}
+                    </Badge>
+                  )}
+                  {selectedThreadLead.processingContext.audienceType && (
+                    <Badge variant="neutral">
+                      {selectedThreadLead.processingContext.audienceType === 'business'
+                        ? 'B2B'
+                        : selectedThreadLead.processingContext.audienceType === 'consumer'
+                          ? 'B2C'
+                          : selectedThreadLead.processingContext.audienceType}
+                    </Badge>
+                  )}
+                  {selectedThreadLead.processingContext.source && (
+                    <span className="truncate max-w-[200px]">
+                      {language === 'es' ? 'Origen:' : 'Origin:'}{' '}
+                      <strong className="font-medium text-[#14213D]">
+                        {selectedThreadLead.processingContext.source}
+                      </strong>
                     </span>
-                    <span className="text-[10px] text-[#5C6F68] font-mono tabular-nums">
-                      {new Date(msg.timestamp).toLocaleString([], {
-                        dateStyle: 'short',
-                        timeStyle: 'short'
-                      })}
-                    </span>
-                  </div>
-
-                  <div className="text-[11px] font-semibold text-[#5C6F68]">
-                    Subject: {msg.subject}
-                  </div>
-
-                  <p className="whitespace-pre-wrap text-[#14213D]/90">{msg.body}</p>
-                </div>
-              ))}
+                  )}
+                </span>
+              )}
             </div>
+          </div>
 
-            {!selectedThread.id.startsWith('bounce-') && (
-              <div className="p-4 border-t border-[#DCE3DF] bg-white space-y-2.5 shrink-0">
-                {isReadOnly && (
-                  <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
-                    <Eye className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                    <span>
-                      {language === 'es'
-                        ? 'Modo Solo Lectura: tu agencia gestiona las respuestas activas.'
-                        : 'Read-Only Mode: active replies are managed by your agency.'}
-                    </span>
-                  </div>
-                )}
+          {/* Messages List */}
+          <div className="flex-1 overflow-y-auto p-6 space-y-4">
+            {activeThread.messages.map((msg) => (
+              <div
+                key={msg.id}
+                className={`p-4 rounded-xl border space-y-2 text-xs leading-relaxed max-w-3xl ${
+                  isBounceThread(activeThread)
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : msg.isIncoming
+                      ? 'bg-white border-[#D6E2DC] mr-auto text-[#14213D]'
+                      : 'bg-[#ECF2EF] border-[#B3E2CA] ml-auto text-[#14213D]'
+                }`}
+              >
+                <div className="flex items-center justify-between border-b border-[#D6E2DC] pb-2 gap-4">
+                  <span className="font-semibold text-[#14213D]">
+                    {msg.isIncoming ? activeThread.leadName : msg.sender || profile.name}
+                  </span>
+                  <span className="text-[10px] text-[#475D54] font-mono tabular-nums">
+                    {new Date(msg.timestamp).toLocaleString([], {
+                      dateStyle: 'short',
+                      timeStyle: 'short'
+                    })}
+                  </span>
+                </div>
 
-                <textarea
-                  rows={3}
-                  disabled={isReadOnly}
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  placeholder={t('unibox.replyBoxPlaceholder')}
-                  className="w-full bg-[#F4F7F5] border border-[#DCE3DF] rounded-lg p-3 text-xs text-[#14213D] placeholder-[#5C6F68]/60 focus:outline-none focus:border-[#14213D] disabled:opacity-50 disabled:cursor-not-allowed transition"
-                />
+                <div className="text-[11px] font-semibold text-[#475D54]">
+                  {language === 'es' ? 'Asunto:' : 'Subject:'} {msg.subject}
+                </div>
 
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <div className="flex items-center gap-3">
-                    <span className="text-[10px] text-[#5C6F68]">
-                      {language === 'es'
-                        ? 'Las respuestas se envían desde la cuenta remitente original.'
-                        : 'Replies are dispatched from original mailbox.'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleSuggestAiReply}
-                      disabled={isReadOnly || isGeneratingSuggestion}
-                      className="flex items-center gap-1.5 text-[11px] font-semibold text-[#14213D] bg-[#D5ECD4] hover:bg-[#C3DAC3] disabled:opacity-40 disabled:cursor-not-allowed border border-[#A1B0AB]/50 px-2.5 py-1.5 rounded-lg transition cursor-pointer"
-                    >
-                      <Sparkles
-                        className={`w-3 h-3 text-[#14213D] ${isGeneratingSuggestion ? 'animate-spin' : ''}`}
-                      />
-                      <span>
-                        {isGeneratingSuggestion
-                          ? language === 'es'
-                            ? 'Generando...'
-                            : 'Generating...'
-                          : language === 'es'
-                          ? 'Sugerir Respuesta IA'
-                          : 'Suggest AI Reply'}
-                      </span>
-                    </button>
-                  </div>
+                <p className="whitespace-pre-wrap text-[#14213D]/90">{msg.body}</p>
+              </div>
+            ))}
+          </div>
 
+          {/* Reply Composer */}
+          {!isBounceThread(activeThread) && (
+            <div className="p-4 border-t border-[#D6E2DC] bg-white space-y-2.5 shrink-0">
+              {isReadOnly && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+                  <Eye className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                  <span>
+                    {language === 'es'
+                      ? 'Modo Solo Lectura: tu agencia gestiona las respuestas activas.'
+                      : 'Read-Only Mode: active replies are managed by your agency.'}
+                  </span>
+                </div>
+              )}
+
+              {selectedThreadUnsubscribed && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-700">
+                  <Ban className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {language === 'es'
+                      ? 'Este contacto fue dado de baja; no se permiten respuestas desde la consola.'
+                      : 'This contact is unsubscribed; outbound replies are disabled.'}
+                  </span>
+                </div>
+              )}
+
+              <textarea
+                rows={3}
+                disabled={isReadOnly || selectedThreadUnsubscribed}
+                value={replyText}
+                onChange={(e) => setReplyText(e.target.value)}
+                placeholder={t('unibox.replyBoxPlaceholder')}
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg p-3 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none focus:border-[#0D9E59] disabled:opacity-50 disabled:cursor-not-allowed transition"
+              />
+
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[10px] text-[#475D54]">
+                    {language === 'es'
+                      ? `Envío vía casilla ${selectedThreadMailbox}`
+                      : `Dispatched from mailbox ${selectedThreadMailbox}`}
+                  </span>
+                  <select
+                    value=""
+                    disabled={isReadOnly || selectedThreadUnsubscribed}
+                    onChange={(e) => applyQuickTemplate(e.target.value)}
+                    aria-label={language === 'es' ? 'Plantillas rápidas' : 'Quick templates'}
+                    className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-[11px] text-[#14213D] focus:outline-none disabled:opacity-40 cursor-pointer"
+                  >
+                    <option value="">
+                      {language === 'es' ? 'Plantilla rápida...' : 'Quick template...'}
+                    </option>
+                    <option value="call">
+                      {language === 'es' ? 'Proponer llamada 15 min' : 'Propose 15-min call'}
+                    </option>
+                    <option value="info">
+                      {language === 'es' ? 'Enviar resumen breve' : 'Send brief overview'}
+                    </option>
+                    <option value="referral">
+                      {language === 'es' ? 'Pedir contacto indicado' : 'Ask for right contact'}
+                    </option>
+                  </select>
                   <button
                     type="button"
-                    onClick={handleSendReply}
-                    disabled={isReadOnly || isSendingReply || !replyText.trim()}
-                    className="bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold px-4 py-2 rounded-lg transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                    onClick={handleSuggestAiReply}
+                    disabled={isReadOnly || selectedThreadUnsubscribed || isGeneratingSuggestion}
+                    className="flex items-center gap-1.5 text-[11px] font-semibold text-[#143326] bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 disabled:opacity-40 disabled:cursor-not-allowed border border-[#B3E2CA] px-2.5 py-1.5 rounded-lg transition cursor-pointer"
                   >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{t('unibox.sendReply')}</span>
+                    <Sparkles
+                      className={`w-3 h-3 text-[#0D9E59] ${isGeneratingSuggestion ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {isGeneratingSuggestion
+                        ? language === 'es'
+                          ? 'Generando...'
+                          : 'Generating...'
+                        : language === 'es'
+                          ? 'Sugerir Respuesta IA'
+                          : 'Suggest AI Reply'}
+                    </span>
                   </button>
                 </div>
-              </div>
-            )}
-          </div>
 
-          {/* Right Context Panel */}
-          <div className="hidden xl:block w-64 bg-white border-l border-[#DCE3DF] p-5 space-y-4 shrink-0 text-xs">
-            <div className="flex items-center gap-2 border-b border-[#DCE3DF] pb-3">
-              <User className="w-4 h-4 text-[#14213D]" />
-              <h4 className="font-bold text-[#14213D] uppercase tracking-wider text-[11px]">
-                {t('unibox.leadProfileTitle')}
-              </h4>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <span className="text-[10px] text-[#5C6F68] uppercase">
-                  {t('unibox.leadCompany')}
-                </span>
-                <div className="font-semibold text-[#14213D] flex items-center gap-1.5 mt-0.5">
-                  <Building2 className="w-3.5 h-3.5 text-[#5C6F68]" />
-                  {selectedThread.companyName}
-                </div>
-              </div>
-
-              <div>
-                <span className="text-[10px] text-[#5C6F68] uppercase">
-                  {t('unibox.markedAsSentiment')}
-                </span>
-                <div className="mt-1">
-                  {(() => {
-                    const badge = getSentimentBadge(
-                      selectedThread.sentiment,
-                      selectedThread.id.startsWith('bounce-')
-                    );
-                    return (
-                      <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-lg border ${badge.color}`}
-                      >
-                        {badge.isAlert && <AlertTriangle className="w-3 h-3 shrink-0" />}
-                        <span>{badge.label}</span>
-                      </span>
-                    );
-                  })()}
-                </div>
+                <button
+                  type="button"
+                  onClick={handleSendReply}
+                  disabled={
+                    isReadOnly ||
+                    selectedThreadUnsubscribed ||
+                    isSendingReply ||
+                    !replyText.trim()
+                  }
+                  className="bg-[#0D9E59] hover:bg-[#0A844A] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold px-4 py-2 rounded-lg transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{t('unibox.sendReply')}</span>
+                </button>
               </div>
             </div>
-          </div>
+          )}
         </div>
       ) : (
-        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#F4F7F5]">
-          <div className="w-16 h-16 rounded-xl bg-white border border-[#DCE3DF] shadow-sm flex items-center justify-center mb-4 text-[#14213D]">
-            <Inbox className="w-8 h-8" />
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#F5F8F6]">
+          <div className="w-14 h-14 rounded-xl bg-white border border-[#D6E2DC] flex items-center justify-center mb-4 text-[#14213D]">
+            <Inbox className="w-7 h-7" />
           </div>
-          <h3 className="text-base font-bold text-[#14213D] mb-2">
-            {language === 'es' ? 'Bandeja Unibox Sincronizada' : 'Unibox is Synced'}
+          <h3 className="text-base font-bold text-[#14213D] mb-1.5">
+            {language === 'es' ? 'Bandeja sincronizada' : 'Inbox synced'}
           </h3>
-          <p className="text-xs text-[#5C6F68] max-w-md leading-relaxed mb-4">
+          <p className="text-xs text-[#475D54] max-w-md leading-relaxed mb-4">
             {language === 'es'
-              ? 'Aquí aparecerán automáticamente las respuestas que tus leads envíen a tu correo y los avisos de rebote (Mailer-Daemon) leídos directamente desde tu Gmail vía IMAP.'
-              : 'All replies from your leads and bounce notifications (Mailer-Daemon) read from your Gmail via IMAP appear here.'}
+              ? 'Aquí aparecen las respuestas de tus contactos y los avisos de rebote leídos por IMAP desde tus casillas conectadas.'
+              : 'Replies from your contacts and bounce notifications synced via IMAP from your connected mailboxes appear here.'}
           </p>
           <button
             type="button"
             onClick={handleSyncInbox}
             disabled={isSyncingImap}
-            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white text-xs font-semibold px-4 py-2.5 rounded-lg transition cursor-pointer shadow-sm"
+            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer"
           >
             <RefreshCw className={`w-4 h-4 ${isSyncingImap ? 'animate-spin' : ''}`} />
             <span>
               {isSyncingImap
                 ? language === 'es'
-                  ? 'Consultando bandeja de Gmail...'
-                  : 'Checking Gmail inbox...'
+                  ? 'Consultando IMAP...'
+                  : 'Checking IMAP...'
                 : isReadOnly
-                ? language === 'es'
-                  ? 'Actualizar Bandeja'
-                  : 'Refresh Inbox'
-                : language === 'es'
-                ? 'Sincronizar Respuestas y Rebotes Ahora'
-                : 'Sync Replies & Bounces Now'}
+                  ? language === 'es'
+                    ? 'Actualizar Bandeja'
+                    : 'Refresh Inbox'
+                  : language === 'es'
+                    ? 'Sincronizar Respuestas y Rebotes'
+                    : 'Sync Replies & Bounces'}
             </span>
           </button>
         </div>

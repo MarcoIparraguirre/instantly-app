@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { v4 as uuidv4 } from 'uuid';
-import { Lead } from '@/types';
+import { BlocklistItem, Lead } from '@/types';
 import { checkLeadQuota } from '@/core/services/WorkspaceQuotaService';
-import { buildBlocklistMatcher, normalizeEmail } from '@/core/security/suppression';
+import {
+  buildBlocklistMatcher,
+  markLeadUnsubscribed,
+  normalizeEmail
+} from '@/core/security/suppression';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -187,14 +191,28 @@ export async function PUT(req: NextRequest) {
     if (body.action === 'update_lead' && body.lead) {
       const existing =
         typeof container.leadRepo.getLeadById === 'function'
-          ? await container.leadRepo.getLeadById(body.lead.id)
+          ? await Promise.resolve(container.leadRepo.getLeadById(body.lead.id))
           : undefined;
 
       const leadWorkspaceId =
-        body.lead.workspaceId || workspaceId || body.workspaceId || existing?.workspaceId;
+        body.lead.workspaceId || workspaceId || body.workspaceId || existing?.workspaceId || 'ws-primary';
+      const mergedCustomVariables =
+        body.lead.customVariables !== undefined
+          ? body.lead.customVariables
+          : existing?.customVariables;
+      const mergedProcessingContext =
+        body.lead.processingContext !== undefined
+          ? (existing?.processingContext && body.replaceProcessingContext !== true
+              ? { ...existing.processingContext, ...body.lead.processingContext }
+              : body.lead.processingContext)
+          : existing?.processingContext;
+
       const updatedLead: Lead = {
+        ...(existing || {}),
         ...body.lead,
-        workspaceId: leadWorkspaceId || 'ws-primary'
+        workspaceId: leadWorkspaceId,
+        ...(mergedCustomVariables !== undefined ? { customVariables: mergedCustomVariables } : {}),
+        ...(mergedProcessingContext !== undefined ? { processingContext: mergedProcessingContext } : {})
       };
 
       // Prevent silent reactivation or email-swap evasion for unsubscribed/suppressed contacts
@@ -237,21 +255,120 @@ export async function PUT(req: NextRequest) {
         );
       }
 
-      if (
-        updatedLead.status === 'unsubscribed' &&
-        typeof container.blocklistRepo?.isBlocked === 'function' &&
-        !(await container.blocklistRepo.isBlocked(updatedLead.email))
-      ) {
-        await container.blocklistRepo.addToBlocklist({
-          workspaceId: updatedLead.workspaceId,
-          type: 'email',
-          value: updatedLead.email,
-          reason: 'unsubscribed'
-        });
+      if (updatedLead.status === 'unsubscribed') {
+        if (
+          typeof container.blocklistRepo?.isBlocked === 'function' &&
+          !(await container.blocklistRepo.isBlocked(updatedLead.email))
+        ) {
+          await container.blocklistRepo.addToBlocklist({
+            workspaceId: updatedLead.workspaceId,
+            type: 'email',
+            value: updatedLead.email,
+            reason: 'unsubscribed'
+          });
+        }
+
+        const finalPrimary = markLeadUnsubscribed(updatedLead);
+        await Promise.resolve(container.leadRepo.updateLead(finalPrimary));
+
+        // Propagate opt-out to sibling leads in the same workspace
+        if (typeof container.leadRepo.getLeads === 'function') {
+          const normTarget = normalizeEmail(finalPrimary.email || '');
+          const wsLeads = await Promise.resolve(
+            container.leadRepo.getLeads(undefined, leadWorkspaceId)
+          );
+          for (const sibling of wsLeads) {
+            if (
+              sibling.id !== finalPrimary.id &&
+              sibling.status !== 'unsubscribed' &&
+              normalizeEmail(sibling.email || '') === normTarget
+            ) {
+              await Promise.resolve(container.leadRepo.updateLead(markLeadUnsubscribed(sibling)));
+            }
+          }
+        }
+
+        return NextResponse.json({ success: true, lead: finalPrimary });
       }
 
-      await container.leadRepo.updateLead(updatedLead);
+      await Promise.resolve(container.leadRepo.updateLead(updatedLead));
       return NextResponse.json({ success: true, lead: updatedLead });
+    }
+
+    if (body.action === 'bulk_unsubscribe') {
+      const wsId =
+        (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
+        workspaceId ||
+        req.headers.get('x-workspace-id')?.trim() ||
+        'ws-primary';
+      const leadIdsSet = new Set<string>(
+        Array.isArray(body.leadIds)
+          ? body.leadIds.map((id: unknown) => String(id || '').trim()).filter(Boolean)
+          : []
+      );
+      const targetEmails = new Set<string>(
+        Array.isArray(body.emails)
+          ? body.emails.map((e: unknown) => normalizeEmail(String(e || ''))).filter(Boolean)
+          : []
+      );
+      const reason: BlocklistItem['reason'] =
+        body.reason === 'bounced' || body.reason === 'spam_complaint' || body.reason === 'manual'
+          ? body.reason
+          : 'unsubscribed';
+
+      const wsLeads = await Promise.resolve(container.leadRepo.getLeads(undefined, wsId));
+      for (const lead of wsLeads) {
+        if (leadIdsSet.has(lead.id) && lead.email) {
+          targetEmails.add(normalizeEmail(lead.email));
+        }
+      }
+
+      if (targetEmails.size === 0) {
+        return NextResponse.json(
+          { error: 'leadIds or emails required for bulk_unsubscribe' },
+          { status: 400 }
+        );
+      }
+
+      let blocklistAddedCount = 0;
+      if (typeof container.blocklistRepo?.addToBlocklist === 'function') {
+        for (const email of targetEmails) {
+          const alreadyBlocked =
+            typeof container.blocklistRepo.isBlocked === 'function'
+              ? await container.blocklistRepo.isBlocked(email)
+              : false;
+          if (!alreadyBlocked) {
+            await container.blocklistRepo.addToBlocklist({
+              workspaceId: wsId,
+              type: 'email',
+              value: email,
+              reason
+            });
+            blocklistAddedCount++;
+          }
+        }
+      }
+
+      const toUnsubscribe = wsLeads
+        .filter((l) => l.status !== 'unsubscribed' && targetEmails.has(normalizeEmail(l.email || '')))
+        .map(markLeadUnsubscribed);
+
+      if (toUnsubscribe.length > 0) {
+        if (typeof container.leadRepo.addLeads === 'function') {
+          await Promise.resolve(container.leadRepo.addLeads(toUnsubscribe));
+        } else {
+          for (const item of toUnsubscribe) {
+            await Promise.resolve(container.leadRepo.updateLead(item));
+          }
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        unsubscribedCount: toUnsubscribe.length,
+        blocklistAddedCount,
+        emails: Array.from(targetEmails)
+      });
     }
 
     return NextResponse.json({ error: 'Unsupported action' }, { status: 400 });

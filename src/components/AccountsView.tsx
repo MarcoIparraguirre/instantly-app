@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Mail,
   Plus,
   ShieldCheck,
   Server,
@@ -16,12 +15,18 @@ import {
   RefreshCw,
   Zap,
   Lightbulb,
-  ArrowRight
+  ArrowRight,
+  Pause,
+  Play
 } from 'lucide-react';
 import { SenderAccount } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { MetricStrip } from '@/components/ui/MetricStrip';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 
 export default function AccountsView() {
   const { currentWorkspace } = useAuth();
@@ -39,6 +44,13 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAuditingDns, setIsAuditingDns] = useState(false);
+  const [isSavingLimit, setIsSavingLimit] = useState(false);
+  const [isVerifyingSmtp, setIsVerifyingSmtp] = useState(false);
+  const [smtpVerifyFeedback, setSmtpVerifyFeedback] = useState<{
+    accountId: string;
+    ok: boolean;
+    text: string;
+  } | null>(null);
   const [isRunningWarmup, setIsRunningWarmup] = useState(false);
   const [warmupMessage, setWarmupMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [isRunningWarmupCron, setIsRunningWarmupCron] = useState(false);
@@ -47,6 +59,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
   );
   const [accountSuccessNotice, setAccountSuccessNotice] = useState<string | null>(null);
   const [addFormError, setAddFormError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'warmup' | 'alert'>('all');
 
   const [oauthProvider, setOauthProvider] = useState<'google' | 'microsoft' | null>(null);
   const [oauthSmtpDefaults, setOauthSmtpDefaults] = useState<{
@@ -120,47 +133,52 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
       const res = await fetch('/api/accounts/dns-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ domain })
+        body: JSON.stringify({ domain, accountId: account.id, workspaceId })
       });
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'DNS audit failed');
+      }
       if (data && data.spf) {
-        const updatedDnsChecks = [
-          {
-            type: 'SPF' as const,
-            valid: data.spf.valid,
-            expected: 'v=spf1 include:... ~all',
-            current: data.spf.record || 'No detectado',
-            description: data.spf.details
-          },
-          {
-            type: 'DKIM' as const,
-            valid: data.dkim.valid,
-            expected: 'selector._domainkey (2048-bit RSA)',
-            current: data.dkim.selector ? `Selector: ${data.dkim.selector}` : 'No detectado',
-            description: data.dkim.details
-          },
-          {
-            type: 'DMARC' as const,
-            valid: data.dmarc.valid,
-            expected: 'v=DMARC1; p=quarantine o reject',
-            current: data.dmarc.record || 'No detectado',
-            description: data.dmarc.details
-          },
-          {
-            type: 'MX' as const,
-            valid: data.mx.valid,
-            expected: 'Servidores MX activos',
-            current: data.mx.records?.join(', ') || 'Sin MX',
-            description: data.mx.details
-          },
-          {
-            type: 'CTD' as const,
-            valid: data.ctd.valid,
-            expected: 'track.tudominio.com CNAME',
-            current: data.ctd.valid ? 'Activo' : 'Inactivo',
-            description: data.ctd.details
-          }
-        ];
+        const updatedDnsChecks = Array.isArray(data.dnsChecks) && data.dnsChecks.length > 0
+          ? data.dnsChecks
+          : [
+              {
+                type: 'SPF' as const,
+                valid: data.spf.valid,
+                expected: 'v=spf1 include:... ~all',
+                current: data.spf.record || 'No detectado',
+                description: data.spf.details
+              },
+              {
+                type: 'DKIM' as const,
+                valid: data.dkim.valid,
+                expected: 'selector._domainkey (2048-bit RSA)',
+                current: data.dkim.selector ? `Selector: ${data.dkim.selector}` : 'No detectado',
+                description: data.dkim.details
+              },
+              {
+                type: 'DMARC' as const,
+                valid: data.dmarc.valid,
+                expected: 'v=DMARC1; p=quarantine o reject',
+                current: data.dmarc.record || 'No detectado',
+                description: data.dmarc.details
+              },
+              {
+                type: 'MX' as const,
+                valid: data.mx.valid,
+                expected: 'Servidores MX activos',
+                current: data.mx.records?.join(', ') || 'Sin MX',
+                description: data.mx.details
+              },
+              {
+                type: 'CTD' as const,
+                valid: data.ctd.valid,
+                expected: 'track.tudominio.com CNAME',
+                current: data.ctd.valid ? 'Activo' : 'Inactivo',
+                description: data.ctd.details
+              }
+            ];
 
         const updatedAccount = {
           ...account,
@@ -179,6 +197,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
       console.error('DNS audit error:', err);
       showToast({
         title: language === 'es' ? 'Error al auditar DNS' : 'DNS audit failed',
+        description: err instanceof Error ? err.message : undefined,
         variant: 'error'
       });
     } finally {
@@ -424,24 +443,215 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
     }
   }, [selectedAccount, showAddModal]);
 
-  const toggleWarmup = (accountId: string, e: React.MouseEvent) => {
+  const toggleWarmup = async (accountId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const target = accounts.find((a) => a.id === accountId);
-    const nextEnabled = !target?.warmupEnabled;
+    if (!target) return;
+    const prevEnabled = Boolean(target.warmupEnabled);
+    const nextEnabled = !prevEnabled;
+
     setAccounts((prev) =>
       prev.map((a) => (a.id === accountId ? { ...a, warmupEnabled: nextEnabled } : a))
     );
-    showToast({
-      title: nextEnabled
-        ? language === 'es'
-          ? 'Warmup activado'
-          : 'Warmup enabled'
-        : language === 'es'
-        ? 'Warmup pausado'
-        : 'Warmup paused',
-      description: target?.email,
-      variant: 'info'
+    if (selectedAccount?.id === accountId) {
+      setSelectedAccount({ ...selectedAccount, warmupEnabled: nextEnabled });
+    }
+
+    try {
+      const res = await fetch(`/api/accounts?workspaceId=${encodeURIComponent(workspaceId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: accountId, workspaceId, warmupEnabled: nextEnabled })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Failed to update warmup');
+
+      setAccounts((prev) => prev.map((a) => (a.id === accountId ? data : a)));
+      if (selectedAccount?.id === accountId) {
+        setSelectedAccount(data);
+      }
+      showToast({
+        title: nextEnabled
+          ? language === 'es'
+            ? 'Warmup activado'
+            : 'Warmup enabled'
+          : language === 'es'
+            ? 'Warmup pausado'
+            : 'Warmup paused',
+        description: target.email,
+        variant: 'info'
+      });
+    } catch (err) {
+      setAccounts((prev) =>
+        prev.map((a) => (a.id === accountId ? { ...a, warmupEnabled: prevEnabled } : a))
+      );
+      if (selectedAccount?.id === accountId) {
+        setSelectedAccount({ ...selectedAccount, warmupEnabled: prevEnabled });
+      }
+      showToast({
+        title: language === 'es' ? 'No se pudo actualizar Warmup' : 'Failed to update Warmup',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error'
+      });
+    }
+  };
+
+  const handleTogglePauseAccount = async (acc: SenderAccount, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const currentlyPausedOrError = acc.status === 'paused' || acc.status === 'error' || Boolean(acc.pausedReason);
+    const nextStatus: SenderAccount['status'] = currentlyPausedOrError ? 'active' : 'paused';
+
+    const confirmed = await confirm({
+      title:
+        nextStatus === 'paused'
+          ? language === 'es'
+            ? 'Pausar casilla remitente'
+            : 'Pause sender mailbox'
+          : language === 'es'
+            ? 'Reactivar casilla remitente'
+            : 'Resume sender mailbox',
+      description:
+        nextStatus === 'paused'
+          ? language === 'es'
+            ? `¿Pausar ${acc.email}? No saldrán correos ni seguimientos desde esta casilla hasta reactivarla.`
+            : `Pause ${acc.email}? No sequence emails will be dispatched from this mailbox until resumed.`
+          : language === 'es'
+            ? `¿Reactivar ${acc.email} para volver a rotarla en secuencias activas?`
+            : `Resume ${acc.email} for active sequence rotation?`,
+      confirmLabel:
+        nextStatus === 'paused'
+          ? language === 'es'
+            ? 'Pausar'
+            : 'Pause'
+          : language === 'es'
+            ? 'Reactivar'
+            : 'Resume',
+      cancelLabel: t('common.cancel'),
+      variant: nextStatus === 'paused' ? 'danger' : 'primary',
+      initialFocus: 'cancel'
     });
+    if (!confirmed) return;
+
+    try {
+      const res = await fetch(`/api/accounts?workspaceId=${encodeURIComponent(workspaceId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: acc.id,
+          workspaceId,
+          status: nextStatus,
+          ...(nextStatus === 'active' ? { pausedReason: null } : {})
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Failed to update mailbox status');
+
+      setAccounts((prev) => prev.map((a) => (a.id === acc.id ? data : a)));
+      if (selectedAccount?.id === acc.id) {
+        setSelectedAccount(data);
+      }
+      showToast({
+        title:
+          nextStatus === 'paused'
+            ? language === 'es'
+              ? 'Casilla pausada'
+              : 'Mailbox paused'
+            : language === 'es'
+              ? 'Casilla reactivada'
+              : 'Mailbox resumed',
+        description: acc.email,
+        variant: 'success'
+      });
+    } catch (err) {
+      showToast({
+        title: language === 'es' ? 'Error cambiando estado' : 'Status update failed',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error'
+      });
+    }
+  };
+
+  const handleSaveDailyLimit = async () => {
+    if (!selectedAccount) return;
+    setIsSavingLimit(true);
+    try {
+      const res = await fetch(`/api/accounts?workspaceId=${encodeURIComponent(workspaceId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: selectedAccount.id,
+          workspaceId,
+          dailyLimit: selectedAccount.dailyLimit
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Failed to save daily limit');
+      setAccounts((prev) => prev.map((a) => (a.id === selectedAccount.id ? data : a)));
+      setSelectedAccount(data);
+      showToast({
+        title: language === 'es' ? 'Límite diario guardado' : 'Daily limit saved',
+        description: `${data.email}: ${data.dailyLimit}/día`,
+        variant: 'success'
+      });
+    } catch (err) {
+      showToast({
+        title: language === 'es' ? 'Error al guardar límite' : 'Failed to save limit',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'error'
+      });
+    } finally {
+      setIsSavingLimit(false);
+    }
+  };
+
+  const handleVerifySmtp = async () => {
+    if (!selectedAccount) return;
+    const targetId = selectedAccount.id;
+    setIsVerifyingSmtp(true);
+    setSmtpVerifyFeedback(null);
+    try {
+      const res = await fetch(`/api/accounts/verify-smtp?workspaceId=${encodeURIComponent(workspaceId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountId: targetId, workspaceId })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        const text = data.simulated
+          ? language === 'es'
+            ? 'Modo simulación: credenciales de prueba válidas (sin handshake externo).'
+            : 'Simulation mode: test credentials valid.'
+          : language === 'es'
+            ? `Conexión SMTP verificada en ${data.latencyMs}ms (${data.smtpHost}:${data.smtpPort}).`
+            : `SMTP handshake verified in ${data.latencyMs}ms (${data.smtpHost}:${data.smtpPort}).`;
+        setSmtpVerifyFeedback({ accountId: targetId, ok: true, text });
+        showToast({
+          title: language === 'es' ? 'SMTP operativo' : 'SMTP verified',
+          description: text,
+          variant: 'success'
+        });
+      } else {
+        const text =
+          data?.error ||
+          (language === 'es' ? 'Fallo de autenticación o conexión SMTP' : 'SMTP connection failed');
+        setSmtpVerifyFeedback({ accountId: targetId, ok: false, text });
+        showToast({
+          title: language === 'es' ? 'Error en prueba SMTP' : 'SMTP test failed',
+          description: text,
+          variant: 'error'
+        });
+      }
+    } catch (err) {
+      const text = err instanceof Error ? err.message : 'SMTP verification network error';
+      setSmtpVerifyFeedback({ accountId: targetId, ok: false, text });
+      showToast({
+        title: language === 'es' ? 'Error de red probando SMTP' : 'SMTP network error',
+        description: text,
+        variant: 'error'
+      });
+    } finally {
+      setIsVerifyingSmtp(false);
+    }
   };
 
   const handleAddAccount = async (e: React.FormEvent) => {
@@ -471,9 +681,13 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
           dailyLimit: '50'
         });
         await fetchAccounts(workspaceId);
+        const dnsInfo =
+          typeof data?.healthScore === 'number'
+            ? ` · Score DNS: ${data.healthScore}%`
+            : ` · ${t('accounts.statusUnaudited')}`;
         showToast({
           title: language === 'es' ? 'Casilla SMTP conectada' : 'SMTP mailbox connected',
-          description: savedEmail,
+          description: `${savedEmail}${dnsInfo}`,
           variant: 'success'
         });
       } else {
@@ -509,9 +723,38 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
     if (!confirmed) return;
 
     try {
-      const res = await fetch(`/api/accounts?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      let res = await fetch(
+        `/api/accounts?id=${encodeURIComponent(id)}&workspaceId=${encodeURIComponent(workspaceId)}`,
+        { method: 'DELETE' }
+      );
+      if (res.status === 409) {
+        const conflict = await res.json().catch(() => ({}));
+        const campNames = Array.isArray(conflict?.activeCampaigns)
+          ? conflict.activeCampaigns
+              .map((c: { name?: string }) => c.name)
+              .filter(Boolean)
+              .join(', ')
+          : '';
+        const forceConfirmed = await confirm({
+          title: language === 'es' ? 'Casilla en secuencias activas' : 'Mailbox in active sequences',
+          description:
+            language === 'es'
+              ? `Esta casilla está asignada a secuencias activas${campNames ? ` (${campNames})` : ''}. ¿Confirmás desvincularla igual?`
+              : `This mailbox is assigned to active sequences${campNames ? ` (${campNames})` : ''}. Disconnect anyway?`,
+          confirmLabel: language === 'es' ? 'Desvincular igual' : 'Disconnect anyway',
+          cancelLabel: t('common.cancel'),
+          variant: 'danger',
+          initialFocus: 'cancel'
+        });
+        if (!forceConfirmed) return;
+        res = await fetch(
+          `/api/accounts?id=${encodeURIComponent(id)}&workspaceId=${encodeURIComponent(workspaceId)}&force=true`,
+          { method: 'DELETE' }
+        );
+      }
       if (!res.ok) {
-        throw new Error('Failed to delete account');
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error || 'Failed to delete account');
       }
       await fetchAccounts(workspaceId);
       if (selectedAccount?.id === id) setSelectedAccount(null);
@@ -524,6 +767,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
       console.error(err);
       showToast({
         title: language === 'es' ? 'Error al desvincular casilla' : 'Failed to disconnect mailbox',
+        description: err instanceof Error ? err.message : undefined,
         variant: 'error'
       });
     }
@@ -532,50 +776,69 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
   const totalAccounts = accounts.length;
   const totalSentToday = accounts.reduce((sum, a) => sum + (a.sentToday || 0), 0);
   const totalDailyLimit = accounts.reduce((sum, a) => sum + (a.dailyLimit || 0), 0);
+  const activeAccountsCount = accounts.filter(
+    (a) => (a.status === 'active' || !a.status) && !a.pausedReason
+  ).length;
   const warmupActiveCount = accounts.filter((a) => a.warmupEnabled).length;
+  const alertAccountsCount = accounts.filter(
+    (a) => a.status === 'error' || a.status === 'paused' || Boolean(a.pausedReason)
+  ).length;
+  const auditedScores = accounts
+    .map((a) => a.healthScore)
+    .filter((s): s is number => typeof s === 'number' && Number.isFinite(s));
   const avgHealthScore =
-    accounts.length > 0
-      ? Math.round(accounts.reduce((sum, a) => sum + (a.healthScore ?? 95), 0) / accounts.length)
-      : 0;
+    auditedScores.length > 0
+      ? Math.round(auditedScores.reduce((sum, s) => sum + s, 0) / auditedScores.length)
+      : null;
+
+  const filteredAccounts = accounts.filter((acc) => {
+    const hasAlert = acc.status === 'error' || acc.status === 'paused' || Boolean(acc.pausedReason);
+    if (statusFilter === 'active') return (acc.status === 'active' || !acc.status) && !acc.pausedReason;
+    if (statusFilter === 'warmup') return Boolean(acc.warmupEnabled);
+    if (statusFilter === 'alert') return hasAlert;
+    return true;
+  });
+
+  const getAccountStatusInfo = (acc: SenderAccount) => {
+    const isPaused = acc.status === 'paused';
+    const isError = acc.status === 'error' || (!isPaused && Boolean(acc.pausedReason));
+    if (isError) {
+      return {
+        variant: 'danger' as const,
+        dot: 'bg-rose-600',
+        label: t('accounts.statusError'),
+      };
+    }
+    if (isPaused) {
+      return {
+        variant: 'warning' as const,
+        dot: 'bg-amber-500',
+        label: t('accounts.statusPaused'),
+      };
+    }
+    if (acc.status === 'warmup') {
+      return {
+        variant: 'success' as const,
+        dot: 'bg-[#0D9E59]',
+        label: t('accounts.statusWarmup'),
+      };
+    }
+    return {
+      variant: 'success' as const,
+      dot: 'bg-[#0D9E59]',
+      label: t('accounts.statusActive'),
+    };
+  };
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden bg-[#F4F7F5] text-[#14213D] relative">
-      {/* Header */}
-      <div className="h-16 px-8 border-b border-[#DCE3DF] flex items-center justify-between bg-white shrink-0">
-        <div>
-          <h1 className="text-base font-bold text-[#14213D] flex items-center gap-2.5">
-            <Mail className="w-5 h-5 text-[#14213D]" />
-            <span>{t('accounts.title')}</span>
-          </h1>
-          <p className="text-xs text-[#5C6F68] mt-0.5">{t('accounts.subtitle')}</p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={triggerAutomatedWarmupCron}
-            disabled={isRunningWarmupCron}
-            className="flex items-center gap-1.5 bg-[#EEF3F0] hover:bg-[#D5ECD4] disabled:opacity-50 text-[#14213D] border border-[#DCE3DF] hover:border-[#C3DAC3] text-xs font-semibold px-3.5 py-2 rounded-lg transition cursor-pointer"
-            title={
-              language === 'es'
-                ? 'Ejecutar y verificar la ronda automática de Warmup (/api/cron/warmup)'
-                : 'Trigger and verify automated Warmup cron (/api/cron/warmup)'
-            }
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRunningWarmupCron ? 'animate-spin' : ''}`} />
-            <span>
-              {isRunningWarmupCron
-                ? language === 'es'
-                  ? 'Ejecutando Warmup...'
-                  : 'Running Warmup...'
-                : language === 'es'
-                ? 'Verificar Warmup Cron'
-                : 'Run Warmup Cron'}
-            </span>
-          </button>
-
-          <button
-            type="button"
+    <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden bg-[#F5F8F6] text-[#14213D] relative">
+      <PageHeader
+        title={t('accounts.title')}
+        subtitle={t('accounts.subtitle')}
+        actions={
+          <Button
+            variant="primary"
+            size="md"
             onClick={() => {
               setSelectedAccount(null);
               setOauthProvider(null);
@@ -583,84 +846,79 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
               setAddFormError(null);
               setShowAddModal(true);
             }}
-            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1E3158] text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer shadow-sm"
           >
             <Plus className="w-4 h-4" />
             <span>{t('accounts.addBtn')}</span>
-          </button>
-        </div>
-      </div>
+          </Button>
+        }
+      />
 
       {/* High-Density Account Table */}
-      <div className="flex-1 min-h-0 p-8 overflow-y-auto space-y-5">
-        {/* Signature 4-Tone KPI Summary Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] rounded-xl p-4 space-y-1.5 shadow-sm">
-            <div className="flex items-center justify-between text-xs text-[#14213D]/80 font-semibold">
-              <span>{language === 'es' ? 'Casillas Conectadas' : 'Connected Mailboxes'}</span>
-              <Mail className="w-4 h-4 text-[#14213D]" />
-            </div>
-            <div className="text-2xl font-extrabold text-[#14213D] font-mono tabular-nums">
-              {totalAccounts}
-            </div>
-            <div className="text-[11px] text-[#5C6F68] font-mono tabular-nums">
-              {accounts.filter((a) => a.status === 'active').length}{' '}
-              {language === 'es' ? 'activas para envío' : 'active for sending'}
-            </div>
-          </div>
-
-          <div className="bg-[#C3DAC3] border border-[#A1B0AB]/50 text-[#14213D] rounded-xl p-4 space-y-1.5 shadow-sm">
-            <div className="flex items-center justify-between text-xs text-[#14213D]/80 font-semibold">
-              <span>{language === 'es' ? 'Capacidad Diaria' : 'Daily Capacity'}</span>
-              <Activity className="w-4 h-4 text-[#14213D]" />
-            </div>
-            <div className="text-2xl font-extrabold text-[#14213D] font-mono tabular-nums">
-              {totalSentToday} <span className="text-sm font-normal text-[#14213D]/75">/ {totalDailyLimit}</span>
-            </div>
-            <div className="text-[11px] text-[#14213D]/80 font-mono tabular-nums">
-              {totalDailyLimit > 0 ? Math.round((totalSentToday / totalDailyLimit) * 100) : 0}%{' '}
-              {language === 'es' ? 'utilización hoy' : 'used today'}
-            </div>
-          </div>
-
-          <div className="bg-[#A1B0AB] border border-[#5C6F68]/30 text-[#14213D] rounded-xl p-4 space-y-1.5 shadow-sm">
-            <div className="flex items-center justify-between text-xs text-[#14213D]/85 font-semibold">
-              <span>{language === 'es' ? 'Warmup P2P Activo' : 'Active Warmup Guard'}</span>
-              <Flame className="w-4 h-4 text-[#14213D]" />
-            </div>
-            <div className="text-2xl font-extrabold text-[#14213D] font-mono tabular-nums">
-              {warmupActiveCount} <span className="text-sm font-normal text-[#14213D]/80">/ {totalAccounts}</span>
-            </div>
-            <div className="text-[11px] text-[#14213D]/80 font-mono tabular-nums">
-              {language === 'es' ? 'Protección de reputación' : 'Domain reputation shield'}
-            </div>
-          </div>
-
-          <div className="bg-[#5C6F68] border border-[#5C6F68] text-white rounded-xl p-4 space-y-1.5 shadow-sm">
-            <div className="flex items-center justify-between text-xs text-white/85 font-semibold">
-              <span>{language === 'es' ? 'Salud DNS Promedio' : 'Avg DNS Health'}</span>
-              <ShieldCheck className="w-4 h-4 text-white" />
-            </div>
-            <div className="text-2xl font-extrabold text-white font-mono tabular-nums">
-              {totalAccounts > 0 ? `${avgHealthScore}%` : '—'}
-            </div>
-            <div className="text-[11px] text-[#D5ECD4] font-mono tabular-nums">
-              {language === 'es' ? 'SPF · DKIM · DMARC · MX' : 'SPF · DKIM · DMARC · MX'}
-            </div>
-          </div>
-        </div>
+      <div className="flex-1 min-h-0 p-6 overflow-y-auto space-y-5">
+        {/* Flat Interactive MetricStrip */}
+        <MetricStrip
+          items={[
+            {
+              id: 'accounts-total',
+              label: language === 'es' ? 'Total Casillas' : 'Total Mailboxes',
+              value: totalAccounts,
+              sublabel: `${totalSentToday} / ${totalDailyLimit} ${
+                language === 'es' ? 'envíos hoy' : 'sent today'
+              }`,
+              active: statusFilter === 'all',
+              onClick: () => setStatusFilter('all'),
+            },
+            {
+              id: 'accounts-active',
+              label: language === 'es' ? 'Activas' : 'Active',
+              value: activeAccountsCount,
+              sublabel:
+                avgHealthScore !== null
+                  ? `${avgHealthScore}% ${language === 'es' ? 'salud DNS prom.' : 'avg DNS health'}`
+                  : t('accounts.statusUnaudited'),
+              tone: activeAccountsCount > 0 ? 'positive' : 'default',
+              active: statusFilter === 'active',
+              onClick: () => setStatusFilter(statusFilter === 'active' ? 'all' : 'active'),
+            },
+            {
+              id: 'accounts-warmup',
+              label: language === 'es' ? 'Warmup Activo' : 'Warmup Active',
+              value: `${warmupActiveCount} / ${totalAccounts}`,
+              sublabel: language === 'es' ? 'Protección de reputación' : 'Reputation guard',
+              tone: warmupActiveCount > 0 ? 'positive' : 'default',
+              active: statusFilter === 'warmup',
+              onClick: () => setStatusFilter(statusFilter === 'warmup' ? 'all' : 'warmup'),
+            },
+            {
+              id: 'accounts-alert',
+              label: language === 'es' ? 'Con Alerta / Pausa' : 'Alerts / Paused',
+              value: alertAccountsCount,
+              sublabel:
+                alertAccountsCount > 0
+                  ? language === 'es'
+                    ? 'Requieren atención'
+                    : 'Needs attention'
+                  : language === 'es'
+                    ? 'Sin incidencias'
+                    : 'No issues',
+              tone: alertAccountsCount > 0 ? 'danger' : 'default',
+              active: statusFilter === 'alert',
+              onClick: () => setStatusFilter(statusFilter === 'alert' ? 'all' : 'alert'),
+            },
+          ]}
+        />
 
         {warmupCronFeedback && (
           <div
             className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-medium ${
               warmupCronFeedback.ok
-                ? 'bg-[#D5ECD4] border-[#C3DAC3] text-[#14213D]'
+                ? 'bg-[#E6F6EE] border-[#B3E2CA] text-[#143326]'
                 : 'bg-amber-50 border-amber-200 text-amber-800'
             }`}
           >
             <div className="flex items-center gap-2">
               {warmupCronFeedback.ok ? (
-                <CheckCircle className="w-4 h-4 shrink-0 text-[#14213D]" />
+                <CheckCircle className="w-4 h-4 shrink-0 text-[#0D9E59]" />
               ) : (
                 <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
               )}
@@ -669,7 +927,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
             <button
               type="button"
               onClick={() => setWarmupCronFeedback(null)}
-              className="text-[#5C6F68] hover:text-[#14213D] transition cursor-pointer"
+              className="text-[#475D54] hover:text-[#14213D] transition cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -677,160 +935,218 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
         )}
 
         {accountSuccessNotice && (
-          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border bg-[#D5ECD4] border-[#C3DAC3] text-[#14213D] text-xs font-medium">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border bg-[#E6F6EE] border-[#B3E2CA] text-[#143326] text-xs font-medium">
             <div className="flex items-center gap-2">
-              <CheckCircle className="w-4 h-4 text-[#14213D] shrink-0" />
+              <CheckCircle className="w-4 h-4 text-[#0D9E59] shrink-0" />
               <span>{accountSuccessNotice}</span>
             </div>
             <button
               type="button"
               onClick={() => setAccountSuccessNotice(null)}
-              className="text-[#5C6F68] hover:text-[#14213D] transition cursor-pointer"
+              className="text-[#475D54] hover:text-[#14213D] transition cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        <div className="bg-white border border-[#DCE3DF] shadow-sm rounded-xl overflow-hidden">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#EEF3F0] text-[#5C6F68] uppercase tracking-wider text-[11px] border-b border-[#DCE3DF]">
-              <tr>
-                <th className="py-3 px-5">{t('accounts.colEmail')}</th>
-                <th className="py-3 px-5">{t('accounts.colProvider')}</th>
-                <th className="py-3 px-5">{t('accounts.colSent')}</th>
-                <th className="py-3 px-5">{t('accounts.colStatus')}</th>
-                <th className="py-3 px-5">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Flame className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Warmup</span>
-                  </span>
-                </th>
-                <th className="py-3 px-5">{t('accounts.colHealth')}</th>
-                <th className="py-3 px-5 text-right">{t('accounts.colActions')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#DCE3DF] text-[#14213D]">
-              {isLoading ? (
+        <div className="bg-white border border-[#D6E2DC] rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-[#ECF2EF] text-[#475D54] uppercase tracking-wider text-[11px] border-b border-[#D6E2DC]">
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-[#5C6F68]">
-                    {t('common.loading')}
-                  </td>
+                  <th className="py-2.5 px-4 font-semibold">{t('accounts.colEmail')}</th>
+                  <th className="py-2.5 px-4 font-semibold">{t('accounts.colProvider')}</th>
+                  <th className="py-2.5 px-4 font-semibold">{t('accounts.colSent')}</th>
+                  <th className="py-2.5 px-4 font-semibold">{t('accounts.colStatus')}</th>
+                  <th className="py-2.5 px-4 font-semibold">Warmup</th>
+                  <th className="py-2.5 px-4 font-semibold">{t('accounts.colHealth')}</th>
+                  <th className="py-2.5 px-4 text-right font-semibold">{t('accounts.colActions')}</th>
                 </tr>
-              ) : accounts.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-[#5C6F68]">
-                    <div className="space-y-2">
-                      <div>
-                        {language === 'es'
-                          ? 'No hay casillas de correo conectadas en este workspace.'
-                          : 'No sender mailboxes connected in this workspace yet.'}
+              </thead>
+              <tbody className="divide-y divide-[#D6E2DC] text-[#14213D]">
+                {isLoading ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 text-center text-[#475D54]">
+                      {t('common.loading')}
+                    </td>
+                  </tr>
+                ) : filteredAccounts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-[#475D54]">
+                      <div className="space-y-2">
+                        <div>
+                          {accounts.length === 0
+                            ? language === 'es'
+                              ? 'No hay casillas de correo conectadas en este workspace.'
+                              : 'No sender mailboxes connected in this workspace yet.'
+                            : language === 'es'
+                              ? 'Ninguna casilla coincide con el filtro activo.'
+                              : 'No mailboxes match the selected filter.'}
+                        </div>
+                        {accounts.length === 0 && (
+                          <Button variant="primary" size="sm" onClick={() => setShowAddModal(true)}>
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{t('accounts.addBtn')}</span>
+                          </Button>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowAddModal(true)}
-                        className="inline-flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1E3158] text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg transition cursor-pointer"
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAccounts.map((acc) => {
+                    const hasAuditedHealth =
+                      typeof acc.healthScore === 'number' && Number.isFinite(acc.healthScore);
+                    const statusInfo = getAccountStatusInfo(acc);
+                    const totalSentCount = acc.totalSent ?? 0;
+                    const bounceCount = acc.bounceCount ?? 0;
+                    const bounceRatePct =
+                      totalSentCount > 0 ? ((bounceCount / totalSentCount) * 100).toFixed(1) : null;
+
+                    return (
+                      <tr
+                        key={acc.id}
+                        onClick={() => {
+                          setShowAddModal(false);
+                          setSelectedAccount(acc);
+                        }}
+                        className="hover:bg-[#F5F8F6] cursor-pointer transition-colors"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{t('accounts.addBtn')}</span>
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                accounts.map((acc) => {
-                  const health = acc.healthScore ?? 95;
-                  return (
-                    <tr
-                      key={acc.id}
-                      onClick={() => {
-                        setShowAddModal(false);
-                        setSelectedAccount(acc);
-                      }}
-                      className="hover:bg-[#F4F7F5] cursor-pointer transition"
-                    >
-                      <td className="py-4 px-5">
-                        <div className="font-semibold text-[#14213D]">{acc.name}</div>
-                        <div className="text-[11px] text-[#5C6F68] font-mono">{acc.email}</div>
-                      </td>
-                      <td className="py-4 px-5">
-                        <span className="text-[10px] font-mono uppercase bg-[#EEF3F0] text-[#14213D] border border-[#DCE3DF] px-2 py-0.5 rounded-lg">
-                          {acc.provider || 'SMTP'}
-                        </span>
-                      </td>
-                      <td className="py-4 px-5 font-mono tabular-nums text-[#5C6F68]">
-                        <span className="text-[#14213D] font-bold">{acc.sentToday}</span> /{' '}
-                        {acc.dailyLimit}
-                      </td>
-                      <td className="py-4 px-5">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[10px] font-semibold uppercase bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                          <span>{acc.status}</span>
-                        </span>
-                      </td>
-                      <td className="py-4 px-5">
-                        <button
-                          type="button"
-                          onClick={(e) => toggleWarmup(acc.id, e)}
-                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
-                            acc.warmupEnabled
-                              ? 'bg-amber-50 text-amber-800 border-amber-200'
-                              : 'bg-[#EEF3F0] text-[#5C6F68] border-[#DCE3DF]'
-                          }`}
-                        >
-                          <Flame
-                            className={`w-3.5 h-3.5 ${
-                              acc.warmupEnabled ? 'text-amber-600' : 'text-[#5C6F68]'
-                            }`}
-                          />
-                          <span>
-                            {acc.warmupEnabled ? t('accounts.warmupActive') : t('accounts.warmupPaused')}
-                          </span>
-                        </button>
-                      </td>
-                      <td className="py-4 px-5">
-                        <div className="flex items-center gap-2">
-                          <div className="w-16 h-1.5 bg-[#EEF3F0] rounded-full overflow-hidden border border-[#DCE3DF]">
-                            <div
-                              className="h-full bg-[#14213D] rounded-full"
-                              style={{ width: `${health}%` }}
-                            />
+                        <td className="py-3.5 px-4 min-w-[200px]">
+                          <div className="font-semibold text-[#14213D]">{acc.name}</div>
+                          <div className="text-[11px] text-[#475D54] font-mono">{acc.email}</div>
+                          {acc.pausedReason && (
+                            <div className="text-[11px] text-rose-700 mt-0.5 truncate max-w-[260px]" title={acc.pausedReason}>
+                              {acc.pausedReason}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <Badge variant="neutral" mono className="uppercase">
+                            {acc.provider || 'SMTP'}
+                          </Badge>
+                        </td>
+                        <td className="py-3.5 px-4 font-mono tabular-nums text-[#475D54] whitespace-nowrap">
+                          <div>
+                            <span className="text-[#14213D] font-bold">{acc.sentToday}</span> /{' '}
+                            {acc.dailyLimit}
                           </div>
-                          <span className="text-[#14213D] font-bold font-mono tabular-nums">
-                            {health}%
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-4 px-5 text-right">
-                        <div className="flex items-center justify-end gap-3">
+                          {bounceRatePct !== null && (
+                            <div className="text-[11px] text-[#6E8279]">
+                              {bounceRatePct}% {language === 'es' ? 'rebote' : 'bounce'}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <Badge
+                            variant={statusInfo.variant}
+                            dotClassName={statusInfo.dot}
+                            title={acc.pausedReason || undefined}
+                          >
+                            {statusInfo.label}
+                          </Badge>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setShowAddModal(false);
-                              setSelectedAccount(acc);
-                            }}
-                            className="inline-flex items-center gap-1 bg-[#D5ECD4] hover:bg-[#C3DAC3] text-[#14213D] border border-[#C3DAC3] px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer"
+                            onClick={(e) => toggleWarmup(acc.id, e)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                              acc.warmupEnabled
+                                ? 'bg-[#E6F6EE] text-[#143326] border-[#B3E2CA] hover:bg-[#B3E2CA]/55'
+                                : 'bg-[#ECF2EF] text-[#475D54] border-[#D6E2DC] hover:bg-[#D6E2DC]'
+                            }`}
                           >
-                            <span>Audit DNS</span>
-                            <ArrowRight className="w-3 h-3" />
+                            <Flame
+                              className={`w-3.5 h-3.5 ${
+                                acc.warmupEnabled ? 'text-[#0D9E59]' : 'text-[#6E8279]'
+                              }`}
+                            />
+                            <span>
+                              {acc.warmupEnabled ? t('accounts.warmupActive') : t('accounts.warmupPaused')}
+                            </span>
+                            {acc.warmupEnabled && typeof acc.warmupRampDay === 'number' && acc.warmupRampDay > 0 && (
+                              <span className="font-mono tabular-nums text-[10px] opacity-80">
+                                · {language === 'es' ? 'Día' : 'D'} {acc.warmupRampDay}
+                              </span>
+                            )}
                           </button>
-                          <button
-                            type="button"
-                            onClick={(e) => handleDeleteAccount(acc.id, e)}
-                            className="p-1 rounded-lg text-[#5C6F68] hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
-                            title={language === 'es' ? 'Eliminar cuenta' : 'Delete mailbox'}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {hasAuditedHealth ? (
+                            <div className="flex items-center gap-2">
+                              <div className="w-16 h-1.5 bg-[#ECF2EF] rounded-full overflow-hidden border border-[#D6E2DC]">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    (acc.healthScore ?? 0) >= 75
+                                      ? 'bg-[#0D9E59]'
+                                      : (acc.healthScore ?? 0) >= 50
+                                        ? 'bg-amber-500'
+                                        : 'bg-rose-600'
+                                  }`}
+                                  style={{ width: `${acc.healthScore}%` }}
+                                />
+                              </div>
+                              <span className="text-[#14213D] font-bold font-mono tabular-nums">
+                                {acc.healthScore}%
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-[#6E8279] font-mono">
+                              {t('accounts.statusUnaudited')}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setShowAddModal(false);
+                                setSelectedAccount(acc);
+                              }}
+                              className="inline-flex items-center gap-1 bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 text-[#143326] border border-[#B3E2CA] px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer"
+                            >
+                              <span>{t('accounts.auditDnsBtn')}</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => void handleTogglePauseAccount(acc, e)}
+                              className="p-1.5 rounded-lg text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF] transition cursor-pointer"
+                              title={
+                                acc.status === 'paused' || acc.status === 'error'
+                                  ? language === 'es'
+                                    ? 'Reactivar casilla'
+                                    : 'Resume mailbox'
+                                  : language === 'es'
+                                    ? 'Pausar casilla'
+                                    : 'Pause mailbox'
+                              }
+                            >
+                              {acc.status === 'paused' || acc.status === 'error' ? (
+                                <Play className="w-3.5 h-3.5 text-[#0D9E59]" />
+                              ) : (
+                                <Pause className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => handleDeleteAccount(acc.id, e)}
+                              className="p-1.5 rounded-lg text-[#475D54] hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
+                              title={language === 'es' ? 'Eliminar cuenta' : 'Delete mailbox'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -839,39 +1155,39 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
         <>
           <div
             onClick={() => setSelectedAccount(null)}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm z-40 transition-opacity"
+            className="fixed inset-0 bg-black/75 z-40 transition-opacity"
             aria-hidden="true"
           />
-          <div className="fixed inset-y-0 right-0 w-[540px] max-w-full bg-white border-l border-[#DCE3DF] shadow-2xl z-50 flex flex-col transition-all text-[#14213D]">
+          <div className="fixed inset-y-0 right-0 w-[540px] max-w-full bg-white border-l border-[#D6E2DC] shadow-md z-50 flex flex-col transition-all text-[#14213D]">
             {/* Drawer Header */}
-            <div className="h-16 px-6 border-b border-[#DCE3DF] flex items-center justify-between bg-[#F4F7F5] shrink-0">
+            <div className="h-16 px-6 border-b border-[#D6E2DC] flex items-center justify-between bg-[#F5F8F6] shrink-0">
               <div>
                 <h2 className="text-sm font-bold text-[#14213D] flex items-center gap-2">
                   <Server className="w-4 h-4 text-[#14213D]" />
                   <span>{selectedAccount.name}</span>
                 </h2>
-                <div className="text-[11px] text-[#5C6F68] font-mono">
+                <div className="text-[11px] text-[#475D54] font-mono">
                   {selectedAccount.email}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedAccount(null)}
-                className="p-1.5 rounded-lg text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0] transition cursor-pointer"
+                className="p-1.5 rounded-lg text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF] transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Drawer Tabs */}
-            <div className="flex border-b border-[#DCE3DF] px-6 gap-6 text-xs font-semibold shrink-0 bg-white">
+            <div className="flex border-b border-[#D6E2DC] px-6 gap-6 text-xs font-semibold shrink-0 bg-white">
               <button
                 type="button"
                 onClick={() => setDrawerTab('dns')}
                 className={`py-3 border-b-2 transition flex items-center gap-1.5 cursor-pointer ${
                   drawerTab === 'dns'
                     ? 'border-[#14213D] text-[#14213D]'
-                    : 'border-transparent text-[#5C6F68] hover:text-[#14213D]'
+                    : 'border-transparent text-[#475D54] hover:text-[#14213D]'
                 }`}
               >
                 <ShieldCheck className="w-4 h-4" />
@@ -883,7 +1199,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                 className={`py-3 border-b-2 transition flex items-center gap-1.5 cursor-pointer ${
                   drawerTab === 'warmup'
                     ? 'border-[#14213D] text-[#14213D]'
-                    : 'border-transparent text-[#5C6F68] hover:text-[#14213D]'
+                    : 'border-transparent text-[#475D54] hover:text-[#14213D]'
                 }`}
               >
                 <Flame className="w-4 h-4" />
@@ -895,7 +1211,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                 className={`py-3 border-b-2 transition flex items-center gap-1.5 cursor-pointer ${
                   drawerTab === 'general'
                     ? 'border-[#14213D] text-[#14213D]'
-                    : 'border-transparent text-[#5C6F68] hover:text-[#14213D]'
+                    : 'border-transparent text-[#475D54] hover:text-[#14213D]'
                 }`}
               >
                 <span>{t('accounts.tabGeneral')}</span>
@@ -903,17 +1219,17 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
             </div>
 
             {/* Drawer Content */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-[#F4F7F5]">
+            <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-[#F5F8F6]">
               {/* Tab: DNS Health Checker */}
               {drawerTab === 'dns' && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs text-[#5C6F68]">{t('accounts.dnsSubtitle')}</p>
+                    <p className="text-xs text-[#475D54]">{t('accounts.dnsSubtitle')}</p>
                     <button
                       type="button"
                       onClick={() => runLiveDnsAudit(selectedAccount)}
                       disabled={isAuditingDns}
-                      className="flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg transition cursor-pointer shrink-0 shadow-sm"
+                      className="flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg transition cursor-pointer shrink-0 shadow-sm"
                     >
                       <Activity className={`w-3.5 h-3.5 ${isAuditingDns ? 'animate-spin' : ''}`} />
                       <span>
@@ -928,91 +1244,101 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                     </button>
                   </div>
 
-                  <div className="space-y-3">
-                    {selectedAccount.dnsChecks?.map((dns, i) => (
-                      <div
-                        key={i}
-                        className={`p-4 rounded-xl border space-y-2 shadow-sm ${
-                          dns.valid
-                            ? 'bg-white border-[#DCE3DF]'
-                            : 'bg-rose-50 border-rose-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-bold text-xs text-[#14213D] bg-[#EEF3F0] border border-[#DCE3DF] px-2 py-0.5 rounded-lg font-mono">
-                              {dns.type}
-                            </span>
-                            <span className="text-xs text-[#14213D] font-medium truncate">
-                              {dns.description}
-                            </span>
+                  {!selectedAccount.dnsChecks || selectedAccount.dnsChecks.length === 0 ? (
+                    <div className="bg-white border border-dashed border-[#D6E2DC] rounded-lg p-6 text-center space-y-1.5">
+                      <p className="text-xs font-semibold text-[#14213D]">
+                        {language === 'es' ? 'Sin registros DNS auditados todavía' : 'No DNS records audited yet'}
+                      </p>
+                      <p className="text-[11px] text-[#475D54]">
+                        {language === 'es'
+                          ? 'Ejecutá una auditoría en vivo para verificar SPF, DKIM, DMARC, MX y CTD del dominio.'
+                          : 'Run a live audit to verify SPF, DKIM, DMARC, MX, and CTD for this domain.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="bg-white border border-[#D6E2DC] rounded-lg divide-y divide-[#D6E2DC]">
+                      {selectedAccount.dnsChecks.map((dns, i) => (
+                        <div
+                          key={i}
+                          className={`p-3.5 space-y-2 ${!dns.valid ? 'bg-rose-50/40' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-bold text-[11px] text-[#14213D] bg-[#ECF2EF] px-2 py-0.5 rounded font-mono">
+                                {dns.type}
+                              </span>
+                              <span className="text-xs text-[#14213D] font-medium truncate">
+                                {dns.description}
+                              </span>
+                            </div>
+                            <Badge variant={dns.valid ? 'success' : 'danger'}>
+                              {dns.valid ? t('accounts.dnsItemStatusOk') : t('accounts.dnsItemStatusWarn')}
+                            </Badge>
                           </div>
-                          {dns.valid ? (
-                            <span className="flex items-center gap-1 text-[10px] text-[#14213D] bg-[#D5ECD4] px-2 py-0.5 rounded-lg border border-[#C3DAC3] font-semibold shrink-0">
-                              <CheckCircle className="w-3.5 h-3.5 text-emerald-700" />{' '}
-                              {t('accounts.dnsItemStatusOk')}
-                            </span>
-                          ) : (
-                            <span className="flex items-center gap-1 text-[10px] text-rose-700 bg-rose-100 px-2 py-0.5 rounded-lg border border-rose-200 font-semibold shrink-0">
-                              <AlertTriangle className="w-3.5 h-3.5" />{' '}
-                              {t('accounts.dnsItemStatusWarn')}
-                            </span>
-                          )}
-                        </div>
 
-                        <div className="bg-[#F4F7F5] border border-[#DCE3DF] p-2.5 rounded-lg font-mono text-[11px] space-y-1">
-                          <div className="text-[#5C6F68]">
-                            {t('accounts.dnsExpected')}{' '}
-                            <span className="text-emerald-700 font-semibold">{dns.expected}</span>
-                          </div>
-                          <div className="text-[#5C6F68]">
-                            {t('accounts.dnsCurrent')}{' '}
-                            <span className={dns.valid ? 'text-[#14213D]' : 'text-rose-700'}>
-                              {dns.current}
-                            </span>
+                          <div className="font-mono text-[11px] space-y-0.5 pl-1">
+                            <div className="text-[#475D54] break-all">
+                              {t('accounts.dnsExpected')}{' '}
+                              <span className="text-[#143326] font-semibold">{dns.expected}</span>
+                            </div>
+                            <div className="text-[#475D54] break-all">
+                              {t('accounts.dnsCurrent')}{' '}
+                              <span className={dns.valid ? 'text-[#14213D]' : 'text-rose-700'}>
+                                {dns.current}
+                              </span>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* Tab: Warmup Performance */}
               {drawerTab === 'warmup' && (
                 <div className="space-y-4">
-                  <div className="bg-white border border-[#DCE3DF] shadow-sm rounded-xl p-4 space-y-3">
-                    <div className="flex items-center justify-between">
+                  <div className="bg-white border border-[#D6E2DC] rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[#14213D]">
                         {t('accounts.warmupStatsTitle')}
                       </span>
-                      <span className="text-xs text-emerald-700 bg-[#D5ECD4] px-2 py-0.5 rounded-lg border border-[#C3DAC3] font-bold font-mono tabular-nums">
-                        {selectedAccount.warmupRescueRate ?? 98}% {t('accounts.warmupRescue')}
-                      </span>
+                      <Badge variant="success" mono>
+                        {typeof selectedAccount.warmupRescueRate === 'number'
+                          ? `${selectedAccount.warmupRescueRate}%`
+                          : '—'}{' '}
+                        {t('accounts.warmupRescue')}
+                      </Badge>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 text-xs">
-                      <div className="bg-[#F4F7F5] p-3 rounded-xl border border-[#DCE3DF]">
-                        <div className="text-[#5C6F68] text-[10px] uppercase font-semibold">
+                    <div className="grid grid-cols-3 gap-2.5 text-xs">
+                      <div className="bg-[#F5F8F6] p-3 rounded-lg border border-[#D6E2DC]">
+                        <div className="text-[#475D54] text-[10px] uppercase font-semibold">
                           {language === 'es' ? 'Enviados Hoy' : 'Sent Today'}
                         </div>
-                        <div className="text-lg font-bold text-[#14213D] font-mono tabular-nums mt-1">
-                          {selectedAccount.warmupToday ?? 0} emails
+                        <div className="text-base font-bold text-[#14213D] font-mono tabular-nums mt-1">
+                          {selectedAccount.warmupToday ?? 0}
                         </div>
                       </div>
-                      <div className="bg-[#F4F7F5] p-3 rounded-xl border border-[#DCE3DF]">
-                        <div className="text-[#5C6F68] text-[10px] uppercase font-semibold">
-                          {language === 'es'
-                            ? 'Total Warmup Intercambiado'
-                            : 'Total Warmup Exchanged'}
+                      <div className="bg-[#F5F8F6] p-3 rounded-lg border border-[#D6E2DC]">
+                        <div className="text-[#475D54] text-[10px] uppercase font-semibold">
+                          {language === 'es' ? 'Total Warmup' : 'Warmup Total'}
                         </div>
-                        <div className="text-lg font-bold text-amber-700 font-mono tabular-nums mt-1">
-                          {selectedAccount.warmupTotal ?? 0} emails
+                        <div className="text-base font-bold text-[#143326] font-mono tabular-nums mt-1">
+                          {selectedAccount.warmupTotal ?? 0}
+                        </div>
+                      </div>
+                      <div className="bg-[#F5F8F6] p-3 rounded-lg border border-[#D6E2DC]">
+                        <div className="text-[#475D54] text-[10px] uppercase font-semibold">
+                          {language === 'es' ? 'Día Rampa' : 'Ramp Day'}
+                        </div>
+                        <div className="text-base font-bold text-[#14213D] font-mono tabular-nums mt-1">
+                          {selectedAccount.warmupRampDay ?? '—'}
                         </div>
                       </div>
                     </div>
 
-                    <div className="text-[11px] text-[#5C6F68] bg-[#EEF3F0] p-2.5 rounded-lg border border-[#DCE3DF] flex items-center gap-2">
+                    <div className="text-[11px] text-[#475D54] bg-[#ECF2EF] p-2.5 rounded-lg border border-[#D6E2DC] flex items-center gap-2">
                       <Activity className="w-4 h-4 text-[#14213D] shrink-0" />
                       <span>{t('accounts.warmupRampUp')}</span>
                     </div>
@@ -1021,12 +1347,12 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                       <div
                         className={`p-2.5 rounded-lg text-xs border flex items-center gap-2 ${
                           warmupMessage.ok
-                            ? 'bg-[#D5ECD4] border-[#C3DAC3] text-[#14213D]'
+                            ? 'bg-[#E6F6EE] border-[#B3E2CA] text-[#143326]'
                             : 'bg-amber-50 border-amber-200 text-amber-800'
                         }`}
                       >
                         {warmupMessage.ok ? (
-                          <CheckCircle className="w-4 h-4 shrink-0 text-[#14213D]" />
+                          <CheckCircle className="w-4 h-4 shrink-0 text-[#0D9E59]" />
                         ) : (
                           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
                         )}
@@ -1034,57 +1360,134 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={triggerWarmupRound}
-                      disabled={isRunningWarmup}
-                      className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white text-xs font-semibold py-2.5 rounded-lg transition cursor-pointer"
-                    >
-                      <Flame className={`w-4 h-4 text-[#D5ECD4] ${isRunningWarmup ? 'animate-bounce' : ''}`} />
-                      <span>
-                        {isRunningWarmup
-                          ? language === 'es'
-                            ? 'Ejecutando intercambio P2P...'
-                            : 'Running P2P exchange...'
-                          : language === 'es'
-                          ? 'Ejecutar Ronda de Warmup P2P Ahora'
-                          : 'Run P2P Warmup Round Now'}
-                      </span>
-                    </button>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <Button
+                        variant="dark"
+                        size="md"
+                        className="flex-1"
+                        onClick={triggerWarmupRound}
+                        loading={isRunningWarmup}
+                      >
+                        <Flame className="w-4 h-4 text-[#5EE8A5]" />
+                        <span>
+                          {isRunningWarmup
+                            ? language === 'es'
+                              ? 'Ejecutando intercambio P2P...'
+                              : 'Running P2P exchange...'
+                            : language === 'es'
+                              ? 'Ejecutar Ronda Warmup'
+                              : 'Run Warmup Round'}
+                        </span>
+                      </Button>
+
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        onClick={triggerAutomatedWarmupCron}
+                        loading={isRunningWarmupCron}
+                        title={
+                          language === 'es'
+                            ? 'Ejecutar ronda global de cron warmup (/api/cron/warmup)'
+                            : 'Run global warmup cron (/api/cron/warmup)'
+                        }
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isRunningWarmupCron ? 'animate-spin' : ''}`} />
+                        <span>{language === 'es' ? 'Cron Global' : 'Global Cron'}</span>
+                      </Button>
+                    </div>
                   </div>
                 </div>
               )}
 
               {/* Tab: General Settings */}
               {drawerTab === 'general' && (
-                <div className="space-y-3 text-xs bg-white border border-[#DCE3DF] rounded-xl p-4 shadow-sm">
+                <div className="space-y-4 text-xs bg-white border border-[#D6E2DC] rounded-xl p-4 shadow-sm">
                   <div>
-                    <label className="text-[#5C6F68] font-medium block mb-1">
+                    <label className="text-[#475D54] font-medium block mb-1">
                       {language === 'es' ? 'Servidor SMTP' : 'SMTP Server'}
                     </label>
                     <input
                       type="text"
                       disabled
                       value={`${selectedAccount.smtpHost}:${selectedAccount.smtpPort}`}
-                      className="w-full bg-[#EEF3F0] border border-[#DCE3DF] rounded-lg p-2 font-mono tabular-nums text-[#5C6F68]"
+                      className="w-full bg-[#ECF2EF] border border-[#D6E2DC] rounded-lg p-2 font-mono tabular-nums text-[#475D54]"
                     />
                   </div>
                   <div>
-                    <label className="text-[#5C6F68] font-medium block mb-1">
+                    <label className="text-[#475D54] font-medium block mb-1">
                       {language === 'es' ? 'Límite Diario de Envíos' : 'Daily Sending Limit'}
                     </label>
-                    <input
-                      type="number"
-                      value={selectedAccount.dailyLimit}
-                      onChange={(e) =>
-                        setSelectedAccount({
-                          ...selectedAccount,
-                          dailyLimit: parseInt(e.target.value, 10) || 50
-                        })
-                      }
-                      className="w-full bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg p-2 font-mono tabular-nums text-[#14213D] focus:outline-none"
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={2000}
+                        value={selectedAccount.dailyLimit}
+                        onChange={(e) =>
+                          setSelectedAccount({
+                            ...selectedAccount,
+                            dailyLimit: Math.max(1, parseInt(e.target.value, 10) || 50)
+                          })
+                        }
+                        className="flex-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg p-2 font-mono tabular-nums text-[#14213D] focus:outline-none"
+                      />
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void handleSaveDailyLimit()}
+                        loading={isSavingLimit}
+                      >
+                        <span>{language === 'es' ? 'Guardar límite' : 'Save limit'}</span>
+                      </Button>
+                    </div>
                   </div>
+
+                  <div className="pt-2 border-t border-[#D6E2DC] flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="dark"
+                      size="sm"
+                      onClick={() => void handleVerifySmtp()}
+                      loading={isVerifyingSmtp}
+                    >
+                      <Server className="w-3.5 h-3.5" />
+                      <span>{language === 'es' ? 'Probar SMTP' : 'Test SMTP'}</span>
+                    </Button>
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void handleTogglePauseAccount(selectedAccount)}
+                    >
+                      {selectedAccount.status === 'paused' || selectedAccount.status === 'error' ? (
+                        <>
+                          <Play className="w-3.5 h-3.5 text-[#0D9E59]" />
+                          <span>{language === 'es' ? 'Reactivar casilla' : 'Resume mailbox'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="w-3.5 h-3.5" />
+                          <span>{language === 'es' ? 'Pausar casilla' : 'Pause mailbox'}</span>
+                        </>
+                      )}
+                    </Button>
+                  </div>
+
+                  {smtpVerifyFeedback && smtpVerifyFeedback.accountId === selectedAccount.id && (
+                    <div
+                      className={`p-2.5 rounded-lg border flex items-center gap-2 text-xs ${
+                        smtpVerifyFeedback.ok
+                          ? 'bg-[#E6F6EE] border-[#B3E2CA] text-[#143326]'
+                          : 'bg-rose-50 border-rose-200 text-rose-700'
+                      }`}
+                    >
+                      {smtpVerifyFeedback.ok ? (
+                        <CheckCircle className="w-4 h-4 shrink-0 text-[#0D9E59]" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                      )}
+                      <span>{smtpVerifyFeedback.text}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1100,11 +1503,11 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowAddModal(false);
           }}
-          className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 transition-opacity"
+          className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4 transition-opacity"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-[#DCE3DF] rounded-2xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl text-[#14213D]"
+            className="bg-white border border-[#D6E2DC] rounded-2xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-md text-[#14213D]"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-[#14213D] flex items-center gap-2">
@@ -1114,7 +1517,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="p-1.5 rounded-lg text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0] transition cursor-pointer"
+                className="p-1.5 rounded-lg text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF] transition cursor-pointer"
                 aria-label={t('common.close')}
               >
                 <X className="w-4 h-4" />
@@ -1122,7 +1525,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
             </div>
 
             {/* Prominent Quick OAuth 2.0 (1-Click) Section */}
-            <div className="bg-[#F4F7F5] border border-[#DCE3DF] rounded-xl p-4 space-y-3">
+            <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Zap className="w-4 h-4 text-[#14213D]" />
@@ -1132,12 +1535,12 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                       : 'Quick OAuth 2.0 Connection (1-Click)'}
                   </span>
                 </div>
-                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-lg bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3] font-semibold">
+                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA] font-semibold">
                   Auto SMTP + DNS
                 </span>
               </div>
 
-              <p className="text-[11px] text-[#5C6F68] leading-relaxed">
+              <p className="text-[11px] text-[#475D54] leading-relaxed">
                 {language === 'es'
                   ? 'Conecta tu casilla corporativa al instante sin configurar puertos ni contraseñas manuales.'
                   : 'Connect your workspace mailbox instantly with automatic SMTP defaults and live DNS verification.'}
@@ -1150,11 +1553,11 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                   disabled={isConnectingOauth}
                   className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition disabled:opacity-50 cursor-pointer ${
                     oauthProvider === 'google'
-                      ? 'bg-[#D5ECD4] border-[#14213D] text-[#14213D]'
-                      : 'bg-white hover:bg-[#EEF3F0] border-[#DCE3DF] hover:border-[#A1B0AB] text-[#14213D]'
+                      ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
+                      : 'bg-white hover:bg-[#ECF2EF] border-[#D6E2DC] hover:border-[#6E8279] text-[#14213D]'
                   }`}
                 >
-                  <span className="w-7 h-7 rounded-lg bg-white border border-[#DCE3DF] flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-white border border-[#D6E2DC] flex items-center justify-center shrink-0">
                     <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                       <path
                         fill="#4285F4"
@@ -1180,7 +1583,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                         ? 'Conectar con Google Workspace'
                         : 'Connect Google Workspace'}
                     </div>
-                    <div className="text-[10px] text-[#5C6F68] font-mono">smtp.gmail.com:587</div>
+                    <div className="text-[10px] text-[#475D54] font-mono">smtp.gmail.com:587</div>
                   </div>
                 </button>
 
@@ -1190,11 +1593,11 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                   disabled={isConnectingOauth}
                   className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition disabled:opacity-50 cursor-pointer ${
                     oauthProvider === 'microsoft'
-                      ? 'bg-[#D5ECD4] border-[#14213D] text-[#14213D]'
-                      : 'bg-white hover:bg-[#EEF3F0] border-[#DCE3DF] hover:border-[#A1B0AB] text-[#14213D]'
+                      ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
+                      : 'bg-white hover:bg-[#ECF2EF] border-[#D6E2DC] hover:border-[#6E8279] text-[#14213D]'
                   }`}
                 >
-                  <span className="w-7 h-7 rounded-lg bg-white border border-[#DCE3DF] flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-lg bg-white border border-[#D6E2DC] flex items-center justify-center shrink-0">
                     <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                       <rect x="2" y="2" width="9" height="9" fill="#F25022" />
                       <rect x="13" y="2" width="9" height="9" fill="#7FBA00" />
@@ -1208,7 +1611,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                         ? 'Conectar con Microsoft 365'
                         : 'Connect Microsoft 365'}
                     </div>
-                    <div className="text-[10px] text-[#5C6F68] font-mono">
+                    <div className="text-[10px] text-[#475D54] font-mono">
                       smtp.office365.com:587
                     </div>
                   </div>
@@ -1225,12 +1628,12 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
               {oauthProvider && (
                 <form
                   onSubmit={confirmOAuthConnect}
-                  className="pt-2 border-t border-[#DCE3DF] space-y-2.5"
+                  className="pt-2 border-t border-[#D6E2DC] space-y-2.5"
                 >
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-semibold text-[#14213D]">
                       {oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'} ·{' '}
-                      <span className="font-mono text-[#5C6F68]">
+                      <span className="font-mono text-[#475D54]">
                         {oauthSmtpDefaults?.smtpHost}:{oauthSmtpDefaults?.smtpPort}
                       </span>
                     </span>
@@ -1240,7 +1643,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                         setOauthProvider(null);
                         setOauthError(null);
                       }}
-                      className="text-[#5C6F68] hover:text-[#14213D] text-[10px] cursor-pointer"
+                      className="text-[#475D54] hover:text-[#14213D] text-[10px] cursor-pointer"
                     >
                       {t('common.cancel')}
                     </button>
@@ -1248,7 +1651,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
-                      <label className="text-[11px] text-[#5C6F68] font-medium">
+                      <label className="text-[11px] text-[#475D54] font-medium">
                         {t('accounts.nicknameLabel')}
                       </label>
                       <input
@@ -1256,14 +1659,14 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                         required
                         value={oauthName}
                         onChange={(e) => setOauthName(e.target.value)}
-                        className="w-full mt-1 bg-white border border-[#DCE3DF] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none focus:border-[#14213D]"
+                        className="w-full mt-1 bg-white border border-[#D6E2DC] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none focus:border-[#0D9E59]"
                         placeholder={
                           oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'
                         }
                       />
                     </div>
                     <div>
-                      <label className="text-[11px] text-[#5C6F68] font-medium">
+                      <label className="text-[11px] text-[#475D54] font-medium">
                         {t('accounts.emailLabel')}
                       </label>
                       <input
@@ -1272,7 +1675,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                         autoFocus
                         value={oauthEmail}
                         onChange={(e) => setOauthEmail(e.target.value)}
-                        className="w-full mt-1 bg-white border border-[#DCE3DF] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#14213D] focus:outline-none focus:border-[#14213D]"
+                        className="w-full mt-1 bg-white border border-[#D6E2DC] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#14213D] focus:outline-none focus:border-[#0D9E59]"
                         placeholder={
                           oauthProvider === 'google'
                             ? 'nombre@empresa.com'
@@ -1285,9 +1688,9 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                   <button
                     type="submit"
                     disabled={isConnectingOauth}
-                    className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white text-xs font-semibold py-2 rounded-lg transition cursor-pointer"
+                    className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold py-2 rounded-lg transition cursor-pointer"
                   >
-                    <CheckCircle className="w-3.5 h-3.5 text-[#D5ECD4]" />
+                    <CheckCircle className="w-3.5 h-3.5 text-[#5EE8A5]" />
                     <span>
                       {isConnectingOauth
                         ? language === 'es'
@@ -1304,13 +1707,13 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
 
             {/* Divider to Manual SMTP Form */}
             <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-[#DCE3DF]" />
-              <span className="px-3 text-[10px] font-semibold uppercase tracking-wider text-[#5C6F68]">
+              <div className="flex-grow border-t border-[#D6E2DC]" />
+              <span className="px-3 text-[10px] font-semibold uppercase tracking-wider text-[#475D54]">
                 {language === 'es'
                   ? 'Conexión Manual SMTP / App Password'
                   : 'Manual SMTP / App Password Connection'}
               </span>
-              <div className="flex-grow border-t border-[#DCE3DF]" />
+              <div className="flex-grow border-t border-[#D6E2DC]" />
             </div>
 
             {addFormError && (
@@ -1322,7 +1725,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
 
             <form onSubmit={handleAddAccount} className="space-y-3">
               <div>
-                <label className="text-xs text-[#5C6F68] font-medium">
+                <label className="text-xs text-[#475D54] font-medium">
                   {t('accounts.nicknameLabel')}
                 </label>
                 <input
@@ -1330,13 +1733,13 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                   required
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
                   placeholder={t('accounts.nicknamePlaceholder')}
                 />
               </div>
 
               <div>
-                <label className="text-xs text-[#5C6F68] font-medium">
+                <label className="text-xs text-[#475D54] font-medium">
                   {t('accounts.emailLabel')}
                 </label>
                 <input
@@ -1346,14 +1749,14 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                   onChange={(e) =>
                     setFormData({ ...formData, email: e.target.value, smtpUser: e.target.value })
                   }
-                  className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs font-mono text-[#14213D] focus:outline-none"
+                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono text-[#14213D] focus:outline-none"
                   placeholder={t('accounts.emailPlaceholder')}
                 />
               </div>
 
               <div className="grid grid-cols-3 gap-2">
                 <div className="col-span-2">
-                  <label className="text-xs text-[#5C6F68] font-medium">
+                  <label className="text-xs text-[#475D54] font-medium">
                     {t('accounts.serverLabel')}
                   </label>
                   <input
@@ -1361,12 +1764,12 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                     required
                     value={formData.smtpHost}
                     onChange={(e) => setFormData({ ...formData, smtpHost: e.target.value })}
-                    className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                    className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
                     placeholder="smtp.gmail.com"
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-[#5C6F68] font-medium">
+                  <label className="text-xs text-[#475D54] font-medium">
                     {t('accounts.portLabel')}
                   </label>
                   <input
@@ -1374,14 +1777,14 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                     required
                     value={formData.smtpPort}
                     onChange={(e) => setFormData({ ...formData, smtpPort: e.target.value })}
-                    className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-[#14213D] focus:outline-none"
+                    className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-[#14213D] focus:outline-none"
                     placeholder="587"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-xs text-[#5C6F68] font-medium">
+                <label className="text-xs text-[#475D54] font-medium">
                   {t('accounts.passwordLabel')}
                 </label>
                 <input
@@ -1389,7 +1792,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                   required
                   value={formData.smtpPass}
                   onChange={(e) => setFormData({ ...formData, smtpPass: e.target.value })}
-                  className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
                   placeholder={
                     language === 'es'
                       ? 'Contraseña de Aplicación (16 letras)'
@@ -1399,7 +1802,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
               </div>
 
               {/* Google App Password Tip */}
-              <div className="bg-[#EEF3F0] border border-[#DCE3DF] rounded-xl p-3 text-[11px] text-[#14213D] space-y-1">
+              <div className="bg-[#ECF2EF] border border-[#D6E2DC] rounded-xl p-3 text-[11px] text-[#14213D] space-y-1">
                 <div className="font-semibold flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
                     <Lightbulb className="w-3.5 h-3.5 text-[#14213D] shrink-0" />
@@ -1421,7 +1824,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                     <ExternalLink className="w-2.5 h-2.5" />
                   </a>
                 </div>
-                <p className="text-[#5C6F68] leading-relaxed text-[10px]">
+                <p className="text-[#475D54] leading-relaxed text-[10px]">
                   {language === 'es'
                     ? 'Google bloquea las contraseñas habituales en SMTP. Debes generar una Contraseña de Aplicación de 16 letras en Seguridad de tu cuenta de Google.'
                     : 'Google blocks normal account passwords on SMTP. Generate a 16-character App Password in Google Account Security.'}
@@ -1429,7 +1832,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
               </div>
 
               <div>
-                <label className="text-xs text-[#5C6F68] font-medium">
+                <label className="text-xs text-[#475D54] font-medium">
                   {t('accounts.limitLabel')}
                 </label>
                 <input
@@ -1438,7 +1841,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                   max="200"
                   value={formData.dailyLimit}
                   onChange={(e) => setFormData({ ...formData, dailyLimit: e.target.value })}
-                  className="w-full mt-1 bg-[#F4F7F5] border border-[#DCE3DF] focus:border-[#14213D] rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-[#14213D] focus:outline-none"
+                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-[#14213D] focus:outline-none"
                 />
               </div>
 
@@ -1446,14 +1849,14 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 bg-[#EEF3F0] hover:bg-[#DCE3DF] border border-[#DCE3DF] text-[#14213D] text-xs font-semibold rounded-lg transition cursor-pointer"
+                  className="px-4 py-2 bg-[#ECF2EF] hover:bg-[#D6E2DC] border border-[#D6E2DC] text-[#14213D] text-xs font-semibold rounded-lg transition cursor-pointer"
                 >
                   {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="px-4 py-2 bg-[#14213D] hover:bg-[#1E3158] disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+                  className="px-4 py-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
                 >
                   {isSaving
                     ? language === 'es'

@@ -89,6 +89,24 @@ export class CampaignDispatcher implements ICampaignDispatcher {
     }
   }
 
+  private getDateKeyInTimezone(date: Date, timeZone: string): string {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: timeZone || 'UTC',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(date);
+    } catch {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'UTC',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(date);
+    }
+  }
+
   async dispatchStep(campaignId: string, options?: DispatchOptions): Promise<CampaignRunResult> {
     const campaign = await this.campaignRepo.getCampaignById(campaignId);
     if (!campaign) {
@@ -100,12 +118,12 @@ export class CampaignDispatcher implements ICampaignDispatcher {
 
     // Select leads ready for dispatch:
     // 1. Initial pending leads on step 1
-    // 2. Sent leads where waitDays have elapsed for the next step
+    // 2. Sent or opened leads where waitDays have elapsed for the next step
     const readyLeads = allLeads.filter(lead => {
       if (lead.status === 'pending') {
         return true;
       }
-      if (lead.status === 'sent' && lead.lastContactedAt) {
+      if ((lead.status === 'sent' || lead.status === 'opened') && lead.lastContactedAt) {
         const nextStepNum = lead.currentStep || 1;
         const nextStep = campaign.steps.find(s => s.stepNumber === nextStepNum);
         if (!nextStep) return false;
@@ -132,8 +150,43 @@ export class CampaignDispatcher implements ICampaignDispatcher {
       };
     }
 
-    const batchSize = options?.batchSize && options.batchSize > 0 ? options.batchSize : readyLeads.length;
-    const leads = readyLeads.slice(0, batchSize);
+    const scheduleTimezone = campaign.schedule?.timezone || 'America/Buenos_Aires';
+    const todayKey = this.getDateKeyInTimezone(new Date(now), scheduleTimezone);
+    const sentStatuses = new Set(['sent', 'opened', 'replied', 'completed']);
+    const campaignSentToday = allLeads.filter((l) => {
+      if (!l.lastContactedAt || !sentStatuses.has(l.status)) return false;
+      const d = new Date(l.lastContactedAt);
+      if (Number.isNaN(d.getTime())) return false;
+      return this.getDateKeyInTimezone(d, scheduleTimezone) === todayKey;
+    }).length;
+
+    const configuredDailyLimit = Number(campaign.schedule?.dailyLimit) || 0;
+    const requestedBatchSize =
+      options?.batchSize && options.batchSize > 0 ? options.batchSize : readyLeads.length;
+    let effectiveBatchSize = requestedBatchSize;
+
+    if (configuredDailyLimit > 0 && !options?.simulationOnly) {
+      const remainingDailyQuota = Math.max(0, configuredDailyLimit - campaignSentToday);
+      if (remainingDailyQuota <= 0) {
+        return {
+          campaignId,
+          totalPending: readyLeads.length,
+          processed: 0,
+          sentCount: 0,
+          bouncedCount: 0,
+          suppressedCount: 0,
+          skippedCount: 0,
+          remainingPending: readyLeads.length,
+          dailyLimitReached: true,
+          campaignSentToday,
+          campaignDailyLimit: configuredDailyLimit,
+          logs: [],
+        };
+      }
+      effectiveBatchSize = Math.min(requestedBatchSize, remainingDailyQuota);
+    }
+
+    const leads = readyLeads.slice(0, effectiveBatchSize);
     const allAccounts = await this.accountRepo.getAccounts(campaign.workspaceId);
     let accounts = allAccounts.filter(
       a => campaign.senderAccountIds.length === 0 || campaign.senderAccountIds.includes(a.id)
@@ -158,6 +211,7 @@ export class CampaignDispatcher implements ICampaignDispatcher {
     let sentCount = 0;
     let bouncedCount = 0;
     let suppressedCount = 0;
+    let skippedCount = 0;
     const baseUrl = options?.baseUrl || process.env.NEXT_PUBLIC_APP_URL || '';
 
     // Precompute replied domains if stopOnDomainReply is enabled
@@ -200,13 +254,14 @@ export class CampaignDispatcher implements ICampaignDispatcher {
       if (campaign.options?.stopOnDomainReply) {
         const leadDomain = lead.email.split('@')[1]?.toLowerCase().trim();
         if (leadDomain && repliedDomains.has(leadDomain)) {
+          skippedCount++;
           logs.push({
             timestamp: new Date().toISOString(),
             leadEmail: lead.email,
             senderEmail: 'N/A',
             subject: 'Omitido por respuesta previa de dominio (stopOnDomainReply)',
             stepNumber: lead.currentStep,
-            status: 'error',
+            status: 'skipped',
             error: `Domain @${leadDomain} already replied in this campaign`
           });
           continue;
@@ -355,6 +410,8 @@ export class CampaignDispatcher implements ICampaignDispatcher {
 
         sentCount++;
         sender.sentToday = (sender.sentToday || 0) + 1;
+        sender.totalSent = (sender.totalSent || 0) + 1;
+        sender.lastUsedAt = new Date().toISOString();
         await this.accountRepo.saveAccount(sender);
 
         // Dispatch Webhook in background
@@ -390,6 +447,8 @@ export class CampaignDispatcher implements ICampaignDispatcher {
         }
         await this.leadRepo.updateLead(lead);
         bouncedCount++;
+        sender.bounceCount = (sender.bounceCount || 0) + 1;
+        await this.accountRepo.saveAccount(sender);
 
         // Trigger Webhook for bounced lead
         if (this.webhookDispatcher) {
@@ -406,6 +465,17 @@ export class CampaignDispatcher implements ICampaignDispatcher {
     campaign.stats.bounced = (campaign.stats.bounced || 0) + bouncedCount;
     await this.campaignRepo.saveCampaign(campaign);
 
+    const remainingPending = Math.max(
+      0,
+      readyLeads.length - sentCount - bouncedCount - suppressedCount - skippedCount
+    );
+    const finalSentToday = campaignSentToday + sentCount;
+    const dailyLimitReached =
+      configuredDailyLimit > 0 &&
+      !options?.simulationOnly &&
+      finalSentToday >= configuredDailyLimit &&
+      remainingPending > 0;
+
     return {
       campaignId,
       totalPending: readyLeads.length,
@@ -413,7 +483,11 @@ export class CampaignDispatcher implements ICampaignDispatcher {
       sentCount,
       bouncedCount,
       suppressedCount,
-      remainingPending: Math.max(0, readyLeads.length - sentCount - bouncedCount - suppressedCount),
+      skippedCount,
+      remainingPending,
+      dailyLimitReached,
+      campaignSentToday: finalSentToday,
+      campaignDailyLimit: configuredDailyLimit || undefined,
       logs
     };
   }

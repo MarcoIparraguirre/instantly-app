@@ -8,13 +8,15 @@ import { TemplateRenderer } from '@/core/services/TemplateRenderer';
 import { SpintaxService } from '@/core/services/SpintaxService';
 import { RoundRobinAccountRotator } from '@/core/services/AccountRotator';
 import { SimulatedMailer } from '@/core/mailers/SimulatedMailer';
+import { IMailer } from '@/core/mailers/interfaces';
 import { IJsonStorageDriver } from '@/core/storage/JsonDriver';
 import { verifyUnsubscribeSignature } from '@/core/security/crypto';
 import { hashSuppressedEmail } from '@/core/security/suppression';
+import { getEligibleLeadsForDispatch } from '@/core/services/MarketReviewGuard';
 import { Campaign, Lead, SenderAccount } from '@/types';
 
 class MemoryDriver implements IJsonStorageDriver {
-  private data = new Map<string, any>();
+  private data = new Map<string, unknown>();
   read<T>(filename: string, defaultValue: T): T {
     return this.data.has(filename) ? JSON.parse(JSON.stringify(this.data.get(filename))) : defaultValue;
   }
@@ -293,8 +295,8 @@ describe('CampaignDispatcher (Regression Tests)', () => {
       new TemplateRenderer(),
       new SpintaxService(),
       new RoundRobinAccountRotator(),
-      mockMailer as any,
-      mockMailer as any
+      mockMailer as unknown as IMailer,
+      mockMailer as unknown as IMailer
     );
 
     await testDispatcher.dispatchStep(testCampaignId, {
@@ -367,8 +369,8 @@ describe('CampaignDispatcher (Regression Tests)', () => {
       new TemplateRenderer(),
       new SpintaxService(),
       new RoundRobinAccountRotator(),
-      mockMailer as any,
-      mockMailer as any
+      mockMailer as unknown as IMailer,
+      mockMailer as unknown as IMailer
     );
 
     const result = await testDispatcher.dispatchStep(testCampaignId, {
@@ -383,7 +385,8 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     // Bob should be logged as skipped due to domain reply
     const bobLog = result.logs.find(l => l.leadEmail === 'bob@target.com');
     expect(bobLog).toBeDefined();
-    expect(bobLog?.status).toBe('error');
+    expect(bobLog?.status).toBe('skipped');
+    expect(result.skippedCount).toBe(1);
     expect(bobLog?.error).toContain('already replied in this campaign');
 
     // Bob's status should remain pending (not sent or completed)
@@ -437,8 +440,8 @@ describe('CampaignDispatcher (Regression Tests)', () => {
       new TemplateRenderer(),
       new SpintaxService(),
       new RoundRobinAccountRotator(),
-      mockMailer as any,
-      mockMailer as any
+      mockMailer as unknown as IMailer,
+      mockMailer as unknown as IMailer
     );
 
     const result = await testDispatcher.dispatchStep(testCampaignId, {
@@ -530,8 +533,8 @@ describe('CampaignDispatcher (Regression Tests)', () => {
       new TemplateRenderer(),
       new SpintaxService(),
       new RoundRobinAccountRotator(),
-      mockMailer as any,
-      mockMailer as any,
+      mockMailer as unknown as IMailer,
+      mockMailer as unknown as IMailer,
       blocklistRepo
     );
 
@@ -576,5 +579,105 @@ describe('CampaignDispatcher (Regression Tests)', () => {
       testDispatcher.dispatchStep(testCampaignId, { simulationOnly: true })
     ).rejects.toThrow('Blocklist store unavailable');
     expect(mockMailer.send).not.toHaveBeenCalled();
+  });
+
+  it('includes opened leads with elapsed waitDays for follow-up steps', async () => {
+    const camp = campaignRepo.getCampaignById(testCampaignId)!;
+    camp.steps = [
+      {
+        id: 'step-1',
+        stepNumber: 1,
+        waitDays: 0,
+        variants: [{ id: 'v1', name: 'Var A', subject: 'Hello', body: 'Step 1' }],
+      },
+      {
+        id: 'step-2',
+        stepNumber: 2,
+        waitDays: 2,
+        variants: [{ id: 'v2', name: 'Var A', subject: 'Re: Hello', body: 'Step 2 follow-up' }],
+      },
+    ];
+    campaignRepo.saveCampaign(camp);
+
+    const fourDaysAgo = new Date(Date.now() - 4 * 86400000).toISOString();
+    const openedLead: Lead = {
+      id: 'lead-opened-followup',
+      campaignId: testCampaignId,
+      email: 'opened@prospect.io',
+      firstName: 'Lucía',
+      lastName: 'Ríos',
+      companyName: 'RiosCo',
+      status: 'opened',
+      currentStep: 2,
+      lastContactedAt: fourDaysAgo,
+    };
+    leadRepo.saveLeads([openedLead]);
+
+    expect(getEligibleLeadsForDispatch(camp, [openedLead])).toHaveLength(1);
+
+    const result = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: true });
+    expect(result.sentCount).toBe(1);
+    expect(result.logs[0].stepNumber).toBe(2);
+    expect(result.logs[0].leadEmail).toBe('opened@prospect.io');
+    const updatedLead = leadRepo.getLeads(testCampaignId).find(l => l.id === 'lead-opened-followup');
+    expect(updatedLead?.status).toBe('completed');
+  });
+
+  it('enforces campaign.schedule.dailyLimit in campaign timezone and reports dailyLimitReached', async () => {
+    const camp = campaignRepo.getCampaignById(testCampaignId)!;
+    camp.schedule = {
+      ...camp.schedule,
+      timezone: 'America/Buenos_Aires',
+      dailyLimit: 2,
+    };
+    campaignRepo.saveCampaign(camp);
+
+    const nowIso = new Date().toISOString();
+    leadRepo.saveLeads([
+      {
+        id: 'lead-already-sent-1',
+        campaignId: testCampaignId,
+        email: 'done1@test.io',
+        firstName: 'Done1',
+        lastName: 'User',
+        companyName: 'Co',
+        status: 'sent',
+        currentStep: 2,
+        lastContactedAt: nowIso,
+      },
+      {
+        id: 'lead-pending-quota-1',
+        campaignId: testCampaignId,
+        email: 'q1@test.io',
+        firstName: 'Q1',
+        lastName: 'User',
+        companyName: 'Co',
+        status: 'pending',
+        currentStep: 1,
+      },
+      {
+        id: 'lead-pending-quota-2',
+        campaignId: testCampaignId,
+        email: 'q2@test.io',
+        firstName: 'Q2',
+        lastName: 'User',
+        companyName: 'Co',
+        status: 'pending',
+        currentStep: 1,
+      },
+    ]);
+
+    // dailyLimit = 2, 1 already sent today -> dispatches at most 1 and sets dailyLimitReached = true
+    const firstRun = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: false });
+    expect(firstRun.sentCount).toBe(1);
+    expect(firstRun.dailyLimitReached).toBe(true);
+    expect(firstRun.campaignSentToday).toBe(2);
+    expect(firstRun.campaignDailyLimit).toBe(2);
+
+    // Second run with quota exhausted dispatches 0
+    const secondRun = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: false });
+    expect(secondRun.sentCount).toBe(0);
+    expect(secondRun.dailyLimitReached).toBe(true);
+    expect(secondRun.remainingPending).toBe(1);
   });
 });

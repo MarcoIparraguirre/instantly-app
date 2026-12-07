@@ -14,14 +14,12 @@ import {
   Kanban,
   CreditCard,
   Lightbulb,
-  Sliders,
   Sparkles,
   ExternalLink,
   ListChecks,
 } from 'lucide-react';
 import { AppTab } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
-import { useViewMode } from '@/context/ViewModeContext';
 
 interface GuidedTourModalProps {
   isOpen: boolean;
@@ -33,7 +31,6 @@ interface TourStation {
   id: string;
   stepNumber: number;
   targetTab: AppTab;
-  isProOnly?: boolean;
   icon: React.ComponentType<{ className?: string }>;
   accentColor: string;
   shortLabelEs: string;
@@ -56,25 +53,25 @@ const TOUR_STATIONS: TourStation[] = [
     stepNumber: 1,
     targetTab: 'campaigns',
     icon: Sparkles,
-    accentColor: 'text-[#14213D] bg-[#D5ECD4] border-[#C3DAC3]',
-    shortLabelEs: 'Bienvenida y Modos',
-    shortLabelEn: 'Welcome & Modes',
-    titleEs: 'Bienvenida: Modo Simple vs. Modo Pro y Workspaces Multi-Cliente',
-    titleEn: 'Welcome: Simple Mode vs. Pro Mode & Multi-Client Workspaces',
-    badgeEs: 'Base del Sistema',
-    badgeEn: 'System Foundation',
+    accentColor: 'text-[#14213D] bg-[#E6F6EE] border-[#B3E2CA]',
+    shortLabelEs: 'Bienvenida y Workspaces',
+    shortLabelEn: 'Welcome & Workspaces',
+    titleEs: 'Bienvenida: Workspaces Multi-Cliente y Paleta de Comandos ⌘K',
+    titleEn: 'Welcome: Multi-Client Workspaces & Command Palette ⌘K',
+    badgeEs: 'Consola Unificada',
+    badgeEn: 'Unified Console',
     whatItDoesEs:
-      'MiSender adapta toda su interfaz a tu experiencia: usa Modo Simple para lanzar campañas guiadas sin tecnicismos o Modo Pro para acceder a pruebas A/Z, auditor DNS y CRM Kanban. Con Workspaces Multi-Cliente aíslas clientes, créditos y límites SaaS en una misma cuenta.',
+      'Sendípides reúne en una consola unificada tus campañas, pruebas A/Z, auditor DNS, Unibox y CRM Kanban. Con Workspaces Multi-Cliente aíslas clientes, créditos y límites SaaS en una misma cuenta, y con la Paleta de Comandos ⌘K navegas sin fricción entre módulos.',
     whatItDoesEn:
-      'MiSender adapts its entire interface to your workflow: use Simple Mode for guided campaigns without jargon, or Pro Mode to unlock A/Z testing, live DNS auditing, and Kanban CRM. Multi-Client Workspaces isolate clients, credits, and SaaS limits under one account.',
+      'Sendípides brings campaigns, A/Z testing, live DNS auditing, Unibox, and Kanban CRM into one unified console. Multi-Client Workspaces isolate clients, credits, and SaaS limits under one account, while the ⌘K Command Palette lets you jump anywhere in seconds.',
     stepsEs: [
       'Abre el selector de Workspace arriba a la izquierda para cambiar o crear espacios independientes por cliente o marca.',
-      'Alterna en cualquier momento entre Simple y Pro desde el interruptor de la barra superior.',
+      'Recorre el menú lateral izquierdo para acceder a Campañas, Leads, Casillas, Unibox, CRM y Analíticas.',
       'Presiona ⌘K (o Ctrl+K) para abrir la Paleta de Comandos y saltar rápido entre vistas, campañas o el Tour.',
     ],
     stepsEn: [
       'Open the top-left Workspace switcher to jump between or create isolated spaces per client or brand.',
-      'Toggle anytime between Simple and Pro from the top bar experience switch.',
+      'Use the left sidebar to navigate directly between Campaigns, Leads, Mailboxes, Unibox, CRM, and Analytics.',
       'Press ⌘K (or Ctrl+K) to open the Command Palette and jump straight to views, campaigns, or this Tour.',
     ],
     tipEs:
@@ -118,7 +115,7 @@ const TOUR_STATIONS: TourStation[] = [
     stepNumber: 3,
     targetTab: 'finder',
     icon: FileSpreadsheet,
-    accentColor: 'text-[#14213D] bg-[#D5ECD4] border-[#C3DAC3]',
+    accentColor: 'text-[#14213D] bg-[#E6F6EE] border-[#B3E2CA]',
     shortLabelEs: 'Leads y Sheets',
     shortLabelEn: 'Leads & Sheets',
     titleEs: 'Grupos de Leads: Sincronización Viva con Google Sheets y Verificador MX',
@@ -149,7 +146,7 @@ const TOUR_STATIONS: TourStation[] = [
     stepNumber: 4,
     targetTab: 'campaigns',
     icon: Send,
-    accentColor: 'text-[#14213D] bg-[#EEF3F0] border-[#C3DAC3]',
+    accentColor: 'text-[#14213D] bg-[#ECF2EF] border-[#B3E2CA]',
     shortLabelEs: 'Secuencias e IA',
     shortLabelEn: 'Sequences & AI',
     titleEs: 'Editor de Secuencias: Multietapa, Spintax IA, Anti-Spam y Live Preview',
@@ -180,7 +177,7 @@ const TOUR_STATIONS: TourStation[] = [
     stepNumber: 5,
     targetTab: 'unibox',
     icon: Inbox,
-    accentColor: 'text-[#14213D] bg-[#D5ECD4] border-[#C3DAC3]',
+    accentColor: 'text-[#14213D] bg-[#E6F6EE] border-[#B3E2CA]',
     shortLabelEs: 'Unibox IMAP/IA',
     shortLabelEn: 'Unibox IMAP/AI',
     titleEs: 'Buzón Unificado (Unibox): Lectura IMAP y Clasificación IA de Respuestas',
@@ -210,15 +207,14 @@ const TOUR_STATIONS: TourStation[] = [
     id: 'crm',
     stepNumber: 6,
     targetTab: 'crm',
-    isProOnly: true,
     icon: Kanban,
-    accentColor: 'text-[#14213D] bg-[#EEF3F0] border-[#DCE3DF]',
+    accentColor: 'text-[#14213D] bg-[#ECF2EF] border-[#D6E2DC]',
     shortLabelEs: 'CRM Kanban',
     shortLabelEn: 'CRM Kanban',
     titleEs: 'Pipeline CRM Kanban: Oportunidades con Drag & Drop',
     titleEn: 'Kanban CRM Pipeline: Drag & Drop Opportunities',
-    badgeEs: 'Modo Pro • Dealflow',
-    badgeEn: 'Pro Mode • Dealflow',
+    badgeEs: 'CRM • Dealflow',
+    badgeEn: 'CRM • Dealflow',
     whatItDoesEs:
       'Convierte las respuestas positivas de prospección en un tablero visual de ventas. Calcula el valor total del pipeline en tiempo real, detecta tratos inactivos que requieren seguimiento y permite mover oportunidades con Drag & Drop.',
     whatItDoesEn:
@@ -243,7 +239,7 @@ const TOUR_STATIONS: TourStation[] = [
     stepNumber: 7,
     targetTab: 'billing',
     icon: CreditCard,
-    accentColor: 'text-[#14213D] bg-[#D5ECD4] border-[#C3DAC3]',
+    accentColor: 'text-[#14213D] bg-[#E6F6EE] border-[#B3E2CA]',
     shortLabelEs: 'Planes y Pagos',
     shortLabelEn: 'Plans & Billing',
     titleEs: 'Planes SaaS y Pasarela de Pagos (MercadoPago ARS + Internacional USD)',
@@ -277,7 +273,6 @@ export default function GuidedTourModal({
   onNavigateTab,
 }: GuidedTourModalProps) {
   const { language } = useLanguage();
-  const { mode, setMode } = useViewMode();
   const isEs = language === 'es';
 
   const [currentStep, setCurrentStep] = useState(0);
@@ -349,12 +344,8 @@ export default function GuidedTourModal({
   const progressPct = Math.round(((currentStep + 1) / TOUR_STATIONS.length) * 100);
   const isFirst = currentStep === 0;
   const isLast = currentStep === TOUR_STATIONS.length - 1;
-  const needsProSwitch = Boolean(station.isProOnly && mode === 'simple');
 
   const handleUseModuleNow = () => {
-    if (needsProSwitch) {
-      setMode('pro');
-    }
     onNavigateTab(station.targetTab);
     handleClose();
   };
@@ -364,32 +355,32 @@ export default function GuidedTourModal({
       onClick={handleClose}
       role="dialog"
       aria-modal="true"
-      aria-label={isEs ? 'Tour Guiado Interactivo de MiSender' : 'MiSender Interactive Guided Tour'}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150"
+      aria-label={isEs ? 'Tour Guiado Interactivo de Sendípides' : 'Sendípides Interactive Guided Tour'}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/75"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white border border-[#DCE3DF] text-[#14213D] rounded-2xl w-full max-w-4xl max-h-[92vh] shadow-2xl flex flex-col overflow-hidden"
+        className="bg-white border border-[#D6E2DC] text-[#14213D] rounded-2xl w-full max-w-4xl max-h-[92vh] shadow-md flex flex-col overflow-hidden"
       >
         {/* Top Header + Progress Bar */}
-        <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-[#DCE3DF] bg-[#F4F7F5] space-y-3 shrink-0">
+        <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-[#D6E2DC] bg-[#F5F8F6] space-y-3 shrink-0">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-[#D5ECD4] border border-[#C3DAC3] flex items-center justify-center text-[#14213D] shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-[#E6F6EE] border border-[#B3E2CA] flex items-center justify-center text-[#14213D] shrink-0">
                 <Compass className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm sm:text-base font-bold text-[#14213D] truncate">
-                    {isEs ? 'Tour Guiado Interactivo — MiSender' : 'Interactive Guided Tour — MiSender'}
+                    {isEs ? 'Tour Guiado Interactivo — Sendípides' : 'Interactive Guided Tour — Sendípides'}
                   </h2>
-                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3] font-mono tabular-nums shrink-0">
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA] font-mono tabular-nums shrink-0">
                     {isEs
                       ? `Estación ${currentStep + 1} / ${TOUR_STATIONS.length}`
                       : `Station ${currentStep + 1} / ${TOUR_STATIONS.length}`}
                   </span>
                 </div>
-                <p className="text-[11px] text-[#5C6F68] truncate">
+                <p className="text-[11px] text-[#475D54] truncate">
                   {isEs
                     ? 'Navega por cada estación para ver el módulo en vivo detrás del recorrido.'
                     : 'Step through each station to preview the live module behind the tour.'}
@@ -398,14 +389,14 @@ export default function GuidedTourModal({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <span className="text-xs font-mono tabular-nums font-bold text-[#14213D] bg-[#EEF3F0] border border-[#DCE3DF] px-2.5 py-1 rounded-lg">
+              <span className="text-xs font-mono tabular-nums font-bold text-[#14213D] bg-[#ECF2EF] border border-[#D6E2DC] px-2.5 py-1 rounded-lg">
                 {progressPct}%
               </span>
               <button
                 type="button"
                 onClick={handleClose}
                 aria-label={isEs ? 'Cerrar tour' : 'Close tour'}
-                className="p-1.5 rounded-lg text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0] transition cursor-pointer"
+                className="p-1.5 rounded-lg text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF] transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -413,11 +404,9 @@ export default function GuidedTourModal({
           </div>
 
           {/* Visual Progress Bar */}
-          <div className="w-full h-1.5 bg-[#EEF3F0] border border-[#DCE3DF] rounded-full overflow-hidden">
+          <div className="w-full h-1.5 bg-[#ECF2EF] border border-[#D6E2DC] rounded-full overflow-hidden">
             <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                isLast ? 'bg-[#5C6F68]' : 'bg-[#14213D]'
-              }`}
+              className="h-full rounded-full transition-all duration-300 bg-[#0D9E59]"
               style={{ width: `${progressPct}%` }}
             />
           </div>
@@ -426,8 +415,8 @@ export default function GuidedTourModal({
         {/* Body: Clickable Station Sidebar + Active Station Detail */}
         <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
           {/* Station List Sidebar */}
-          <aside className="md:w-64 shrink-0 bg-[#F4F7F5] border-b md:border-b-0 md:border-r border-[#DCE3DF] p-3 overflow-x-auto md:overflow-y-auto flex md:flex-col gap-1.5">
-            <div className="hidden md:flex items-center justify-between px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#5C6F68]">
+          <aside className="md:w-64 shrink-0 bg-[#F5F8F6] border-b md:border-b-0 md:border-r border-[#D6E2DC] p-3 overflow-x-auto md:overflow-y-auto flex md:flex-col gap-1.5">
+            <div className="hidden md:flex items-center justify-between px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#475D54]">
               <span>{isEs ? 'Estaciones del Recorrido' : 'Tour Stations'}</span>
               <span className="font-mono tabular-nums">
                 {currentStep + 1}/{TOUR_STATIONS.length}
@@ -445,8 +434,8 @@ export default function GuidedTourModal({
                   onClick={() => goToStep(idx)}
                   className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-left transition cursor-pointer shrink-0 md:w-full ${
                     isActive
-                      ? 'bg-[#D5ECD4]/65 border border-[#C3DAC3] text-[#14213D]'
-                      : 'border border-transparent text-[#5C6F68] hover:text-[#14213D] hover:bg-[#EEF3F0]'
+                      ? 'bg-[#E6F6EE]/65 border border-[#B3E2CA] text-[#14213D]'
+                      : 'border border-transparent text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF]'
                   }`}
                 >
                   <div
@@ -454,8 +443,8 @@ export default function GuidedTourModal({
                       isActive
                         ? 'bg-[#14213D] text-white'
                         : isVisited
-                          ? 'bg-[#D5ECD4] text-[#14213D] border border-[#C3DAC3]'
-                          : 'bg-white border border-[#DCE3DF] text-[#5C6F68]'
+                          ? 'bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]'
+                          : 'bg-white border border-[#D6E2DC] text-[#475D54]'
                     }`}
                   >
                     {isVisited ? (
@@ -469,7 +458,7 @@ export default function GuidedTourModal({
                     <div className="flex items-center gap-1.5">
                       <Icon
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          isActive ? 'text-[#14213D]' : 'text-[#5C6F68]'
+                          isActive ? 'text-[#14213D]' : 'text-[#475D54]'
                         }`}
                       />
                       <span className="text-xs font-semibold truncate">
@@ -477,12 +466,6 @@ export default function GuidedTourModal({
                       </span>
                     </div>
                   </div>
-
-                  {item.isProOnly && (
-                    <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-lg bg-[#14213D] text-white shrink-0">
-                      PRO
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -499,7 +482,7 @@ export default function GuidedTourModal({
                   <StationIcon className="w-3.5 h-3.5" />
                   <span>{isEs ? station.badgeEs : station.badgeEn}</span>
                 </span>
-                <span className="text-[10px] font-mono text-[#5C6F68] bg-[#EEF3F0] border border-[#DCE3DF] px-2 py-1 rounded-lg">
+                <span className="text-[10px] font-mono text-[#475D54] bg-[#ECF2EF] border border-[#D6E2DC] px-2 py-1 rounded-lg">
                   {isEs ? 'Vista activa:' : 'Active tab:'} {station.targetTab}
                 </span>
               </div>
@@ -509,29 +492,8 @@ export default function GuidedTourModal({
               </h3>
             </div>
 
-            {/* Pro Mode Notice when user is currently in Simple Mode */}
-            {needsProSwitch && (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-[#EEF3F0] border border-[#C3DAC3] text-xs">
-                <div className="flex items-start gap-2.5 text-[#14213D]">
-                  <Sliders className="w-4 h-4 text-[#14213D] shrink-0 mt-0.5" />
-                  <span className="text-[#5C6F68]">
-                    {isEs
-                      ? 'Esta estación pertenece al Modo Pro. Al hacer clic en "Ir a usar este módulo ahora" activaremos Modo Pro automáticamente (puedes volver a Simple cuando quieras).'
-                      : 'This station belongs to Pro Mode. Clicking "Go use this module now" will switch to Pro Mode automatically (you can switch back anytime).'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setMode('pro')}
-                  className="px-3 py-1.5 rounded-lg bg-[#14213D] hover:bg-[#1E3158] text-white font-semibold text-[11px] transition cursor-pointer shrink-0"
-                >
-                  {isEs ? 'Activar Modo Pro' : 'Enable Pro Mode'}
-                </button>
-              </div>
-            )}
-
             {/* What this module does */}
-            <div className="p-4 rounded-xl bg-[#F4F7F5] border border-[#DCE3DF] space-y-1.5">
+            <div className="p-4 rounded-xl bg-[#F5F8F6] border border-[#D6E2DC] space-y-1.5">
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#14213D]">
                 {isEs ? '¿Qué hace este módulo?' : 'What does this module do?'}
               </div>
@@ -541,8 +503,8 @@ export default function GuidedTourModal({
             </div>
 
             {/* Step-by-step usage */}
-            <div className="p-4 rounded-xl bg-[#F4F7F5] border border-[#DCE3DF] space-y-3">
-              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#5C6F68]">
+            <div className="p-4 rounded-xl bg-[#F5F8F6] border border-[#D6E2DC] space-y-3">
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#475D54]">
                 <ListChecks className="w-4 h-4" />
                 <span>{isEs ? 'Cómo usarlo paso a paso' : 'How to use it step-by-step'}</span>
               </div>
@@ -551,9 +513,9 @@ export default function GuidedTourModal({
                 {(isEs ? station.stepsEs : station.stepsEn).map((stepText, idx) => (
                   <li
                     key={idx}
-                    className="flex items-start gap-3 text-xs sm:text-[13px] text-[#5C6F68] leading-relaxed"
+                    className="flex items-start gap-3 text-xs sm:text-[13px] text-[#475D54] leading-relaxed"
                   >
-                    <span className="w-5 h-5 rounded-lg bg-[#D5ECD4] border border-[#C3DAC3] text-[#14213D] font-mono tabular-nums font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+                    <span className="w-5 h-5 rounded-lg bg-[#E6F6EE] border border-[#B3E2CA] text-[#14213D] font-mono tabular-nums font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
                       {idx + 1}
                     </span>
                     <span className="text-[#14213D]">{stepText}</span>
@@ -563,8 +525,8 @@ export default function GuidedTourModal({
             </div>
 
             {/* Expert Tip */}
-            <div className="p-4 rounded-xl bg-[#EEF3F0] border border-[#C3DAC3] flex items-start gap-3">
-              <div className="w-8 h-8 rounded-lg bg-[#D5ECD4] border border-[#C3DAC3] flex items-center justify-center shrink-0">
+            <div className="p-4 rounded-xl bg-[#ECF2EF] border border-[#B3E2CA] flex items-start gap-3">
+              <div className="w-8 h-8 rounded-lg bg-[#E6F6EE] border border-[#B3E2CA] flex items-center justify-center shrink-0">
                 <Lightbulb className="w-4 h-4 text-[#14213D]" />
               </div>
               <div className="space-y-1">
@@ -573,7 +535,7 @@ export default function GuidedTourModal({
                     ? 'Tip Experto de Entregabilidad y Conversión'
                     : 'Expert Deliverability & Conversion Tip'}
                 </div>
-                <p className="text-xs text-[#5C6F68] leading-relaxed">
+                <p className="text-xs text-[#475D54] leading-relaxed">
                   {isEs ? station.tipEs : station.tipEn}
                 </p>
               </div>
@@ -582,28 +544,28 @@ export default function GuidedTourModal({
         </div>
 
         {/* Footer Controls */}
-        <div className="px-5 sm:px-6 py-4 border-t border-[#DCE3DF] bg-[#F4F7F5] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-5 sm:px-6 py-4 border-t border-[#D6E2DC] bg-[#F5F8F6] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
             <button
               type="button"
               disabled={isFirst}
               onClick={() => goToStep(currentStep - 1)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-[#EEF3F0] disabled:opacity-40 disabled:pointer-events-none border border-[#DCE3DF] text-xs font-semibold text-[#14213D] transition cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white hover:bg-[#ECF2EF] disabled:opacity-40 disabled:pointer-events-none border border-[#D6E2DC] text-xs font-semibold text-[#14213D] transition cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>{isEs ? 'Anterior' : 'Previous'}</span>
             </button>
 
-            <span className="hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#5C6F68] font-mono">
-              <kbd className="px-1.5 py-0.5 rounded bg-white border border-[#DCE3DF] text-[#14213D]">
+            <span className="hidden lg:inline-flex items-center gap-1.5 text-[11px] text-[#475D54] font-mono">
+              <kbd className="px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#14213D]">
                 ←
               </kbd>
-              <kbd className="px-1.5 py-0.5 rounded bg-white border border-[#DCE3DF] text-[#14213D]">
+              <kbd className="px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#14213D]">
                 →
               </kbd>
               <span>{isEs ? 'Navegar' : 'Navigate'}</span>
               <span>•</span>
-              <kbd className="px-1.5 py-0.5 rounded bg-white border border-[#DCE3DF] text-[#14213D]">
+              <kbd className="px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#14213D]">
                 ESC
               </kbd>
               <span>{isEs ? 'Cerrar' : 'Close'}</span>
@@ -614,7 +576,7 @@ export default function GuidedTourModal({
             <button
               type="button"
               onClick={handleUseModuleNow}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#D5ECD4] hover:bg-[#C3DAC3] border border-[#C3DAC3] text-[#14213D] text-xs font-bold transition cursor-pointer"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 border border-[#B3E2CA] text-[#14213D] text-xs font-bold transition cursor-pointer"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>{isEs ? 'Ir a usar este módulo ahora' : 'Go use this module now'}</span>
@@ -624,7 +586,7 @@ export default function GuidedTourModal({
               <button
                 type="button"
                 onClick={() => goToStep(currentStep + 1)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#14213D] hover:bg-[#1E3158] text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#14213D] hover:bg-[#1D2F54] text-white text-xs font-bold shadow-sm transition cursor-pointer"
               >
                 <span>{isEs ? 'Siguiente' : 'Next'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -633,7 +595,7 @@ export default function GuidedTourModal({
               <button
                 type="button"
                 onClick={handleClose}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#14213D] hover:bg-[#1E3158] text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#14213D] hover:bg-[#1D2F54] text-white text-xs font-bold shadow-sm transition cursor-pointer"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>{isEs ? 'Finalizar Tour' : 'Finish Tour'}</span>

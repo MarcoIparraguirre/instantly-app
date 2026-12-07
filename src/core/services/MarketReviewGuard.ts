@@ -14,7 +14,7 @@ export function getEligibleLeadsForDispatch(
     if (lead.status === 'pending') {
       return true;
     }
-    if (lead.status === 'sent' && lead.lastContactedAt) {
+    if ((lead.status === 'sent' || lead.status === 'opened') && lead.lastContactedAt) {
       const nextStepNum = lead.currentStep || 1;
       const nextStep = campaign.steps.find(s => s.stepNumber === nextStepNum);
       if (!nextStep) return false;
