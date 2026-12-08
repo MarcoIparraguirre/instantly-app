@@ -164,12 +164,22 @@ function HomeContent() {
     return () => clearTimeout(timer);
   }, [currentWorkspace.id, userRole, fetchInitialData]);
 
-  // Listen to global custom event to open the interactive Guided Tour
+  // Listen to global custom events (tour modal and cross-view tab navigation)
   useEffect(() => {
     const handleOpenTour = () => setIsTourOpen(true);
+    const handleNavigateTab = (ev: Event) => {
+      const targetTab = (ev as CustomEvent<string>).detail;
+      if (targetTab && canAccessTab(userRole, targetTab)) {
+        setCurrentTab(targetTab);
+      }
+    };
     window.addEventListener('misender:open-tour', handleOpenTour);
-    return () => window.removeEventListener('misender:open-tour', handleOpenTour);
-  }, []);
+    window.addEventListener('misender:navigate-tab', handleNavigateTab);
+    return () => {
+      window.removeEventListener('misender:open-tour', handleOpenTour);
+      window.removeEventListener('misender:navigate-tab', handleNavigateTab);
+    };
+  }, [userRole]);
 
   // Refresh accounts lightly when switching tabs so OnboardingChecklist reflects live mailbox state
   useEffect(() => {

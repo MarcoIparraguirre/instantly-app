@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '@/core/supabase/client';
-import { Workspace, SAAS_PLANS, normalizePlan, SubscriptionStatus } from '@/types';
+import { Workspace, SAAS_PLANS, TRIAL_QUOTA_CAPS, normalizePlan, SubscriptionStatus } from '@/types';
+import { checkWorkspaceCreationQuota } from '@/core/services/WorkspaceQuotaService';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -184,28 +185,71 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Workspace name is required' }, { status: 400 });
     }
 
-    const plan = normalizePlan(body.plan);
-    const planConfig = SAAS_PLANS[plan];
+    const callerRole = req.headers.get('x-user-role')?.trim() || '';
+    const isSuperAdmin = callerRole === 'super_admin';
+    const quota = await checkWorkspaceCreationQuota({
+      agencyId: body.agencyId,
+      ownerId: body.ownerId,
+      ownerEmail: body.ownerEmail,
+      callerRole,
+    });
+    if (!quota.allowed) {
+      return NextResponse.json(quota, { status: quota.status });
+    }
+
     const nowIso = new Date().toISOString();
     const agencyId =
       typeof body.agencyId === 'string' && body.agencyId.trim()
         ? body.agencyId.trim()
         : `ag-${uuidv4().slice(0, 8)}`;
 
+    let plan = normalizePlan(body.plan);
+    let planConfig = SAAS_PLANS[plan];
+    let subscriptionStatus = (body.subscriptionStatus || 'trialing') as SubscriptionStatus;
+    let trialEndsAt = body.trialEndsAt || getDefaultTrialEndsAt();
+    let credits = Number.isFinite(Number(body.credits)) ? Number(body.credits) : planConfig.credits;
+    let maxAccounts = Number.isFinite(Number(body.maxAccounts))
+      ? Number(body.maxAccounts)
+      : planConfig.maxAccounts;
+    let maxLeads = Number.isFinite(Number(body.maxLeads))
+      ? Number(body.maxLeads)
+      : planConfig.maxLeads;
+    let billingProvider = body.billingProvider || 'sandbox';
+
+    if (!isSuperAdmin) {
+      if (quota.workspace) {
+        plan = normalizePlan(quota.inheritedPlan || quota.workspace.plan);
+        planConfig = SAAS_PLANS[plan];
+        subscriptionStatus = quota.inheritedStatus || quota.workspace.subscriptionStatus || 'active';
+        trialEndsAt = quota.inheritedTrialEndsAt || trialEndsAt;
+        billingProvider = quota.inheritedBillingProvider || quota.workspace.billingProvider || 'sandbox';
+        credits = planConfig.credits;
+        maxAccounts = planConfig.maxAccounts;
+        maxLeads = planConfig.maxLeads;
+      } else {
+        plan = 'starter';
+        planConfig = SAAS_PLANS.starter;
+        subscriptionStatus = 'trialing';
+        credits = TRIAL_QUOTA_CAPS.credits;
+        maxAccounts = planConfig.maxAccounts;
+        maxLeads = planConfig.maxLeads;
+      }
+    }
+
     const newWorkspace: Workspace = {
       id: body.id || `ws-${uuidv4()}`,
       name: (body.name || body.clientName || 'Nuevo Workspace').trim(),
       clientName: (body.clientName || 'Internal').trim(),
-      credits: Number.isFinite(Number(body.credits)) ? Number(body.credits) : planConfig.credits,
+      credits,
       agencyId,
       ownerId: body.ownerId || undefined,
       ownerEmail: body.ownerEmail || undefined,
       plan,
-      subscriptionStatus: (body.subscriptionStatus || 'trialing') as SubscriptionStatus,
-      trialEndsAt: body.trialEndsAt || getDefaultTrialEndsAt(),
-      maxAccounts: Number.isFinite(Number(body.maxAccounts)) ? Number(body.maxAccounts) : planConfig.maxAccounts,
-      maxLeads: Number.isFinite(Number(body.maxLeads)) ? Number(body.maxLeads) : planConfig.maxLeads,
-      billingProvider: body.billingProvider || 'sandbox',
+      subscriptionStatus,
+      trialEndsAt,
+      maxAccounts,
+      maxLeads,
+      billingProvider,
       createdAt: nowIso,
       updatedAt: nowIso,
     };

@@ -22,6 +22,7 @@ import {
   Campaign,
   SenderAccount,
   ROLE_PERMISSIONS,
+  hasWorkspaceFeature,
   normalizeRole,
 } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
@@ -41,13 +42,16 @@ interface UniboxViewProps {
 
 export default function UniboxView(props: UniboxViewProps) {
   const { user, currentWorkspace } = useAuth();
-  const isReadOnly = ROLE_PERMISSIONS[normalizeRole(user?.role)].isReadOnly;
+  const role = normalizeRole(user?.role);
+  const isReadOnly = ROLE_PERMISSIONS[role].isReadOnly;
+  const aiReplyAllowed = role === 'super_admin' || hasWorkspaceFeature(currentWorkspace, 'uniboxAi');
 
   return (
     <UniboxViewContent
       key={currentWorkspace.id}
       workspaceId={currentWorkspace.id}
       isReadOnly={isReadOnly}
+      aiReplyAllowed={aiReplyAllowed}
       {...props}
     />
   );
@@ -56,11 +60,13 @@ export default function UniboxView(props: UniboxViewProps) {
 interface UniboxViewContentProps extends UniboxViewProps {
   workspaceId: string;
   isReadOnly: boolean;
+  aiReplyAllowed: boolean;
 }
 
 function UniboxViewContent({
   workspaceId,
   isReadOnly,
+  aiReplyAllowed,
   leads = [],
   campaigns = [],
   accounts = [],
@@ -441,6 +447,16 @@ function UniboxViewContent({
 
   const handleSuggestAiReply = async () => {
     if (isReadOnly || !activeThread) return;
+    if (!aiReplyAllowed) {
+      showToast({
+        title:
+          language === 'es'
+            ? 'Sugerencias IA disponibles desde el plan Growth'
+            : 'AI reply suggestions require Growth plan',
+        variant: 'info'
+      });
+      return;
+    }
     const lastMsg = activeThread.messages[activeThread.messages.length - 1];
     if (!lastMsg) return;
 
@@ -450,6 +466,7 @@ function UniboxViewContent({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          workspaceId,
           subject: lastMsg.subject,
           body: lastMsg.body,
           leadName: activeThread.leadName,
@@ -463,9 +480,10 @@ function UniboxViewContent({
       } else {
         showToast({
           title:
-            language === 'es'
+            data?.error ||
+            (language === 'es'
               ? 'No se pudo generar una sugerencia de respuesta'
-              : 'Could not generate AI reply suggestion',
+              : 'Could not generate AI reply suggestion'),
           variant: 'error'
         });
       }
@@ -1148,10 +1166,14 @@ function UniboxViewContent({
                     type="button"
                     onClick={handleSuggestAiReply}
                     disabled={isReadOnly || selectedThreadUnsubscribed || isGeneratingSuggestion}
-                    className="flex items-center gap-1.5 text-[11px] font-semibold text-[#143326] bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 disabled:opacity-40 disabled:cursor-not-allowed border border-[#B3E2CA] px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                    className={`flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      aiReplyAllowed
+                        ? 'text-[#143326] bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 border-[#B3E2CA]'
+                        : 'text-[#475D54] bg-[#F5F8F6] hover:bg-[#ECF2EF] border-[#D6E2DC]'
+                    }`}
                   >
                     <Sparkles
-                      className={`w-3 h-3 text-[#0D9E59] ${isGeneratingSuggestion ? 'animate-spin' : ''}`}
+                      className={`w-3 h-3 ${aiReplyAllowed ? 'text-[#0D9E59]' : 'text-[#475D54]'} ${isGeneratingSuggestion ? 'animate-spin' : ''}`}
                     />
                     <span>
                       {isGeneratingSuggestion
@@ -1162,6 +1184,11 @@ function UniboxViewContent({
                           ? 'Sugerir Respuesta IA'
                           : 'Suggest AI Reply'}
                     </span>
+                    {!aiReplyAllowed && (
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#14213D]">
+                        Growth
+                      </span>
+                    )}
                   </button>
                 </div>
 

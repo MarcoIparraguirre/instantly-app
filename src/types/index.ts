@@ -115,6 +115,18 @@ export function getDefaultTabForRole(role?: UserRole | string | null): AppTab {
   return normalizeRole(role) === 'super_admin' ? 'backoffice' : 'campaigns';
 }
 
+export type PlanFeatureKey =
+  | 'warmup'
+  | 'uniboxAi'
+  | 'aiPersonalize'
+  | 'copilot'
+  | 'crm'
+  | 'automations'
+  | 'webhooks'
+  | 'publicApi'
+  | 'multichannel'
+  | 'clientPortal';
+
 export interface PlanConfig {
   id: WorkspacePlan;
   name: string;
@@ -122,6 +134,9 @@ export interface PlanConfig {
   maxAccounts: number;
   maxLeads: number;
   credits: number;
+  maxWorkspaces: number;
+  maxSeats: number;
+  features: Record<PlanFeatureKey, boolean>;
 }
 
 export const SAAS_PLANS: Record<WorkspacePlan, PlanConfig> = {
@@ -129,17 +144,45 @@ export const SAAS_PLANS: Record<WorkspacePlan, PlanConfig> = {
     id: 'starter',
     name: 'Starter',
     monthlyPriceUsd: 39,
-    maxAccounts: 3,
-    maxLeads: 1000,
+    maxAccounts: 5,
+    maxLeads: 2000,
     credits: 1000,
+    maxWorkspaces: 1,
+    maxSeats: 1,
+    features: {
+      warmup: true,
+      uniboxAi: false,
+      aiPersonalize: false,
+      copilot: false,
+      crm: false,
+      automations: false,
+      webhooks: false,
+      publicApi: false,
+      multichannel: false,
+      clientPortal: false,
+    },
   },
   growth: {
     id: 'growth',
     name: 'Growth',
     monthlyPriceUsd: 79,
-    maxAccounts: 10,
-    maxLeads: 10000,
-    credits: 2500,
+    maxAccounts: 15,
+    maxLeads: 15000,
+    credits: 3000,
+    maxWorkspaces: 3,
+    maxSeats: 3,
+    features: {
+      warmup: true,
+      uniboxAi: true,
+      aiPersonalize: true,
+      copilot: true,
+      crm: true,
+      automations: true,
+      webhooks: false,
+      publicApi: false,
+      multichannel: false,
+      clientPortal: false,
+    },
   },
   agency: {
     id: 'agency',
@@ -148,6 +191,20 @@ export const SAAS_PLANS: Record<WorkspacePlan, PlanConfig> = {
     maxAccounts: 999,
     maxLeads: 50000,
     credits: 15000,
+    maxWorkspaces: 10,
+    maxSeats: 999,
+    features: {
+      warmup: true,
+      uniboxAi: true,
+      aiPersonalize: true,
+      copilot: true,
+      crm: true,
+      automations: true,
+      webhooks: true,
+      publicApi: true,
+      multichannel: true,
+      clientPortal: true,
+    },
   },
 };
 
@@ -161,12 +218,19 @@ export function normalizePlan(plan?: string | null): WorkspacePlan {
 export const TRIAL_QUOTA_CAPS = {
   maxAccounts: 2,
   maxLeads: 150,
+  credits: 100,
+  maxWorkspaces: 1,
+  maxSeats: 1,
 } as const;
 
 export interface EffectiveWorkspaceLimits {
+  effectivePlan: WorkspacePlan;
   maxAccounts: number;
   maxLeads: number;
   credits: number;
+  maxWorkspaces: number;
+  maxSeats: number;
+  features: Record<PlanFeatureKey, boolean>;
   isTrial: boolean;
 }
 
@@ -174,8 +238,15 @@ export function getPlanConfig(plan?: string | null): PlanConfig {
   return SAAS_PLANS[normalizePlan(plan)];
 }
 
+export function getRequiredPlanForFeature(feature: PlanFeatureKey): WorkspacePlan {
+  if (SAAS_PLANS.starter.features[feature]) return 'starter';
+  if (SAAS_PLANS.growth.features[feature]) return 'growth';
+  return 'agency';
+}
+
 export function getEffectiveWorkspaceLimits(
-  ws: Pick<Workspace, 'plan' | 'subscriptionStatus' | 'maxAccounts' | 'maxLeads' | 'credits'>
+  ws: Pick<Workspace, 'plan' | 'subscriptionStatus' | 'maxAccounts' | 'maxLeads'> &
+    Partial<Pick<Workspace, 'credits'>>
 ): EffectiveWorkspaceLimits {
   const planConfig = getPlanConfig(ws.plan);
   const baseAccounts = Number.isFinite(Number(ws.maxAccounts))
@@ -191,19 +262,35 @@ export function getEffectiveWorkspaceLimits(
 
   if (isTrial) {
     return {
+      effectivePlan: 'starter',
       maxAccounts: Math.min(baseAccounts, TRIAL_QUOTA_CAPS.maxAccounts),
       maxLeads: Math.min(baseLeads, TRIAL_QUOTA_CAPS.maxLeads),
-      credits,
+      credits: Math.min(credits, TRIAL_QUOTA_CAPS.credits),
+      maxWorkspaces: TRIAL_QUOTA_CAPS.maxWorkspaces,
+      maxSeats: TRIAL_QUOTA_CAPS.maxSeats,
+      features: { ...SAAS_PLANS.starter.features },
       isTrial: true,
     };
   }
 
   return {
+    effectivePlan: planConfig.id,
     maxAccounts: baseAccounts,
     maxLeads: baseLeads,
     credits,
+    maxWorkspaces: planConfig.maxWorkspaces,
+    maxSeats: planConfig.maxSeats,
+    features: { ...planConfig.features },
     isTrial: false,
   };
+}
+
+export function hasWorkspaceFeature(
+  ws: Pick<Workspace, 'plan' | 'subscriptionStatus' | 'maxAccounts' | 'maxLeads'> &
+    Partial<Pick<Workspace, 'credits'>>,
+  feature: PlanFeatureKey
+): boolean {
+  return Boolean(getEffectiveWorkspaceLimits(ws).features[feature]);
 }
 
 export interface Workspace {

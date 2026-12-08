@@ -817,14 +817,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       try {
+        const isAdditionalWorkspace = workspacesRef.current.length > 0;
+        const effectivePlan = isAdditionalWorkspace
+          ? input.plan || currentWorkspace.plan || 'starter'
+          : input.plan || 'starter';
+        const effectiveStatus = isAdditionalWorkspace
+          ? input.subscriptionStatus || currentWorkspace.subscriptionStatus || 'active'
+          : input.subscriptionStatus || 'trialing';
+
         const res = await fetch('/api/workspaces', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             name,
             clientName: input.clientName?.trim() || 'Internal',
-            plan: input.plan || 'growth',
-            subscriptionStatus: input.subscriptionStatus || 'trialing',
+            plan: effectivePlan,
+            subscriptionStatus: effectiveStatus,
             agencyId: input.agencyId ?? user?.agencyId,
             ownerId: input.ownerId ?? user?.id,
             ownerEmail: input.ownerEmail ?? user?.email,
@@ -846,7 +854,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: err instanceof Error ? err.message : 'Network error creating workspace' };
       }
     },
-    [persistWorkspacesLocally, user]
+    [currentWorkspace.plan, currentWorkspace.subscriptionStatus, persistWorkspacesLocally, user]
   );
 
   const updateWorkspaces = useCallback(
@@ -1212,8 +1220,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const fullName = metadata?.fullName?.trim() || cleanEmail.split('@')[0];
       const company = metadata?.company?.trim() || 'Mi Agencia';
       const workspaceName = metadata?.workspaceName?.trim() || company;
-      const plan = metadata?.plan || 'growth';
       const isFounder = isFounderEmail(cleanEmail);
+      const plan: WorkspacePlan = isFounder ? metadata?.plan || 'agency' : 'starter';
       const signupRole: UserRole = isFounder ? 'super_admin' : 'admin';
       const signupAgencyId = isFounder
         ? 'ag-founder'

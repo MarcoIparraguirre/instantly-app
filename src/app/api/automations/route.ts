@@ -6,6 +6,7 @@ import {
   isValidAutomationActionType,
   isValidAutomationTrigger
 } from '@/core/services/AutomationEngineService';
+import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
 
 function resolveWorkspaceId(req: NextRequest, bodyWorkspaceId?: unknown): string {
   const { searchParams } = new URL(req.url);
@@ -40,6 +41,11 @@ export async function GET(req: NextRequest) {
       req.headers.get('x-workspace-id')?.trim() ||
       undefined;
 
+    const access = await checkFeatureAccess(workspaceId, 'automations');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
+
     const [rules, runs] = await Promise.all([
       AutomationEngineService.getRules(workspaceId),
       AutomationEngineService.getRuns(workspaceId)
@@ -62,6 +68,11 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
     const workspaceId = resolveWorkspaceId(req, body?.workspaceId);
+
+    const access = await checkFeatureAccess(workspaceId, 'automations');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
 
     if (body?.action === 'test') {
       const rawTrigger = body.triggerEvent ?? body.trigger ?? 'lead.interested';
@@ -152,6 +163,17 @@ export async function POST(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
+    const workspaceId = resolveWorkspaceId(req, body?.workspaceId);
+    const access = await checkFeatureAccess(
+      typeof body.workspaceId === 'string' && body.workspaceId.trim()
+        ? body.workspaceId.trim()
+        : req.headers.get('x-workspace-id')?.trim() || new URL(req.url).searchParams.get('workspaceId')?.trim() || undefined,
+      'automations'
+    );
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
+    void workspaceId;
     const id = typeof body?.id === 'string' ? body.id.trim() : '';
     if (!id) {
       return NextResponse.json({ error: 'Automation rule id is required' }, { status: 400 });
@@ -208,6 +230,16 @@ export async function PUT(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
+    const explicitWs =
+      searchParams.get('workspaceId')?.trim() ||
+      req.headers.get('x-workspace-id')?.trim() ||
+      undefined;
+    if (explicitWs) {
+      const access = await checkFeatureAccess(explicitWs, 'automations');
+      if (!access.allowed) {
+        return NextResponse.json(access, { status: access.status });
+      }
+    }
     let id = searchParams.get('id')?.trim() || '';
     if (!id) {
       try {

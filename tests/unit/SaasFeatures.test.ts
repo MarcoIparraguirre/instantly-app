@@ -138,7 +138,19 @@ import { GET as getCronDispatch, POST as postCronDispatch } from '@/app/api/cron
 import { GET as getCronWarmup, POST as postCronWarmup } from '@/app/api/cron/warmup/route';
 import { GET as getAccountsOAuth, POST as postAccountsOAuth } from '@/app/api/accounts/oauth/route';
 import { GET as getTeam, POST as postTeam, PUT as putTeam, DELETE as deleteTeam } from '@/app/api/team/route';
-import { Campaign, SAAS_PLANS, ROLE_PERMISSIONS, normalizeRole, canAccessTab } from '@/types';
+import {
+  applyExchangeSpread,
+  DEFAULT_BASE_USD_TO_ARS,
+  getUsdToArsRate,
+} from '@/core/billing/exchangeRate';
+import {
+  Campaign,
+  SAAS_PLANS,
+  TRIAL_QUOTA_CAPS,
+  ROLE_PERMISSIONS,
+  normalizeRole,
+  canAccessTab,
+} from '@/types';
 
 describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
   const originalEnv = { ...process.env };
@@ -151,7 +163,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
     mockState.upsertedUserProfiles = [];
     (globalThis as unknown as { __misenderWorkspacesStore?: unknown }).__misenderWorkspacesStore = undefined;
     (globalThis as unknown as { __misenderTeamStore?: unknown }).__misenderTeamStore = undefined;
-    (globalThis as unknown as { __misenderMepRateCache?: unknown }).__misenderMepRateCache = undefined;
+    (globalThis as unknown as { __sendipidesUsdArsRateCache?: unknown }).__sendipidesUsdArsRateCache = undefined;
 
     delete process.env.STRIPE_SECRET_KEY;
     delete process.env.STRIPE_WEBHOOK_SECRET;
@@ -279,12 +291,12 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(mockState.upsertedWorkspaces).toHaveLength(0);
     });
 
-    it('POST creates a new SaaS workspace with 7-day trial and plan limits', async () => {
+    it('POST enforces Starter-capped trial on public signup and allows super_admin override', async () => {
       const req = new NextRequest('http://localhost:3000/api/workspaces', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: 'Agency Client Alpha',
+          name: 'Client Alpha Trial',
           clientName: 'Alpha Corp',
           plan: 'agency',
           ownerId: 'user-123',
@@ -297,13 +309,132 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
 
       expect(res.status).toBe(201);
       expect(data.id).toMatch(/^ws-/);
-      expect(data.name).toBe('Agency Client Alpha');
-      expect(data.plan).toBe('agency');
+      expect(data.name).toBe('Client Alpha Trial');
+      expect(data.plan).toBe('starter');
       expect(data.subscriptionStatus).toBe('trialing');
-      expect(data.maxAccounts).toBe(SAAS_PLANS.agency.maxAccounts);
-      expect(data.maxLeads).toBe(SAAS_PLANS.agency.maxLeads);
-      expect(data.credits).toBe(SAAS_PLANS.agency.credits);
+      expect(data.maxAccounts).toBe(SAAS_PLANS.starter.maxAccounts);
+      expect(data.maxLeads).toBe(SAAS_PLANS.starter.maxLeads);
+      expect(data.credits).toBe(TRIAL_QUOTA_CAPS.credits);
       expect(Date.parse(data.trialEndsAt)).toBeGreaterThan(Date.now());
+
+      const adminReq = new NextRequest('http://localhost:3000/api/workspaces', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-role': 'super_admin',
+        },
+        body: JSON.stringify({
+          name: 'Concierge Agency WS',
+          clientName: 'Vip Corp',
+          plan: 'agency',
+          subscriptionStatus: 'active',
+          agencyId: 'ag-vip',
+        }),
+      });
+      const adminRes = await postWorkspace(adminReq);
+      const adminData = await adminRes.json();
+      expect(adminRes.status).toBe(201);
+      expect(adminData.plan).toBe('agency');
+      expect(adminData.subscriptionStatus).toBe('active');
+      expect(adminData.maxAccounts).toBe(SAAS_PLANS.agency.maxAccounts);
+      expect(adminData.credits).toBe(SAAS_PLANS.agency.credits);
+    });
+
+    it('enforces maxWorkspaces per owner/agency across Trial/Starter (1), Growth (3), and Agency (10)', async () => {
+      // 1. Trial / Starter blocks 2nd workspace with 403 QUOTA_EXCEEDED
+      const firstTrialRes = await postWorkspace(
+        new NextRequest('http://localhost:3000/api/workspaces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            name: 'Trial WS 1',
+            agencyId: 'ag-trial-cap',
+            ownerId: 'usr-trial-1',
+          }),
+        })
+      );
+      expect(firstTrialRes.status).toBe(201);
+
+      const secondTrialRes = await postWorkspace(
+        new NextRequest('http://localhost:3000/api/workspaces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            name: 'Trial WS 2',
+            agencyId: 'ag-trial-cap',
+            ownerId: 'usr-trial-1',
+          }),
+        })
+      );
+      const secondTrialData = await secondTrialRes.json();
+      expect(secondTrialRes.status).toBe(403);
+      expect(secondTrialData.code).toBe('QUOTA_EXCEEDED');
+      expect(secondTrialData.resource).toBe('workspaces');
+      expect(secondTrialData.limit).toBe(1);
+
+      // 2. Active Growth allows up to 3 workspaces inheriting growth/active and blocks 4th
+      mockState.workspaces.push({
+        id: 'ws-growth-main',
+        name: 'Growth Main',
+        client_name: 'Main',
+        agency_id: 'ag-growth-cap',
+        owner_id: 'usr-growth-1',
+        plan: 'growth',
+        subscription_status: 'active',
+        max_accounts: SAAS_PLANS.growth.maxAccounts,
+        max_leads: SAAS_PLANS.growth.maxLeads,
+        credits: SAAS_PLANS.growth.credits,
+      });
+
+      for (const n of [2, 3]) {
+        const res = await postWorkspace(
+          new NextRequest('http://localhost:3000/api/workspaces', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+            body: JSON.stringify({
+              name: `Growth Client ${n}`,
+              agencyId: 'ag-growth-cap',
+              ownerId: 'usr-growth-1',
+              plan: 'agency', // client tries to escalate, must inherit growth
+            }),
+          })
+        );
+        const wsData = await res.json();
+        expect(res.status).toBe(201);
+        expect(wsData.plan).toBe('growth');
+        expect(wsData.subscriptionStatus).toBe('active');
+      }
+
+      const fourthGrowthRes = await postWorkspace(
+        new NextRequest('http://localhost:3000/api/workspaces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            name: 'Growth Client 4',
+            agencyId: 'ag-growth-cap',
+            ownerId: 'usr-growth-1',
+          }),
+        })
+      );
+      const fourthGrowthData = await fourthGrowthRes.json();
+      expect(fourthGrowthRes.status).toBe(403);
+      expect(fourthGrowthData.resource).toBe('workspaces');
+      expect(fourthGrowthData.limit).toBe(SAAS_PLANS.growth.maxWorkspaces);
+
+      // Super Admin still bypasses cap
+      const superBypassRes = await postWorkspace(
+        new NextRequest('http://localhost:3000/api/workspaces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
+          body: JSON.stringify({
+            name: 'Growth Extra Override',
+            agencyId: 'ag-growth-cap',
+            plan: 'growth',
+            subscriptionStatus: 'active',
+          }),
+        })
+      );
+      expect(superBypassRes.status).toBe(201);
     });
 
     it('PUT updates workspace name and upgrades plan limits accurately', async () => {
@@ -428,14 +559,15 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(res.status).toBe(200);
       expect(data.success).toBe(true);
       expect(data.mode).toBe('sandbox');
-      // $149 * 0.85 = $126.65/mo => $1,519.80/year; default test rate = 1200 ARS/USD => 1,823,760 ARS
+      const expectedFallbackRate = applyExchangeSpread(DEFAULT_BASE_USD_TO_ARS);
+      // $149 * 0.85 = $126.65/mo => $1,519.80/year; fallback rate = DEFAULT_BASE_USD_TO_ARS + 5%
       expect(data.pricing).toEqual({
         planId: 'agency',
         billingCycle: 'annual',
         monthlyEquivalent: 126.65,
         totalUsd: 1519.8,
-        totalArs: Math.round(1519.8 * 1200),
-        usdToArsRate: 1200,
+        totalArs: Math.round(1519.8 * expectedFallbackRate),
+        usdToArsRate: expectedFallbackRate,
         rateSource: 'fallback',
         discountPercent: 15,
         currency: 'USD',
@@ -466,24 +598,27 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
         billingCycle: 'monthly',
         monthlyEquivalent: 79,
         totalUsd: 79,
-        totalArs: 79 * 1200,
-        usdToArsRate: 1200,
+        totalArs: Math.round(79 * expectedFallbackRate),
+        usdToArsRate: expectedFallbackRate,
         rateSource: 'fallback',
         discountPercent: 0,
         currency: 'USD',
       });
-      expect(growthData.workspace.maxAccounts).toBe(10);
-      expect(growthData.workspace.maxLeads).toBe(10000);
+      expect(growthData.workspace.maxAccounts).toBe(SAAS_PLANS.growth.maxAccounts);
+      expect(growthData.workspace.maxLeads).toBe(SAAS_PLANS.growth.maxLeads);
+      expect(SAAS_PLANS.growth.maxAccounts).toBe(15);
+      expect(SAAS_PLANS.growth.maxLeads).toBe(15000);
     });
 
-    it('GET returns usdToArsRate, webhookUrl, and gateway configuration flags', async () => {
+    it('GET returns usdToArsRate (+5% spread), webhookUrl, and gateway flags without exposing upstream provider', async () => {
+      const expectedFallbackRate = applyExchangeSpread(DEFAULT_BASE_USD_TO_ARS);
       const unconfiguredReq = new NextRequest('http://localhost:3000/api/billing/checkout');
       const unconfiguredRes = await getBillingCheckout(unconfiguredReq);
       const unconfiguredData = await unconfiguredRes.json();
 
       expect(unconfiguredRes.status).toBe(200);
       expect(unconfiguredData).toEqual({
-        usdToArsRate: 1200,
+        usdToArsRate: expectedFallbackRate,
         rateSource: 'fallback',
         mercadopagoConfigured: false,
         lemonsqueezyConfigured: false,
@@ -503,8 +638,8 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
 
       expect(configuredRes.status).toBe(200);
       expect(configuredData).toEqual({
-        usdToArsRate: 1340,
-        rateSource: 'env',
+        usdToArsRate: applyExchangeSpread(1340),
+        rateSource: 'configured',
         mercadopagoConfigured: true,
         lemonsqueezyConfigured: true,
         stripeConfigured: true,
@@ -512,8 +647,47 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       });
     });
 
+    it('getUsdToArsRate applies +5% spread over live exchange rate, falls back cleanly across endpoints, and hides upstream source', async () => {
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ venta: 1662.9, compra: 1612.5 }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
+
+      const primary = await getUsdToArsRate({ bypassTestGuard: true });
+      expect(primary).toEqual({
+        usdToArsRate: 1746.05,
+        rateSource: 'live',
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // Clear cache and simulate primary 404 -> fallback to secondary endpoint
+      (globalThis as unknown as { __sendipidesUsdArsRateCache?: unknown }).__sendipidesUsdArsRateCache = undefined;
+      fetchSpy
+        .mockResolvedValueOnce(new Response('Not found', { status: 404 }))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              blue: { value_sell: 1660 },
+              oficial: { value_sell: 1645 },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        );
+
+      const secondary = await getUsdToArsRate({ bypassTestGuard: true });
+      expect(secondary).toEqual({
+        usdToArsRate: 1743,
+        rateSource: 'live',
+      });
+    });
+
     it('POST handles provider mercadopago (Checkout Pro & recurring preapproval) with totalArs = Math.round(totalUsd * usdToArsRate)', async () => {
       process.env.MP_USD_TO_ARS_RATE = '1275.5';
+      const expectedConfiguredRate = applyExchangeSpread(1275.5);
       mockState.workspaces = [
         {
           id: 'ws-primary',
@@ -543,9 +717,11 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
 
       expect(sandboxRes.status).toBe(200);
       expect(sandboxData.mode).toBe('sandbox');
-      expect(sandboxData.pricing.usdToArsRate).toBe(1275.5);
-      expect(sandboxData.pricing.rateSource).toBe('env');
-      expect(sandboxData.pricing.totalArs).toBe(Math.round(sandboxData.pricing.totalUsd * 1275.5));
+      expect(sandboxData.pricing.usdToArsRate).toBe(expectedConfiguredRate);
+      expect(sandboxData.pricing.rateSource).toBe('configured');
+      expect(sandboxData.pricing.totalArs).toBe(
+        Math.round(sandboxData.pricing.totalUsd * expectedConfiguredRate)
+      );
       expect(sandboxData.workspace.billingProvider).toBe('mercadopago');
 
       // 2. Live MercadoPago Checkout Pro preference & recurring preapproval
@@ -590,12 +766,12 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(mpPrefData.mode).toBe('mercadopago');
       expect(mpPrefData.recurring).toBe(false);
       expect(mpPrefData.preferenceId).toBe('pref-123');
-      expect(mpPrefData.pricing.totalArs).toBe(Math.round(79 * 1275.5));
+      expect(mpPrefData.pricing.totalArs).toBe(Math.round(79 * expectedConfiguredRate));
 
       const prefCallBody = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
       expect(fetchSpy.mock.calls[0][0]).toBe('https://api.mercadopago.com/checkout/preferences');
       expect(prefCallBody.items[0].currency_id).toBe('ARS');
-      expect(prefCallBody.items[0].unit_price).toBe(Math.round(79 * 1275.5));
+      expect(prefCallBody.items[0].unit_price).toBe(Math.round(79 * expectedConfiguredRate));
       expect(prefCallBody.external_reference).toBe('ws-primary:growth:monthly');
 
       const mpRecReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
@@ -616,12 +792,14 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(mpRecData.mode).toBe('mercadopago');
       expect(mpRecData.recurring).toBe(true);
       expect(mpRecData.preapprovalId).toBe('pre-456');
-      expect(mpRecData.pricing.totalArs).toBe(Math.round(1519.8 * 1275.5));
+      expect(mpRecData.pricing.totalArs).toBe(Math.round(1519.8 * expectedConfiguredRate));
 
       const recCallBody = JSON.parse(String(fetchSpy.mock.calls[1][1]?.body));
       expect(fetchSpy.mock.calls[1][0]).toBe('https://api.mercadopago.com/preapproval');
       expect(recCallBody.auto_recurring.frequency).toBe(12);
-      expect(recCallBody.auto_recurring.transaction_amount).toBe(Math.round(1519.8 * 1275.5));
+      expect(recCallBody.auto_recurring.transaction_amount).toBe(
+        Math.round(1519.8 * expectedConfiguredRate)
+      );
       expect(recCallBody.auto_recurring.currency_id).toBe('ARS');
     });
 
@@ -912,6 +1090,59 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(validData.workspace.maxAccounts).toBe(SAAS_PLANS.growth.maxAccounts);
       expect(validData.workspace.maxLeads).toBe(SAAS_PLANS.growth.maxLeads);
       expect(validData.workspace.credits).toBe(SAAS_PLANS.growth.credits);
+    });
+
+    it('refills monthly credits on subscription renewal webhooks and syncs agency sibling workspaces', async () => {
+      mockState.workspaces = [
+        {
+          id: 'ws-ag-main',
+          name: 'Agencia Main',
+          client_name: 'Agencia',
+          agency_id: 'ag-sync-1',
+          plan: 'growth',
+          subscription_status: 'active',
+          max_accounts: SAAS_PLANS.growth.maxAccounts,
+          max_leads: SAAS_PLANS.growth.maxLeads,
+          credits: 120,
+        },
+        {
+          id: 'ws-ag-client',
+          name: 'Agencia Client 2',
+          client_name: 'Cliente',
+          agency_id: 'ag-sync-1',
+          plan: 'growth',
+          subscription_status: 'active',
+          max_accounts: SAAS_PLANS.growth.maxAccounts,
+          max_leads: SAAS_PLANS.growth.maxLeads,
+          credits: 50,
+        },
+      ];
+
+      const renewalReq = new NextRequest('http://localhost:3000/api/billing/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'invoice.paid',
+          data: {
+            object: {
+              subscription: 'sub_renew_1',
+              metadata: {
+                workspaceId: 'ws-ag-main',
+                planId: 'growth',
+              },
+            },
+          },
+        }),
+      });
+
+      const renewalRes = await postBillingWebhook(renewalReq);
+      const renewalData = await renewalRes.json();
+      expect(renewalRes.status).toBe(200);
+      expect(renewalData.handled).toBe(true);
+      expect(renewalData.workspace.credits).toBe(SAAS_PLANS.growth.credits);
+
+      const syncedSibling = mockState.workspaces.find((w) => w.id === 'ws-ag-client');
+      expect(syncedSibling?.credits).toBe(SAAS_PLANS.growth.credits);
     });
   });
 
@@ -1257,6 +1488,73 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       const delData = await delRes.json();
       expect(delRes.status).toBe(200);
       expect(delData.success).toBe(true);
+    });
+
+    it('enforces team seat quota on POST /api/team and gates viewer portal to Agency plan', async () => {
+      mockState.workspaces = [
+        {
+          id: 'ws-seats-starter',
+          name: 'Starter Seats',
+          client_name: 'Starter',
+          plan: 'starter',
+          subscription_status: 'active',
+        },
+        {
+          id: 'ws-seats-growth',
+          name: 'Growth Seats',
+          client_name: 'Growth',
+          plan: 'growth',
+          subscription_status: 'active',
+        },
+      ];
+
+      // Starter allows 1 seat
+      const s1 = await postTeam(
+        new NextRequest('http://localhost:3000/api/team', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            workspaceId: 'ws-seats-starter',
+            fullName: 'Owner Starter',
+            email: 'owner@starter.io',
+            roleId: 'admin',
+          }),
+        })
+      );
+      expect(s1.status).toBe(201);
+
+      const s2Blocked = await postTeam(
+        new NextRequest('http://localhost:3000/api/team', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            workspaceId: 'ws-seats-starter',
+            fullName: 'Second Member',
+            email: 'second@starter.io',
+            roleId: 'campaign_manager',
+          }),
+        })
+      );
+      const s2Data = await s2Blocked.json();
+      expect(s2Blocked.status).toBe(403);
+      expect(s2Data.code).toBe('QUOTA_EXCEEDED');
+      expect(s2Data.resource).toBe('seats');
+
+      // Growth allows 3 seats but blocks viewer role (clientPortal requires Agency)
+      const g1 = await postTeam(
+        new NextRequest('http://localhost:3000/api/team', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            workspaceId: 'ws-seats-growth',
+            fullName: 'Viewer Attempt',
+            email: 'client@growth.io',
+            roleId: 'viewer',
+          }),
+        })
+      );
+      expect(g1.status).toBe(403);
+      expect((await g1.json()).code).toBe('FEATURE_NOT_IN_PLAN');
     });
   });
 });

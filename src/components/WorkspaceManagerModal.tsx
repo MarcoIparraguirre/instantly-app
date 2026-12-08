@@ -2,7 +2,14 @@
 
 import React, { useState, useEffect } from 'react';
 import { Building2, Plus, Edit2, Trash2, X } from 'lucide-react';
-import { Workspace, WorkspacePlan, SAAS_PLANS, normalizePlan } from '@/types';
+import {
+  Workspace,
+  WorkspacePlan,
+  SAAS_PLANS,
+  getEffectiveWorkspaceLimits,
+  normalizePlan,
+  normalizeRole,
+} from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -26,8 +33,13 @@ export default function WorkspaceManagerModal({
 }: WorkspaceManagerModalProps) {
   const { language } = useLanguage();
   const isEs = language === 'es';
-  const { createWorkspace } = useAuth();
+  const { user, createWorkspace } = useAuth();
   const { showToast, confirm } = useFeedback();
+
+  const isSuperAdmin = normalizeRole(user?.role) === 'super_admin';
+  const effectiveLimits = getEffectiveWorkspaceLimits(currentWorkspace);
+  const activePlanName = SAAS_PLANS[normalizePlan(currentWorkspace.plan)].name;
+  const workspaceLimitReached = !isSuperAdmin && workspaces.length >= effectiveLimits.maxWorkspaces;
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -92,13 +104,13 @@ export default function WorkspaceManagerModal({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim() || isSubmitting) return;
+    if (!newName.trim() || isSubmitting || workspaceLimitReached) return;
 
     setIsSubmitting(true);
     const res = await createWorkspace({
       name: newName.trim(),
       clientName: newClient.trim() || (isEs ? 'Interno' : 'Internal'),
-      plan: newPlan,
+      plan: isSuperAdmin ? newPlan : normalizePlan(currentWorkspace.plan),
     });
     setIsSubmitting(false);
 
@@ -378,38 +390,46 @@ export default function WorkspaceManagerModal({
               </div>
             </div>
 
-            <div>
-              <label className="text-[10px] text-[#475D54] font-semibold uppercase block mb-1.5">
-                {isEs ? 'Plan SaaS Inicial (7d prueba)' : 'Initial SaaS Plan (7d trial)'}
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {(['starter', 'growth', 'agency'] as WorkspacePlan[]).map((p) => {
-                  const cfg = SAAS_PLANS[p];
-                  const selected = newPlan === p;
-                  return (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setNewPlan(p)}
-                      className={`p-2.5 rounded-lg border text-left transition cursor-pointer ${
-                        selected
-                          ? 'bg-[#E6F6EE]/50 border-[#14213D] text-[#14213D]'
-                          : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279]'
-                      }`}
-                    >
-                      <div className="text-xs font-bold text-[#14213D]">{cfg.name}</div>
-                      <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
-                        ${cfg.monthlyPriceUsd}/m
-                      </div>
-                      <div className="text-[9px] text-[#143326] font-semibold font-mono tabular-nums mt-0.5">
-                        {cfg.maxAccounts === 999 ? '∞' : cfg.maxAccounts}{' '}
-                        {isEs ? 'casillas' : 'mailboxes'}
-                      </div>
-                    </button>
-                  );
-                })}
+            {isSuperAdmin ? (
+              <div>
+                <label className="text-[10px] text-[#475D54] font-semibold uppercase block mb-1.5">
+                  {isEs ? 'Plan SaaS Inicial' : 'Initial SaaS Plan'}
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['starter', 'growth', 'agency'] as WorkspacePlan[]).map((p) => {
+                    const cfg = SAAS_PLANS[p];
+                    const selected = newPlan === p;
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setNewPlan(p)}
+                        className={`p-2.5 rounded-lg border text-left transition cursor-pointer ${
+                          selected
+                            ? 'bg-[#E6F6EE]/50 border-[#14213D] text-[#14213D]'
+                            : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279]'
+                        }`}
+                      >
+                        <div className="text-xs font-bold text-[#14213D]">{cfg.name}</div>
+                        <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
+                          ${cfg.monthlyPriceUsd}/m
+                        </div>
+                        <div className="text-[9px] text-[#143326] font-semibold font-mono tabular-nums mt-0.5">
+                          {cfg.maxAccounts === 999 ? '∞' : cfg.maxAccounts}{' '}
+                          {isEs ? 'casillas' : 'mailboxes'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="px-3 py-2 rounded-lg bg-[#F5F8F6] border border-[#D6E2DC] text-[11px] text-[#475D54]">
+                {isEs
+                  ? `Este espacio hereda la suscripción actual (${activePlanName}).`
+                  : `This workspace inherits your active subscription (${activePlanName}).`}
+              </div>
+            )}
 
             <div className="flex justify-end gap-2 pt-1">
               <button
@@ -435,6 +455,28 @@ export default function WorkspaceManagerModal({
               </button>
             </div>
           </form>
+        ) : workspaceLimitReached ? (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2">
+            <span>
+              {effectiveLimits.isTrial
+                ? isEs
+                  ? 'La prueba gratuita permite 1 workspace. Activá Growth (3) o Agency (10) en Facturación.'
+                  : 'Free trial includes 1 workspace. Upgrade to Growth (3) or Agency (10) in Billing.'
+                : isEs
+                  ? `Límite de Workspaces alcanzado (${workspaces.length}/${effectiveLimits.maxWorkspaces} en ${activePlanName}).`
+                  : `Workspace limit reached (${workspaces.length}/${effectiveLimits.maxWorkspaces} on ${activePlanName}).`}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                window.dispatchEvent(new CustomEvent('misender:navigate-tab', { detail: 'billing' }));
+              }}
+              className="px-2.5 py-1 bg-[#14213D] text-white rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer"
+            >
+              {isEs ? 'Mejorar plan' : 'Upgrade'}
+            </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -454,7 +496,8 @@ export default function WorkspaceManagerModal({
 
         <div className="pt-2 border-t border-[#D6E2DC] flex items-center justify-between text-[11px] text-[#475D54]">
           <span className="font-mono tabular-nums">
-            {workspaces.length} {isEs ? 'espacios configurados' : 'workspaces'}
+            {workspaces.length} / {isSuperAdmin ? '∞' : effectiveLimits.maxWorkspaces}{' '}
+            {isEs ? 'espacios configurados' : 'workspaces'}
           </span>
           <button
             type="button"

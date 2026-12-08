@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { container } from '@/core/container';
 import { Lead } from '@/types';
-import { checkLeadQuota } from '@/core/services/WorkspaceQuotaService';
+import { checkFeatureAccess, checkLeadQuota } from '@/core/services/WorkspaceQuotaService';
 import { buildBlocklistMatcher } from '@/core/security/suppression';
 import { parseProcessingContext } from '@/core/services/LeadContextValidator';
 
@@ -29,6 +29,10 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const workspaceId = resolveWorkspaceId(req);
+    const access = await checkFeatureAccess(workspaceId, 'publicApi');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
     const campaignId = searchParams.get('campaignId')?.trim() || undefined;
     const status = searchParams.get('status')?.trim() || undefined;
     const limit = Math.min(500, Math.max(1, Number(searchParams.get('limit')) || 100));
@@ -62,6 +66,11 @@ export async function POST(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const body = (await req.json()) as unknown;
     const workspaceId = resolveWorkspaceId(req, body);
+
+    const access = await checkFeatureAccess(workspaceId, 'publicApi');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
 
     const bodyObj =
       body && !Array.isArray(body) && typeof body === 'object'

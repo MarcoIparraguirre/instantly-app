@@ -19,7 +19,13 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useFeedback } from '@/context/FeedbackContext';
-import { TeamMember, UserRole, ROLE_PERMISSIONS, normalizeRole } from '@/types';
+import {
+  TeamMember,
+  UserRole,
+  ROLE_PERMISSIONS,
+  getEffectiveWorkspaceLimits,
+  normalizeRole,
+} from '@/types';
 
 export default function TeamManagementView() {
   const { user, visibleWorkspaces, currentWorkspace, signInAsRole } = useAuth();
@@ -53,9 +59,22 @@ function TeamManagementContent({
 
   const userRole = normalizeRole(user?.role);
   const canManageTeam = ROLE_PERMISSIONS[userRole].canManageTeam;
+  const effectiveLimits = getEffectiveWorkspaceLimits(currentWorkspace);
+  const clientPortalAllowed =
+    userRole === 'super_admin' || effectiveLimits.features.clientPortal;
 
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const workspaceMembersCount = members.filter(
+    (m) =>
+      m.workspaceId === currentWorkspace.id ||
+      Boolean(m.allowedWorkspaceIds?.includes(currentWorkspace.id))
+  ).length;
+  const seatLimitReached =
+    userRole !== 'super_admin' &&
+    effectiveLimits.maxSeats < 999 &&
+    workspaceMembersCount >= effectiveLimits.maxSeats;
 
   // Add Member form state
   const [fullName, setFullName] = useState('');
@@ -438,6 +457,10 @@ function TeamManagementContent({
               <span className="text-[11px] font-mono tabular-nums px-2.5 py-0.5 rounded-lg bg-[#ECF2EF] text-[#14213D] border border-[#D6E2DC]">
                 Workspace: {currentWorkspace.name}
               </span>
+              <span className="text-[11px] font-mono tabular-nums px-2.5 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]">
+                {isEs ? 'Asientos' : 'Seats'}: {workspaceMembersCount} /{' '}
+                {effectiveLimits.maxSeats >= 999 ? '∞' : effectiveLimits.maxSeats}
+              </span>
             </div>
             <p className="text-xs text-[#475D54] mt-1 max-w-2xl leading-relaxed">
               {isEs
@@ -522,6 +545,25 @@ function TeamManagementContent({
           </div>
         )}
 
+        {seatLimitReached && (
+          <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+            <span>
+              {isEs
+                ? `Alcanzaste el tope de usuarios del workspace (${workspaceMembersCount}/${effectiveLimits.maxSeats}). Mejora tu plan en Facturación para sumar más miembros.`
+                : `Workspace seat limit reached (${workspaceMembersCount}/${effectiveLimits.maxSeats}). Upgrade in Billing to invite more members.`}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent('misender:navigate-tab', { detail: 'billing' }))
+              }
+              className="px-2.5 py-1 rounded-lg bg-[#14213D] text-white font-semibold text-[11px] shrink-0 cursor-pointer"
+            >
+              {isEs ? 'Ver planes' : 'View plans'}
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
           <div>
             <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
@@ -578,8 +620,14 @@ function TeamManagementContent({
               <option value="campaign_manager">
                 {isEs ? 'Gestor de Campañas (SDR)' : 'Campaign Manager (SDR)'}
               </option>
-              <option value="viewer">
-                {isEs ? 'Solo Lectura (Cliente)' : 'Read Only (Client)'}
+              <option value="viewer" disabled={!clientPortalAllowed}>
+                {isEs
+                  ? clientPortalAllowed
+                    ? 'Solo Lectura (Cliente)'
+                    : 'Solo Lectura (Plan Agency)'
+                  : clientPortalAllowed
+                    ? 'Read Only (Client)'
+                    : 'Read Only (Agency plan)'}
               </option>
               <option value="admin">
                 {isEs ? 'Admin de Agencia' : 'Agency Admin'}
