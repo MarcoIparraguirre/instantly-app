@@ -15,9 +15,11 @@ import {
   UserPlus,
   RefreshCw,
   LogIn,
+  CreditCard,
 } from 'lucide-react';
 import { MetricStrip } from '@/components/ui/MetricStrip';
 import { DismissibleBanner } from '@/components/ui/Notice';
+import PaymentGatewaysPanel from '@/components/PaymentGatewaysPanel';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -64,6 +66,8 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
 
   const userRole = normalizeRole(user?.role);
 
+  const [activeSection, setActiveSection] = useState<'agencies' | 'gateways'>('agencies');
+  const [activeGatewaysCount, setActiveGatewaysCount] = useState<number>(0);
   const [allMembers, setAllMembers] = useState<TeamMember[]>([]);
   const [usdToArsRate, setUsdToArsRate] = useState<number | null>(null);
   const [loadingMembers, setLoadingMembers] = useState<boolean>(true);
@@ -106,6 +110,13 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
       if (Number(rateData?.usdToArsRate) > 0) {
         setUsdToArsRate(Number(rateData.usdToArsRate));
       }
+      setActiveGatewaysCount(
+        [
+          rateData?.mercadopagoConfigured,
+          rateData?.lemonsqueezyConfigured,
+          rateData?.stripeConfigured,
+        ].filter(Boolean).length
+      );
     } catch {
       // keep safe defaults
     } finally {
@@ -131,6 +142,13 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
         if (Number(rateData?.usdToArsRate) > 0) {
           setUsdToArsRate(Number(rateData.usdToArsRate));
         }
+        setActiveGatewaysCount(
+          [
+            rateData?.mercadopagoConfigured,
+            rateData?.lemonsqueezyConfigured,
+            rateData?.stripeConfigured,
+          ].filter(Boolean).length
+        );
       } catch {
         // keep safe defaults
       } finally {
@@ -576,7 +594,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
   return (
     <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-[#F5F8F6] text-[#14213D]">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-6">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-6">
         <div className="flex items-start gap-4">
           <div className="w-11 h-11 rounded-xl bg-[#14213D] flex items-center justify-center text-[#5EE8A5] shrink-0">
             <Crown className="w-5 h-5" />
@@ -584,20 +602,86 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-xl font-extrabold text-[#14213D] tracking-tight">
-                {isEs ? 'Consola Super Admin · Agencias y Usuarios' : 'Super Admin Console · Agencies & Users'}
+                {activeSection === 'gateways'
+                  ? isEs
+                    ? 'Consola Super Admin · Pasarelas de Pago'
+                    : 'Super Admin Console · Payment Gateways'
+                  : isEs
+                    ? 'Consola Super Admin · Agencias y Usuarios'
+                    : 'Super Admin Console · Agencies & Users'}
               </h1>
-              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]">
+              <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-lg bg-[#E6F6EE] text-[#143326] border border-[#B3E2CA]">
                 Nivel 1 • SaaS Owner
               </span>
             </div>
             <p className="text-xs text-[#475D54] mt-1 max-w-2xl leading-relaxed">
-              {isEs
-                ? 'Tu alcance como Super Admin se centra en crear agencias, asignar sus usuarios Administradores y gestionar sus planes. Cada Administrador crea luego sus Workspaces de clientes y su propio equipo.'
-                : 'Super Admin manages agencies, plans, and Agency Admin accounts. Each Agency Admin creates their own client Workspaces and team members.'}
+              {activeSection === 'gateways'
+                ? isEs
+                  ? 'Activa, configura y prueba MercadoPago, Lemon Squeezy y Stripe directamente desde aquí con almacenamiento cifrado AES-256-GCM en Supabase, sin editar variables en Vercel ni Render.'
+                  : 'Enable, configure, and test MercadoPago, Lemon Squeezy, and Stripe right here with AES-256-GCM encrypted storage in Supabase.'
+                : isEs
+                  ? 'Tu alcance como Super Admin se centra en crear agencias, asignar sus usuarios Administradores y gestionar sus planes. Cada Administrador crea luego sus Workspaces de clientes y su propio equipo.'
+                  : 'Super Admin manages agencies, plans, and Agency Admin accounts. Each Agency Admin creates their own client Workspaces and team members.'}
             </p>
           </div>
         </div>
+
+        {/* Backoffice Section Switcher */}
+        <div
+          role="tablist"
+          aria-label={isEs ? 'Secciones de Backoffice' : 'Backoffice sections'}
+          className="flex items-center bg-[#ECF2EF] border border-[#D6E2DC] rounded-xl p-1 shrink-0 self-start lg:self-auto"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === 'agencies'}
+            onClick={() => setActiveSection('agencies')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              activeSection === 'agencies'
+                ? 'bg-[#14213D] text-white shadow-sm'
+                : 'text-[#475D54] hover:text-[#14213D]'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>{isEs ? 'Agencias y Usuarios' : 'Agencies & Users'}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === 'gateways'}
+            onClick={() => setActiveSection('gateways')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              activeSection === 'gateways'
+                ? 'bg-[#14213D] text-white shadow-sm'
+                : 'text-[#475D54] hover:text-[#14213D]'
+            }`}
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            <span>{isEs ? 'Pasarelas de Pago' : 'Payment Gateways'}</span>
+            <span
+              className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded border ${
+                activeSection === 'gateways'
+                  ? 'bg-white/15 text-[#5EE8A5] border-white/25'
+                  : activeGatewaysCount > 0
+                    ? 'bg-[#E6F6EE] text-[#143326] border-[#B3E2CA]'
+                    : 'bg-white text-[#475D54] border-[#D6E2DC]'
+              }`}
+            >
+              {`${activeGatewaysCount}/3`}
+            </span>
+          </button>
+        </div>
       </div>
+
+      {activeSection === 'gateways' ? (
+        <PaymentGatewaysPanel
+          onConfigChanged={(count) => {
+            setActiveGatewaysCount(count);
+          }}
+        />
+      ) : (
+        <>
 
       {/* Flat MetricStrip Summary */}
       <MetricStrip
@@ -1362,6 +1446,8 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }
