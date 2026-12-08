@@ -65,7 +65,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
   const userRole = normalizeRole(user?.role);
 
   const [allMembers, setAllMembers] = useState<TeamMember[]>([]);
-  const [usdToArsRate, setUsdToArsRate] = useState<number>(1200);
+  const [usdToArsRate, setUsdToArsRate] = useState<number | null>(null);
   const [loadingMembers, setLoadingMembers] = useState<boolean>(true);
 
   // Concierge Agency Form State
@@ -180,7 +180,8 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
     (acc, w) => acc + SAAS_PLANS[normalizePlan(w.plan)].monthlyPriceUsd,
     0
   );
-  const estimatedMrrArs = Math.round(estimatedMrrUsd * usdToArsRate);
+  const estimatedMrrArs =
+    usdToArsRate !== null ? Math.round(estimatedMrrUsd * usdToArsRate) : null;
   const unlimitedCount = workspaces.filter((w) => (w.maxAccounts ?? 10) >= 999).length;
   const limitedMailboxesSum = workspaces.reduce(
     (acc, w) => acc + ((w.maxAccounts ?? 10) >= 999 ? 0 : (w.maxAccounts ?? 10)),
@@ -613,9 +614,12 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
             id: 'backoffice-mrr',
             label: isEs ? 'MRR Activo Estimado' : 'Estimated Active MRR',
             value: `$${estimatedMrrUsd.toLocaleString()} USD`,
-            sublabel: `≈ ARS $${estimatedMrrArs.toLocaleString('es-AR')} (${
-              isEs ? 'potencial' : 'potential'
-            } $${potentialMrrUsd} USD)`,
+            sublabel:
+              estimatedMrrArs !== null
+                ? `≈ ARS $${estimatedMrrArs.toLocaleString('es-AR')} (${
+                    isEs ? 'potencial' : 'potential'
+                  } $${potentialMrrUsd} USD)`
+                : `${isEs ? 'Potencial' : 'Potential'} $${potentialMrrUsd} USD`,
             tone: 'positive',
           },
           {
