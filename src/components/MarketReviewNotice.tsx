@@ -1,5 +1,8 @@
+'use client';
+
 import { AlertTriangle } from 'lucide-react';
 import { Campaign, Lead } from '@/types';
+import { CollapsibleNotice } from '@/components/ui/Notice';
 import {
   collectCampaignCountryCodes,
   getEligibleLeadsForDispatch,
@@ -169,16 +172,15 @@ export default function MarketReviewNotice({
   }
 
   return (
-    <aside
-      role="note"
-      aria-labelledby="market-review-notice-title"
-      className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950"
+    <CollapsibleNotice
+      variant="warning"
+      title={isEs ? 'Revisión del mercado pendiente' : 'Market review pending'}
+      icon={<AlertTriangle className="h-4 w-4 text-amber-700" aria-hidden="true" />}
+      defaultOpen={true}
+      collapseLabel={isEs ? 'Ocultar' : 'Hide'}
+      expandLabel={isEs ? 'Mostrar' : 'Show'}
     >
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-      <div className="space-y-1.5 text-[11px] leading-relaxed">
-        <h3 id="market-review-notice-title" className="text-xs font-bold">
-          {isEs ? 'Revisión del mercado pendiente' : 'Market review pending'}
-        </h3>
+      <div className="space-y-1.5 text-[11px] leading-relaxed text-amber-950">
         <p className="font-medium">{summary.statusLine}</p>
         {summary.bullets.length > 0 && (
           <ul className="list-disc pl-4 space-y-1">
@@ -190,6 +192,6 @@ export default function MarketReviewNotice({
         <p>{summary.consequencesLine}</p>
         <p className="font-medium">{summary.disclaimerLine}</p>
       </div>
-    </aside>
+    </CollapsibleNotice>
   );
 }

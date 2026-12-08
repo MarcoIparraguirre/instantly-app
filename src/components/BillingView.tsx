@@ -2,18 +2,13 @@
 
 import React, { useState, useEffect } from 'react';
 import {
-  CreditCard,
   Check,
-  Sparkles,
   Server,
   Users,
   Zap,
-  Globe,
   ShieldCheck,
   Clock,
   Building2,
-  AlertTriangle,
-  CheckCircle2,
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
@@ -21,6 +16,7 @@ import {
   Repeat,
   Settings2,
 } from 'lucide-react';
+import { CollapsibleNotice, DismissibleBanner } from '@/components/ui/Notice';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -437,9 +433,8 @@ export default function BillingView() {
         {/* Header & Active Workspace Plan Banner */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#D6E2DC] pb-5">
           <div>
-            <h1 className="text-lg font-bold text-[#14213D] flex items-center gap-2.5 tracking-tight">
-              <CreditCard className="w-5 h-5 text-[#14213D]" />
-              <span>{isEs ? 'Facturación, Planes y Límites SaaS' : 'Billing, Plans & SaaS Limits'}</span>
+            <h1 className="text-lg font-bold text-[#14213D] tracking-tight">
+              {isEs ? 'Facturación, Planes y Límites SaaS' : 'Billing, Plans & SaaS Limits'}
             </h1>
             <p className="text-xs text-[#475D54] mt-1">
               {isEs
@@ -481,22 +476,16 @@ export default function BillingView() {
           </div>
         </div>
 
-        {/* Inline Feedback Banner */}
+        {/* Inline Dismissible Feedback Banner */}
         {feedback && (
-          <div
-            className={`flex items-center gap-3 p-4 rounded-xl border text-xs font-medium ${
-              feedback.type === 'success'
-                ? 'bg-[#E6F6EE] border-[#B3E2CA] text-[#14213D]'
-                : 'bg-rose-50 border-rose-200 text-rose-700'
-            }`}
+          <DismissibleBanner
+            variant={feedback.type}
+            onDismiss={() => setFeedback(null)}
+            autoDismissMs={feedback.type === 'success' ? 6000 : undefined}
+            closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
           >
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-[#14213D] shrink-0" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-            )}
-            <span>{feedback.text}</span>
-          </div>
+            {feedback.text}
+          </DismissibleBanner>
         )}
 
         {/* Real Usage Meters */}
@@ -676,9 +665,8 @@ export default function BillingView() {
 
             {/* 3-Gateway Selector */}
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold text-[#475D54] flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-[#14213D]" />
-                <span>{isEs ? 'Pasarela:' : 'Payment Gateway:'}</span>
+              <span className="text-xs font-semibold text-[#475D54]">
+                {isEs ? 'Pasarela:' : 'Payment Gateway:'}
               </span>
 
               <button
@@ -728,7 +716,6 @@ export default function BillingView() {
                     : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:text-[#14213D] hover:border-[#6E8279]'
                 }`}
               >
-                <CreditCard className="w-3.5 h-3.5 text-[#475D54]" />
                 <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#14213D]">
                   USD
                 </span>
@@ -739,7 +726,7 @@ export default function BillingView() {
             </div>
           </div>
 
-          {/* MercadoPago Live Exchange Rate & Recurring Preapproval Toggle */}
+          {/* MercadoPago General Conversion Bar & Recurring Preapproval Toggle */}
           {provider === 'mercadopago' && (
             <div className="pt-3 border-t border-[#D6E2DC] flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="flex items-center flex-wrap gap-2 text-xs text-[#475D54] bg-[#F5F8F6] border border-[#D6E2DC] px-3 py-2 rounded-lg">
@@ -752,6 +739,13 @@ export default function BillingView() {
                     : isEs
                       ? 'Consultando cotización...'
                       : 'Fetching rate...'}
+                </span>
+                <span className="text-[10px] text-[#14213D] bg-[#E6F6EE] border border-[#B3E2CA] px-2 py-0.5 rounded font-semibold">
+                  {mpRecurring
+                    ? isEs
+                      ? 'Débito Automático'
+                      : 'Auto-Debit'
+                    : 'Checkout Pro'}
                 </span>
               </div>
 
@@ -778,7 +772,7 @@ export default function BillingView() {
           {PLAN_DETAILS.map((meta) => {
             const cfg = SAAS_PLANS[meta.id];
             const isCurrent = activePlanId === meta.id && subStatus === 'active';
-            const isTrialingThis = activePlanId === meta.id && subStatus === 'trialing';
+            const isTrialingThis = effectiveLimits.isTrial && effectiveLimits.effectivePlan === meta.id;
             const features = isEs ? meta.featuresEs : meta.featuresEn;
             const tagline = isEs ? meta.taglineEs : meta.taglineEn;
             const discountMultiplier = billingCycle === 'annual' ? 0.85 : 1;
@@ -802,8 +796,7 @@ export default function BillingView() {
                 }`}
               >
                 {meta.popular && (
-                  <div className="absolute -top-3 right-5 bg-[#14213D] text-white text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg shadow-sm flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-[#5EE8A5]" />
+                  <div className="absolute -top-3 right-5 bg-[#14213D] text-white text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg shadow-sm">
                     <span>{isEs ? 'Más Popular' : 'Most Popular'}</span>
                   </div>
                 )}
@@ -848,40 +841,29 @@ export default function BillingView() {
                       )}
                     </div>
 
-                    {/* Exact ARS Converted Price Box when MercadoPago is selected */}
+                    {/* Clean inline ARS equivalent when MercadoPago is selected */}
                     {provider === 'mercadopago' && (
-                      <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-3 space-y-1">
+                      <div className="pt-2 border-t border-[#D6E2DC]/70 flex items-baseline justify-between gap-2">
                         {activeRate !== null && monthlyEquivalentArs !== null && totalArs !== null ? (
                           <>
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="text-sm font-bold text-[#14213D] font-mono tabular-nums">
-                                {`ARS $${monthlyEquivalentArs.toLocaleString(locale)}`}
-                                <span className="text-[11px] font-normal text-[#475D54]">
-                                  {isEs ? ' / mes' : ' / mo'}
-                                </span>
+                            <span className="text-sm font-bold text-[#14213D] font-mono tabular-nums">
+                              {`ARS $${monthlyEquivalentArs.toLocaleString(locale)}`}
+                              <span className="text-[11px] font-normal text-[#475D54]">
+                                {isEs ? ' / mes' : ' / mo'}
                               </span>
-                              <span className="text-[10px] text-[#14213D] bg-[#E6F6EE] px-2 py-0.5 rounded font-semibold">
-                                {mpRecurring
-                                  ? isEs
-                                    ? 'Débito Automático'
-                                    : 'Auto-Debit'
-                                  : 'Checkout Pro'}
+                            </span>
+                            {billingCycle === 'annual' && (
+                              <span className="text-[11px] text-[#475D54] font-mono tabular-nums">
+                                {isEs
+                                  ? `ARS $${totalArs.toLocaleString(locale)} / año`
+                                  : `ARS $${totalArs.toLocaleString(locale)} / yr`}
                               </span>
-                            </div>
-                            <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
-                              {billingCycle === 'annual'
-                                ? isEs
-                                  ? `Cobro único anual: ARS $${totalArs.toLocaleString(locale)} • Cotización $${activeRate.toLocaleString(locale)}`
-                                  : `Annual charge: ARS $${totalArs.toLocaleString(locale)} • Rate $${activeRate.toLocaleString(locale)}`
-                                : isEs
-                                  ? `Conversión exacta ARS $${totalArs.toLocaleString(locale)} • Cotización $${activeRate.toLocaleString(locale)}`
-                                  : `Exact charge ARS $${totalArs.toLocaleString(locale)} • Rate $${activeRate.toLocaleString(locale)}`}
-                            </div>
+                            )}
                           </>
                         ) : (
-                          <div className="text-[11px] text-[#475D54] font-mono">
+                          <span className="text-[11px] text-[#475D54] font-mono">
                             {isEs ? 'Calculando monto en ARS...' : 'Calculating ARS amount...'}
-                          </div>
+                          </span>
                         )}
                       </div>
                     )}
@@ -1122,7 +1104,6 @@ export default function BillingView() {
                   <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-xs font-bold text-[#14213D] flex items-center gap-2">
-                        <CreditCard className="w-3.5 h-3.5 text-[#475D54]" />
                         <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#475D54]">
                           USD
                         </span>
@@ -1169,19 +1150,22 @@ export default function BillingView() {
           </div>
         )}
 
-        {/* Commercial / SuperAdmin Footer Note */}
-        <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-4 flex items-center gap-3 text-xs text-[#475D54]">
-          <ShieldCheck className="w-4 h-4 text-[#14213D] shrink-0" />
-          <span>
-            {isSuperAdmin
-              ? isEs
-                ? 'Los pagos soportan MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. En Modo Sandbox los cambios de plan y webhooks simulados activan los límites de inmediato.'
-                : 'Payments support MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. In Sandbox Mode, plan changes and simulated webhooks activate workspace limits immediately.'
-              : isEs
-                ? 'Los pagos se procesan de forma segura con MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. Los límites del plan se activan automáticamente al confirmarse el pago.'
-                : 'Payments are securely processed via MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. Plan limits activate automatically upon payment confirmation.'}
-          </span>
-        </div>
+        {/* Collapsible Commercial / SuperAdmin Footer Note */}
+        <CollapsibleNotice
+          title={isEs ? 'Medios de pago y activación automática' : 'Payment methods & instant activation'}
+          icon={<ShieldCheck className="w-4 h-4 text-[#14213D]" aria-hidden="true" />}
+          storageKey="sendipides_notice_billing_payments"
+          collapseLabel={isEs ? 'Ocultar' : 'Hide'}
+          expandLabel={isEs ? 'Mostrar' : 'Show'}
+        >
+          {isSuperAdmin
+            ? isEs
+              ? 'Los pagos soportan MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. En Modo Sandbox los cambios de plan y webhooks simulados activan los límites de inmediato.'
+              : 'Payments support MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. In Sandbox Mode, plan changes and simulated webhooks activate workspace limits immediately.'
+            : isEs
+              ? 'Los pagos se procesan de forma segura con MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. Los límites del plan se activan automáticamente al confirmarse el pago.'
+              : 'Payments are securely processed via MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. Plan limits activate automatically upon payment confirmation.'}
+        </CollapsibleNotice>
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ import BadgeDefault, { Badge } from '@/components/ui/Badge';
 import InputDefault, { Input, Select } from '@/components/ui/Input';
 import PageHeaderDefault, { PageHeader } from '@/components/ui/PageHeader';
 import MetricStripDefault, { MetricStrip } from '@/components/ui/MetricStrip';
+import { CollapsibleNotice, DismissibleBanner } from '@/components/ui/Notice';
 import { translations } from '@/i18n/translations';
 
 const FORBIDDEN_PATTERNS = [
@@ -405,5 +406,67 @@ describe('R2 & R4: Unified Console & Design Consistency Invariants', () => {
     expect(designDoc).toContain('h-12');
     expect(rulesDoc).toContain('MetricStrip');
     expect(rulesDoc).toContain('h-12');
+  });
+
+  describe('Notice primitives & UI hygiene', () => {
+    it('renders DismissibleBanner across semantic variants with accessible close button', () => {
+      const variants = ['info', 'success', 'warning', 'error'] as const;
+      for (const variant of variants) {
+        const html = renderToStaticMarkup(
+          React.createElement(
+            DismissibleBanner,
+            { variant, onDismiss: vi.fn(), closeLabel: 'Cerrar aviso test' },
+            `Mensaje ${variant}`
+          )
+        );
+        expect(html).toContain(`Mensaje ${variant}`);
+        expect(html).toContain('aria-label="Cerrar aviso test"');
+        for (const forbidden of FORBIDDEN_PATTERNS) {
+          expect(html).not.toContain(forbidden);
+        }
+      }
+    });
+
+    it('renders CollapsibleNotice exposed by default and collapsed when defaultOpen=false', () => {
+      const openHtml = renderToStaticMarkup(
+        React.createElement(
+          CollapsibleNotice,
+          { title: 'Aviso visible', defaultOpen: true },
+          'Contenido informativo'
+        )
+      );
+      expect(openHtml).toContain('aria-expanded="true"');
+      expect(openHtml).toContain('Contenido informativo');
+
+      const collapsedHtml = renderToStaticMarkup(
+        React.createElement(
+          CollapsibleNotice,
+          { title: 'Aviso oculto', defaultOpen: false },
+          'Detalle colapsado'
+        )
+      );
+      expect(collapsedHtml).toContain('aria-expanded="false"');
+      expect(collapsedHtml).not.toContain('Detalle colapsado');
+    });
+
+    it('enforces removal of decorative Sparkles, Cmd+K pill, and redundant billing conversion text', () => {
+      const topbarCode = readWorkspaceFile('src/components/Topbar.tsx');
+      expect(topbarCode).not.toContain('Sparkles');
+      expect(topbarCode).not.toContain('>⌘K<');
+      expect(topbarCode).not.toContain('⌘K');
+
+      const billingCode = readWorkspaceFile('src/components/BillingView.tsx');
+      expect(billingCode).not.toContain('Sparkles');
+      expect(billingCode).not.toContain('Conversión exacta');
+      expect(billingCode).not.toContain('Exact charge');
+
+      const authModalCode = readWorkspaceFile('src/components/AuthModal.tsx');
+      expect(authModalCode).not.toContain('Sparkles');
+
+      const noticeCode = readWorkspaceFile('src/components/ui/Notice.tsx');
+      for (const forbidden of FORBIDDEN_PATTERNS) {
+        expect(noticeCode).not.toContain(forbidden);
+      }
+    });
   });
 });

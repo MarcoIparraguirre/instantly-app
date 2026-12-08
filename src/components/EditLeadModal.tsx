@@ -6,6 +6,7 @@ import { Lead, LeadProcessingContext, LeadStatus } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
+import { DismissibleBanner } from '@/components/ui/Notice';
 
 interface EditLeadModalProps {
   isOpen: boolean;
@@ -539,9 +540,13 @@ function EditLeadForm({ lead, onClose, onSaved }: EditLeadFormProps) {
         </div>
 
         {errorMsg && (
-          <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs">
+          <DismissibleBanner
+            variant="error"
+            onDismiss={() => setErrorMsg(null)}
+            closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+          >
             {errorMsg}
-          </div>
+          </DismissibleBanner>
         )}
 
         <div className="flex justify-end gap-2.5 pt-3 border-t border-[#D6E2DC]">

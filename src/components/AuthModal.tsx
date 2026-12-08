@@ -7,15 +7,13 @@ import {
   Lock,
   User,
   Building2,
-  Sparkles,
   ShieldCheck,
   Briefcase,
   ArrowRight,
-  AlertCircle,
-  CheckCircle2,
   Eye,
   EyeOff,
 } from 'lucide-react';
+import { DismissibleBanner } from '@/components/ui/Notice';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import {
@@ -291,17 +289,24 @@ export default function AuthModal() {
         {/* Body */}
         <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
           {errorMsg && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <span>{errorMsg}</span>
-            </div>
+            <DismissibleBanner
+              variant="error"
+              onDismiss={() => setErrorMsg(null)}
+              closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+            >
+              {errorMsg}
+            </DismissibleBanner>
           )}
 
           {successMsg && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#E6F6EE]/60 border border-[#B3E2CA] text-[#14213D] text-xs">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#14213D]" />
-              <span>{successMsg}</span>
-            </div>
+            <DismissibleBanner
+              variant="success"
+              onDismiss={() => setSuccessMsg(null)}
+              autoDismissMs={5000}
+              closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+            >
+              {successMsg}
+            </DismissibleBanner>
           )}
 
           {/* TAB 1: SIGN IN */}
@@ -553,7 +558,6 @@ export default function AuthModal() {
                       ? 'Comenzar Prueba Gratis (7 días)'
                       : 'Start 7-Day Free Trial'}
                 </span>
-                <Sparkles className="w-3.5 h-3.5" />
               </button>
             </form>
           )}

@@ -12,10 +12,10 @@ import {
   Copy,
   Check,
   Play,
-  AlertCircle,
   Lock,
   Layers,
 } from 'lucide-react';
+import { CollapsibleNotice, DismissibleBanner } from '@/components/ui/Notice';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -471,26 +471,33 @@ function TeamManagementContent({
         </div>
       </div>
 
-      {/* Role Guide Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {roleCards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <div
-              key={card.role}
-              className="rounded-xl border border-[#D6E2DC] bg-white shadow-sm p-4 space-y-2.5"
-            >
-              <div className="flex items-center gap-2 font-bold text-xs text-[#14213D]">
-                <span className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${card.badgeClass}`}>
-                  <Icon className={`w-3.5 h-3.5 ${card.iconClass}`} />
-                </span>
-                <span>{card.title}</span>
+      {/* Collapsible Role Guide Cards (visible by default) */}
+      <CollapsibleNotice
+        title={isEs ? 'Guía de roles y permisos' : 'Roles & permissions guide'}
+        storageKey="sendipides_notice_team_roles"
+        collapseLabel={isEs ? 'Ocultar' : 'Hide'}
+        expandLabel={isEs ? 'Mostrar' : 'Show'}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+          {roleCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <div
+                key={card.role}
+                className="rounded-xl border border-[#D6E2DC] bg-[#F5F8F6] p-4 space-y-2"
+              >
+                <div className="flex items-center gap-2 font-bold text-xs text-[#14213D]">
+                  <span className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${card.badgeClass}`}>
+                    <Icon className={`w-3.5 h-3.5 ${card.iconClass}`} />
+                  </span>
+                  <span>{card.title}</span>
+                </div>
+                <p className="text-[11px] text-[#475D54] leading-relaxed">{card.desc}</p>
               </div>
-              <p className="text-[11px] text-[#475D54] leading-relaxed">{card.desc}</p>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      </CollapsibleNotice>
 
       {/* Add User Form */}
       <form
@@ -539,10 +546,13 @@ function TeamManagementContent({
         </div>
 
         {errorMsg && (
-          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-            <span>{errorMsg}</span>
-          </div>
+          <DismissibleBanner
+            variant="error"
+            onDismiss={() => setErrorMsg(null)}
+            closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+          >
+            {errorMsg}
+          </DismissibleBanner>
         )}
 
         {seatLimitReached && (

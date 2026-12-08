@@ -26,6 +26,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { MetricStrip } from '@/components/ui/MetricStrip';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { DismissibleBanner } from '@/components/ui/Notice';
 
 export interface AccountsViewProps {
   onAccountsUpdated?: (accounts: SenderAccount[]) => void;
@@ -946,45 +947,25 @@ function AccountsViewContent({
         />
 
         {warmupCronFeedback && (
-          <div
-            className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-medium ${
-              warmupCronFeedback.ok
-                ? 'bg-[#E6F6EE] border-[#B3E2CA] text-[#143326]'
-                : 'bg-amber-50 border-amber-200 text-amber-800'
-            }`}
+          <DismissibleBanner
+            variant={warmupCronFeedback.ok ? 'success' : 'warning'}
+            onDismiss={() => setWarmupCronFeedback(null)}
+            autoDismissMs={warmupCronFeedback.ok ? 6000 : undefined}
+            closeLabel={language === 'es' ? 'Cerrar aviso' : 'Dismiss'}
           >
-            <div className="flex items-center gap-2">
-              {warmupCronFeedback.ok ? (
-                <CheckCircle className="w-4 h-4 shrink-0 text-[#0D9E59]" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
-              )}
-              <span>{warmupCronFeedback.text}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setWarmupCronFeedback(null)}
-              className="text-[#475D54] hover:text-[#14213D] transition cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+            {warmupCronFeedback.text}
+          </DismissibleBanner>
         )}
 
         {accountSuccessNotice && (
-          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border bg-[#E6F6EE] border-[#B3E2CA] text-[#143326] text-xs font-medium">
-            <div className="flex items-center gap-2">
-              <CheckCircle className="w-4 h-4 text-[#0D9E59] shrink-0" />
-              <span>{accountSuccessNotice}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAccountSuccessNotice(null)}
-              className="text-[#475D54] hover:text-[#14213D] transition cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <DismissibleBanner
+            variant="success"
+            onDismiss={() => setAccountSuccessNotice(null)}
+            autoDismissMs={6000}
+            closeLabel={language === 'es' ? 'Cerrar aviso' : 'Dismiss'}
+          >
+            {accountSuccessNotice}
+          </DismissibleBanner>
         )}
 
         <div className="bg-white border border-[#D6E2DC] rounded-xl overflow-hidden">

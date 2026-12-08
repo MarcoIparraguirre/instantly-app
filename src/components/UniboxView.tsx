@@ -5,7 +5,7 @@ import {
   Inbox,
   Send,
   Search,
-  Sparkles,
+  Bot,
   Building2,
   ArrowUpRight,
   RefreshCw,
@@ -1172,9 +1172,11 @@ function UniboxViewContent({
                         : 'text-[#475D54] bg-[#F5F8F6] hover:bg-[#ECF2EF] border-[#D6E2DC]'
                     }`}
                   >
-                    <Sparkles
-                      className={`w-3 h-3 ${aiReplyAllowed ? 'text-[#0D9E59]' : 'text-[#475D54]'} ${isGeneratingSuggestion ? 'animate-spin' : ''}`}
-                    />
+                    {isGeneratingSuggestion ? (
+                      <RefreshCw className="w-3 h-3 text-[#0D9E59] animate-spin" />
+                    ) : (
+                      <Bot className={`w-3 h-3 ${aiReplyAllowed ? 'text-[#0D9E59]' : 'text-[#475D54]'}`} />
+                    )}
                     <span>
                       {isGeneratingSuggestion
                         ? language === 'es'

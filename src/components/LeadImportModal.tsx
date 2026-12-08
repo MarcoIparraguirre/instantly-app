@@ -23,6 +23,7 @@ import { Campaign, Lead } from '@/types';
 import { GoogleSheetsService } from '@/core/services/GoogleSheetsService';
 import { normalizeCountryInput } from '@/core/services/LeadContextValidator';
 import { MetricStrip } from '@/components/ui/MetricStrip';
+import { DismissibleBanner } from '@/components/ui/Notice';
 import MarketReviewNotice from './MarketReviewNotice';
 
 interface LeadImportModalProps {
@@ -742,13 +743,16 @@ export default function LeadImportModal({
               )}
 
               {errorMsg && (
-                <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start gap-3 text-xs text-rose-700">
-                  <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
+                <DismissibleBanner
+                  variant="error"
+                  onDismiss={() => setErrorMsg(null)}
+                  closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+                >
+                  <div className="space-y-0.5">
                     <div className="font-bold">{isEs ? 'Aviso de lectura' : 'Read notice'}</div>
                     <div className="text-[11px] leading-relaxed">{errorMsg}</div>
                   </div>
-                </div>
+                </DismissibleBanner>
               )}
             </div>
           </>
@@ -1184,10 +1188,13 @@ export default function LeadImportModal({
             </div>
 
             {errorMsg && (
-              <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex items-start gap-3 text-xs text-rose-700">
-                <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-                <div>{errorMsg}</div>
-              </div>
+              <DismissibleBanner
+                variant="error"
+                onDismiss={() => setErrorMsg(null)}
+                closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+              >
+                {errorMsg}
+              </DismissibleBanner>
             )}
             </div>
 

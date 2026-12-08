@@ -10,7 +10,6 @@ import {
   PauseCircle,
   PlayCircle,
   ShieldCheck,
-  AlertCircle,
   KeyRound,
   Trash2,
   UserPlus,
@@ -18,6 +17,7 @@ import {
   LogIn,
 } from 'lucide-react';
 import { MetricStrip } from '@/components/ui/MetricStrip';
+import { DismissibleBanner } from '@/components/ui/Notice';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -667,10 +667,13 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
           </div>
 
           {errorMsg && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <span>{errorMsg}</span>
-            </div>
+            <DismissibleBanner
+              variant="error"
+              onDismiss={() => setErrorMsg(null)}
+              closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+            >
+              {errorMsg}
+            </DismissibleBanner>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
