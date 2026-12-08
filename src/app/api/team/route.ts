@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '@/core/supabase/client';
 import { hashAccessCode, isHashedAccessCode } from '@/core/security/session';
 import { TeamMember, UserRole, ROLE_PERMISSIONS, normalizeRole } from '@/types';
+import { checkFeatureAccess, checkTeamSeatQuota } from '@/core/services/WorkspaceQuotaService';
 
 export interface SanitizedTeamMember extends Omit<TeamMember, 'accessCode'> {
   hasAccessCode: boolean;
@@ -311,6 +312,20 @@ export async function POST(req: NextRequest) {
       typeof body.workspaceId === 'string' && body.workspaceId.trim()
         ? body.workspaceId.trim()
         : 'ws-founder';
+
+    const callerRole = req.headers.get('x-user-role')?.trim() || '';
+    const seatQuota = await checkTeamSeatQuota(workspaceId, email, callerRole);
+    if (!seatQuota.allowed) {
+      return NextResponse.json(seatQuota, { status: seatQuota.status });
+    }
+
+    if (roleId === 'viewer' && callerRole !== 'super_admin') {
+      const portalAccess = await checkFeatureAccess(workspaceId, 'clientPortal');
+      if (!portalAccess.allowed) {
+        return NextResponse.json(portalAccess, { status: portalAccess.status });
+      }
+    }
+
     const allowedWorkspaceIds = normalizeAllowedWorkspaceIds(body.allowedWorkspaceIds, workspaceId);
     const agencyId =
       typeof body.agencyId === 'string' && body.agencyId.trim() ? body.agencyId.trim() : undefined;

@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
+import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const workspaceId =
+      (typeof body?.workspaceId === 'string' && body.workspaceId.trim()) ||
+      req.headers.get('x-workspace-id')?.trim() ||
+      undefined;
+    const access = await checkFeatureAccess(workspaceId, 'uniboxAi');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
+
     const { subject, body: emailBody, leadId, leadName, leadEmail, companyName } = body;
 
     if (!emailBody) {
@@ -30,7 +40,7 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json(result);
     }
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Classification error' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Classification error' }, { status: 500 });
   }
 }

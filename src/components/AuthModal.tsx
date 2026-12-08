@@ -7,23 +7,31 @@ import {
   Lock,
   User,
   Building2,
-  Sparkles,
   ShieldCheck,
   Briefcase,
   ArrowRight,
-  AlertCircle,
-  CheckCircle2,
   Eye,
   EyeOff,
 } from 'lucide-react';
+import { DismissibleBanner } from '@/components/ui/Notice';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { WorkspacePlan, SAAS_PLANS, ROLE_PERMISSIONS, normalizeRole } from '@/types';
+import {
+  WorkspacePlan,
+  SAAS_PLANS,
+  TRIAL_QUOTA_CAPS,
+  ROLE_PERMISSIONS,
+  getEffectiveWorkspaceLimits,
+  normalizePlan,
+  normalizeRole,
+} from '@/types';
 import { BrandMark } from '@/components/ui/BrandMark';
 
 export default function AuthModal() {
   const {
     user,
+    visibleWorkspaces,
+    currentWorkspace,
     isAuthModalOpen,
     authModalTab,
     setAuthModalTab,
@@ -47,7 +55,6 @@ export default function AuthModal() {
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPassword, setShowSignupPassword] = useState(false);
-  const [signupPlan, setSignupPlan] = useState<WorkspacePlan>('growth');
 
   // New Workspace (Agency) form state — shown ONLY inside the app for authenticated admins
   const [wsName, setWsName] = useState('');
@@ -60,7 +67,12 @@ export default function AuthModal() {
 
   const isWorkspaceMode = authModalTab === 'workspace';
   const effectiveRole = normalizeRole(user?.role);
+  const isSuperAdmin = effectiveRole === 'super_admin';
   const canCreateWorkspace = Boolean(user && ROLE_PERMISSIONS[effectiveRole].canManageWorkspaces);
+  const effectiveLimits = getEffectiveWorkspaceLimits(currentWorkspace);
+  const activePlanName = SAAS_PLANS[normalizePlan(currentWorkspace.plan)].name;
+  const workspaceLimitReached =
+    !isSuperAdmin && visibleWorkspaces.length >= effectiveLimits.maxWorkspaces;
 
   // Escape key listener for accessible dismissal
   useEffect(() => {
@@ -115,7 +127,7 @@ export default function AuthModal() {
       fullName,
       company,
       workspaceName: company || fullName || 'Mi Espacio SaaS',
-      plan: signupPlan,
+      plan: 'starter',
     });
     setSubmitting(false);
 
@@ -149,6 +161,15 @@ export default function AuthModal() {
       return;
     }
 
+    if (workspaceLimitReached) {
+      setErrorMsg(
+        isEs
+          ? `Límite de Workspaces alcanzado (${visibleWorkspaces.length}/${effectiveLimits.maxWorkspaces}). Mejora tu plan en Facturación.`
+          : `Workspace limit reached (${visibleWorkspaces.length}/${effectiveLimits.maxWorkspaces}). Upgrade your plan in Billing.`
+      );
+      return;
+    }
+
     setSubmitting(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -156,17 +177,18 @@ export default function AuthModal() {
     const res = await createWorkspace({
       name: wsName,
       clientName: wsClientName || 'Agency Client',
-      plan: wsPlan,
+      plan: isSuperAdmin ? wsPlan : normalizePlan(currentWorkspace.plan),
     });
 
     setSubmitting(false);
     if (res.error) {
       setErrorMsg(res.error);
     } else if (res.workspace) {
+      const wsPlanLabel = SAAS_PLANS[normalizePlan(res.workspace.plan)].name;
       setSuccessMsg(
         isEs
-          ? `Workspace "${res.workspace.name}" creado y activado con 7 días de prueba.`
-          : `Workspace "${res.workspace.name}" created and activated with 7-day trial.`
+          ? `Workspace "${res.workspace.name}" creado y activado (${wsPlanLabel}).`
+          : `Workspace "${res.workspace.name}" created and activated (${wsPlanLabel}).`
       );
       setWsName('');
       setWsClientName('');
@@ -267,17 +289,24 @@ export default function AuthModal() {
         {/* Body */}
         <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
           {errorMsg && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <span>{errorMsg}</span>
-            </div>
+            <DismissibleBanner
+              variant="error"
+              onDismiss={() => setErrorMsg(null)}
+              closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+            >
+              {errorMsg}
+            </DismissibleBanner>
           )}
 
           {successMsg && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#E6F6EE]/60 border border-[#B3E2CA] text-[#14213D] text-xs">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#14213D]" />
-              <span>{successMsg}</span>
-            </div>
+            <DismissibleBanner
+              variant="success"
+              onDismiss={() => setSuccessMsg(null)}
+              autoDismissMs={5000}
+              closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+            >
+              {successMsg}
+            </DismissibleBanner>
           )}
 
           {/* TAB 1: SIGN IN */}
@@ -503,19 +532,15 @@ export default function AuthModal() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#475D54] mb-1">
-                    {isEs ? 'Plan Trial (7 días)' : 'Trial Plan (7 days)'}
-                  </label>
-                  <select
-                    value={signupPlan}
-                    onChange={(e) => setSignupPlan(e.target.value as WorkspacePlan)}
-                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none cursor-pointer"
-                  >
-                    <option value="starter">Starter ($39/m)</option>
-                    <option value="growth">Growth ($79/m — Popular)</option>
-                    <option value="agency">Agency ($149/m)</option>
-                  </select>
+                <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg px-3 py-2 flex flex-col justify-center">
+                  <span className="text-[11px] font-semibold text-[#14213D]">
+                    {isEs ? 'Prueba Gratis 7 días (Base Starter)' : '7-Day Free Trial (Starter Base)'}
+                  </span>
+                  <span className="text-[10px] text-[#475D54] font-mono tabular-nums mt-0.5">
+                    {isEs
+                      ? `${TRIAL_QUOTA_CAPS.maxAccounts} casillas · ${TRIAL_QUOTA_CAPS.maxLeads} leads · ${TRIAL_QUOTA_CAPS.credits} créditos · ${TRIAL_QUOTA_CAPS.maxWorkspaces} workspace`
+                      : `${TRIAL_QUOTA_CAPS.maxAccounts} mailboxes · ${TRIAL_QUOTA_CAPS.maxLeads} leads · ${TRIAL_QUOTA_CAPS.credits} credits · ${TRIAL_QUOTA_CAPS.maxWorkspaces} workspace`}
+                  </span>
                 </div>
               </div>
 
@@ -533,7 +558,6 @@ export default function AuthModal() {
                       ? 'Comenzar Prueba Gratis (7 días)'
                       : 'Start 7-Day Free Trial'}
                 </span>
-                <Sparkles className="w-3.5 h-3.5" />
               </button>
             </form>
           )}
@@ -541,17 +565,46 @@ export default function AuthModal() {
           {/* INTERNAL MODAL MODE: CREATE CLIENT WORKSPACE FOR AGENCY */}
           {isWorkspaceMode && (
             <form onSubmit={handleCreateWorkspace} className="space-y-3.5">
-              <div className="bg-[#E6F6EE]/45 border border-[#B3E2CA] rounded-xl p-3 flex items-center gap-3">
-                <Briefcase className="w-5 h-5 text-[#14213D] shrink-0" />
-                <div className="text-[11px] text-[#475D54] leading-snug">
-                  <span className="font-bold text-[#14213D]">
-                    {isEs ? 'Sub-espacio para Cliente:' : 'Client Sub-Workspace:'}
-                  </span>{' '}
-                  {isEs
-                    ? 'Aísla casillas SMTP, campañas, CRM y métricas para este cliente específico.'
-                    : 'Isolate SMTP mailboxes, campaigns, CRM & analytics for this client.'}
+              <div className="bg-[#E6F6EE]/45 border border-[#B3E2CA] rounded-xl p-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Briefcase className="w-5 h-5 text-[#14213D] shrink-0" />
+                  <div className="text-[11px] text-[#475D54] leading-snug">
+                    <span className="font-bold text-[#14213D]">
+                      {isEs ? 'Sub-espacio para Cliente:' : 'Client Sub-Workspace:'}
+                    </span>{' '}
+                    {isEs
+                      ? 'Aísla casillas SMTP, campañas, CRM y métricas para este cliente específico.'
+                      : 'Isolate SMTP mailboxes, campaigns, CRM & analytics for this client.'}
+                  </div>
                 </div>
+                <span className="text-[11px] font-mono tabular-nums font-bold px-2 py-1 rounded bg-white border border-[#D6E2DC] text-[#14213D] shrink-0">
+                  {visibleWorkspaces.length} / {isSuperAdmin ? '∞' : effectiveLimits.maxWorkspaces}
+                </span>
               </div>
+
+              {workspaceLimitReached && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2">
+                  <span>
+                    {effectiveLimits.isTrial
+                      ? isEs
+                        ? 'En la prueba gratuita (base Starter) podés operar 1 workspace. Activá Growth (hasta 3) o Agency (hasta 10) en Facturación.'
+                        : 'Free trial allows 1 workspace. Activate Growth (3) or Agency (10) in Billing.'
+                      : isEs
+                        ? `Alcanzaste el límite de ${effectiveLimits.maxWorkspaces} workspaces de tu plan ${activePlanName}.`
+                        : `You reached the ${effectiveLimits.maxWorkspaces} workspace limit for ${activePlanName}.`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleClose();
+                      window.dispatchEvent(new CustomEvent('misender:navigate-tab', { detail: 'billing' }));
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#14213D] text-white font-semibold text-[11px] shrink-0 cursor-pointer"
+                  >
+                    {isEs ? 'Ver planes' : 'View plans'}
+                  </button>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-[#475D54] mb-1">
@@ -580,42 +633,50 @@ export default function AuthModal() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#475D54] mb-1">
-                  {isEs ? 'Plan Inicial del Workspace' : 'Initial Workspace Plan'}
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['starter', 'growth', 'agency'] as WorkspacePlan[]).map((p) => {
-                    const cfg = SAAS_PLANS[p];
-                    const selected = wsPlan === p;
-                    return (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => setWsPlan(p)}
-                        className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                          selected
-                            ? 'bg-[#E6F6EE]/50 border-[#14213D] text-[#14213D]'
-                            : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279]'
-                        }`}
-                      >
-                        <div className="text-xs font-bold text-[#14213D]">{cfg.name}</div>
-                        <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
-                          ${cfg.monthlyPriceUsd}/m
-                        </div>
-                        <div className="text-[9px] text-[#143326] font-semibold font-mono tabular-nums mt-0.5">
-                          {cfg.maxAccounts === 999 ? '∞' : cfg.maxAccounts}{' '}
-                          {isEs ? 'casillas' : 'mailboxes'}
-                        </div>
-                      </button>
-                    );
-                  })}
+              {isSuperAdmin ? (
+                <div>
+                  <label className="block text-xs font-semibold text-[#475D54] mb-1">
+                    {isEs ? 'Plan Inicial del Workspace' : 'Initial Workspace Plan'}
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['starter', 'growth', 'agency'] as WorkspacePlan[]).map((p) => {
+                      const cfg = SAAS_PLANS[p];
+                      const selected = wsPlan === p;
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setWsPlan(p)}
+                          className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                            selected
+                              ? 'bg-[#E6F6EE]/50 border-[#14213D] text-[#14213D]'
+                              : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:border-[#6E8279]'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-[#14213D]">{cfg.name}</div>
+                          <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
+                            ${cfg.monthlyPriceUsd}/m
+                          </div>
+                          <div className="text-[9px] text-[#143326] font-semibold font-mono tabular-nums mt-0.5">
+                            {cfg.maxAccounts === 999 ? '∞' : cfg.maxAccounts}{' '}
+                            {isEs ? 'casillas' : 'mailboxes'}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="px-3 py-2 rounded-lg bg-[#F5F8F6] border border-[#D6E2DC] text-[11px] text-[#475D54]">
+                  {isEs
+                    ? `Hereda la suscripción activa de tu cuenta (${activePlanName} · ${effectiveLimits.maxAccounts >= 999 ? '∞' : effectiveLimits.maxAccounts} casillas/workspace).`
+                    : `Inherits your active subscription (${activePlanName} · ${effectiveLimits.maxAccounts >= 999 ? '∞' : effectiveLimits.maxAccounts} mailboxes/workspace).`}
+                </div>
+              )}
 
               <button
                 type="submit"
-                disabled={submitting || !canCreateWorkspace}
+                disabled={submitting || !canCreateWorkspace || workspaceLimitReached}
                 className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] text-white font-semibold py-2.5 rounded-lg text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
               >
                 <span>

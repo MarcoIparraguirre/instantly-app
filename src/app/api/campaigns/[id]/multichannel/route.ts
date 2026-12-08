@@ -10,6 +10,7 @@ import {
   applyMarketReviewAckToOptions,
   getMissingMarketReviewCountries
 } from '@/core/services/MarketReviewGuard';
+import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
 
 function getExplicitWorkspaceId(req: NextRequest, bodyWorkspaceId?: unknown): string | undefined {
   const { searchParams } = new URL(req.url);
@@ -74,6 +75,10 @@ export async function GET(
     }
 
     const workspaceId = explicitWorkspaceId || campaign?.workspaceId || 'ws-primary';
+    const access = await checkFeatureAccess(workspaceId, 'multichannel');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
     const statusParam = searchParams.get('status')?.trim();
     const channelParam = searchParams.get('channel')?.trim();
 
@@ -153,6 +158,10 @@ export async function POST(
     }
 
     const workspaceId = explicitWorkspaceId || campaign?.workspaceId || 'ws-primary';
+    const access = await checkFeatureAccess(workspaceId, 'multichannel');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
     const completeTaskId =
       typeof body.completeTaskId === 'string' && body.completeTaskId.trim()
         ? body.completeTaskId.trim()

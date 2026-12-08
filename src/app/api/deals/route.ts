@@ -2,24 +2,43 @@ import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { v4 as uuidv4 } from 'uuid';
 import { Deal } from '@/types';
+import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
+
+function resolveWorkspaceId(req: NextRequest, body?: Record<string, unknown>): string | undefined {
+  const { searchParams } = new URL(req.url);
+  const queryWs = searchParams.get('workspaceId')?.trim();
+  if (queryWs) return queryWs;
+  if (body && typeof body.workspaceId === 'string' && body.workspaceId.trim()) {
+    return body.workspaceId.trim();
+  }
+  return req.headers.get('x-workspace-id')?.trim() || undefined;
+}
 
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const workspaceId = searchParams.get('workspaceId') || undefined;
+    const workspaceId = resolveWorkspaceId(req);
+    const access = await checkFeatureAccess(workspaceId, 'crm');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
     const deals = await container.dealRepo.getDeals(workspaceId);
     return NextResponse.json(deals);
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Error fetching deals' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Error fetching deals' }, { status: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const workspaceId = resolveWorkspaceId(req, body) || 'ws-primary';
+    const access = await checkFeatureAccess(workspaceId, 'crm');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
     const deal: Deal = {
       id: body.id || `deal-${uuidv4()}`,
-      workspaceId: body.workspaceId || 'ws-primary',
+      workspaceId,
       leadId: body.leadId || '',
       contactName: body.contactName,
       contactEmail: body.contactEmail,
@@ -33,8 +52,8 @@ export async function POST(req: NextRequest) {
 
     await container.dealRepo.saveDeal(deal);
     return NextResponse.json(deal, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Error creating deal' }, { status: 400 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Error creating deal' }, { status: 400 });
   }
 }
 
@@ -44,10 +63,14 @@ export async function PUT(req: NextRequest) {
     if (!body.id) {
       return NextResponse.json({ error: 'Deal id is required' }, { status: 400 });
     }
-    let resolvedWorkspaceId = body.workspaceId;
+    let resolvedWorkspaceId = resolveWorkspaceId(req, body);
     if (!resolvedWorkspaceId && typeof container.dealRepo.getDealById === 'function') {
       const existing = await container.dealRepo.getDealById(body.id);
       resolvedWorkspaceId = existing?.workspaceId;
+    }
+    const access = await checkFeatureAccess(resolvedWorkspaceId || 'ws-primary', 'crm');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
     }
     const dealToUpdate: Deal = {
       ...body,
@@ -55,8 +78,8 @@ export async function PUT(req: NextRequest) {
     };
     await container.dealRepo.updateDeal(dealToUpdate);
     return NextResponse.json({ success: true, deal: dealToUpdate });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Error updating deal' }, { status: 400 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Error updating deal' }, { status: 400 });
   }
 }
 
@@ -69,7 +92,7 @@ export async function DELETE(req: NextRequest) {
     }
     await container.dealRepo.deleteDeal(id);
     return NextResponse.json({ success: true, deletedId: id });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Error deleting deal' }, { status: 400 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Error deleting deal' }, { status: 400 });
   }
 }

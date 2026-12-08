@@ -9,6 +9,7 @@ import {
   WorkspacePlan,
   normalizePlan,
 } from '@/types';
+import { getUsdToArsRate } from '@/core/billing/exchangeRate';
 
 interface WorkspaceRow {
   id: string;
@@ -79,14 +80,6 @@ function setFallbackStore(next: Workspace[]): void {
   g.__misenderWorkspacesStore = next;
 }
 
-const MEP_RATE_CACHE_TTL_MS = 15 * 60 * 1000;
-
-interface CachedMepRate {
-  rate: number;
-  source: 'dolarapi-mep';
-  expiresAt: number;
-}
-
 function getRequestOrigin(req: NextRequest): string {
   const nextOrigin = req.nextUrl?.origin;
   if (nextOrigin && nextOrigin !== 'null') return nextOrigin;
@@ -95,70 +88,6 @@ function getRequestOrigin(req: NextRequest): string {
   } catch {
     return 'https://misender.app';
   }
-}
-
-/**
- * Fetches and caches (15-min TTL) the live USD -> ARS MEP exchange rate from DolarAPI.
- * Falls back cleanly to MP_USD_TO_ARS_RATE or 1200 when offline, timed out, or in unit tests.
- */
-async function getUsdToArsMepRate(): Promise<{ usdToArsRate: number; rateSource: string }> {
-  const envRate = Number(process.env.MP_USD_TO_ARS_RATE);
-  const hasEnvRate = Number.isFinite(envRate) && envRate > 0;
-  const fallbackRate = hasEnvRate ? envRate : 1200;
-  const fallbackSource = hasEnvRate ? 'env' : 'fallback';
-
-  if (process.env.VITEST || process.env.NODE_ENV === 'test') {
-    return { usdToArsRate: fallbackRate, rateSource: fallbackSource };
-  }
-
-  const g = globalThis as unknown as { __misenderMepRateCache?: CachedMepRate };
-  const now = Date.now();
-  if (g.__misenderMepRateCache && g.__misenderMepRateCache.expiresAt > now) {
-    return {
-      usdToArsRate: g.__misenderMepRateCache.rate,
-      rateSource: g.__misenderMepRateCache.source,
-    };
-  }
-
-  try {
-    const signal =
-      typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.timeout(2500)
-        : undefined;
-
-    const res = await fetch('https://dolarapi.com/v1/dolares/mep', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      signal,
-    });
-
-    if (res && res.ok) {
-      const data = (await res.json()) as { venta?: unknown; compra?: unknown } | null;
-      const venta = Number(data?.venta);
-      const compra = Number(data?.compra);
-      const liveRate =
-        Number.isFinite(venta) && venta > 0
-          ? venta
-          : Number.isFinite(compra) && compra > 0
-            ? compra
-            : NaN;
-
-      if (Number.isFinite(liveRate) && liveRate > 0) {
-        const roundedRate = Math.round(liveRate * 100) / 100;
-        g.__misenderMepRateCache = {
-          rate: roundedRate,
-          source: 'dolarapi-mep',
-          expiresAt: now + MEP_RATE_CACHE_TTL_MS,
-        };
-        return { usdToArsRate: roundedRate, rateSource: 'dolarapi-mep' };
-      }
-    }
-  } catch {
-    // Ignore network / timeout errors and use configured fallback rate
-  }
-
-  return { usdToArsRate: fallbackRate, rateSource: fallbackSource };
 }
 
 function resolveLemonSqueezyVariantId(planId: WorkspacePlan): string | undefined {
@@ -171,7 +100,7 @@ function resolveLemonSqueezyVariantId(planId: WorkspacePlan): string | undefined
 }
 
 export async function GET(req: NextRequest) {
-  const { usdToArsRate, rateSource } = await getUsdToArsMepRate();
+  const { usdToArsRate, rateSource } = await getUsdToArsRate();
   const origin = getRequestOrigin(req);
 
   return NextResponse.json({
@@ -224,7 +153,7 @@ export async function POST(req: NextRequest) {
         ? Number((monthlyEquivalent * 12).toFixed(2))
         : monthlyEquivalent;
 
-    const { usdToArsRate, rateSource } = await getUsdToArsMepRate();
+    const { usdToArsRate, rateSource } = await getUsdToArsRate();
     const totalArs = Math.round(totalUsd * usdToArsRate);
 
     const pricing = {

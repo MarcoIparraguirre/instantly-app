@@ -55,23 +55,23 @@ const TOUR_STATIONS: TourStation[] = [
     accentColor: 'text-[#14213D] bg-[#E6F6EE] border-[#B3E2CA]',
     shortLabelEs: 'Workspaces y Flujo',
     shortLabelEn: 'Workspaces & Flow',
-    titleEs: 'Consola Operativa: Workspaces Multi-Cliente y Paleta ⌘K',
-    titleEn: 'Operations Console: Multi-Client Workspaces & ⌘K Palette',
+    titleEs: 'Consola Operativa: Workspaces Multi-Cliente y Búsqueda Rápida',
+    titleEn: 'Operations Console: Multi-Client Workspaces & Quick Search',
     badgeEs: 'Inicio Rápido',
     badgeEn: 'Quick Start',
     whatItDoesEs:
-      'Sendípides sigue el orden real de operación: Cuentas -> Contactos -> Supresión -> Secuencias -> Bandeja. Cada Workspace aísla casillas, listas, secuencias y bloqueos por cliente o marca, y ⌘K permite saltar entre vistas en un segundo.',
+      'Sendípides sigue el orden real de operación: Cuentas -> Contactos -> Supresión -> Secuencias -> Bandeja. Cada Workspace aísla casillas, listas, secuencias y bloqueos por cliente o marca, y el buscador superior permite saltar entre vistas en un segundo.',
     whatItDoesEn:
-      'Sendípides follows your actual outreach workflow: Accounts -> Contacts -> Suppression -> Sequences -> Inbox. Each Workspace isolates mailboxes, lists, sequences, and suppressions by client, while ⌘K jumps anywhere in one second.',
+      'Sendípides follows your actual outreach workflow: Accounts -> Contacts -> Suppression -> Sequences -> Inbox. Each Workspace isolates mailboxes, lists, sequences, and suppressions by client, while quick search jumps anywhere in one second.',
     stepsEs: [
       'Abrí el selector de Workspace arriba a la derecha para alternar o crear espacios independientes por cliente.',
       'Seguí el menú lateral izquierdo en orden operativo: Cuentas, Contactos, Supresión, Secuencias y Bandeja.',
-      'Presioná ⌘K (o Ctrl+K) para saltar rápido entre vistas o secuencias activas.',
+      'Usá Buscar en la barra superior (o Ctrl+K) para saltar rápido entre vistas o secuencias activas.',
     ],
     stepsEn: [
       'Open the top-right Workspace switcher to switch or create isolated spaces per client.',
       'Follow the left sidebar in operational order: Accounts, Contacts, Suppression, Sequences, and Inbox.',
-      'Press ⌘K (or Ctrl+K) to jump straight to any view or active sequence.',
+      'Use Search in the top bar (or Ctrl+K) to jump straight to any view or active sequence.',
     ],
     tipEs:
       'Creá un Workspace separado por cada cliente o línea comercial para mantener aislados sus dominios remitentes, límites diarios y listas de exclusión.',

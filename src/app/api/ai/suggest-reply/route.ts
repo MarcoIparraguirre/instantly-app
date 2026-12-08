@@ -3,6 +3,7 @@ import {
   aiOutreachService,
   normalizeAiLanguage,
 } from '@/core/services/AiOutreachService';
+import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,6 +16,15 @@ export async function POST(req: NextRequest) {
 
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 });
+    }
+
+    const workspaceId =
+      (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
+      req.headers.get('x-workspace-id')?.trim() ||
+      undefined;
+    const access = await checkFeatureAccess(workspaceId, 'uniboxAi');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
     }
 
     const emailBody = typeof body.body === 'string' ? body.body.trim() : '';

@@ -6,9 +6,9 @@ import {
   ShieldCheck,
   ArrowUpRight,
   RefreshCw,
-  Info,
-  CheckCircle2
+  Info
 } from 'lucide-react';
+import { DismissibleBanner, CollapsibleNotice } from '@/components/ui/Notice';
 import { Campaign, SenderAccount, Lead, ROLE_PERMISSIONS, normalizeRole } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
@@ -243,10 +243,14 @@ function AnalyticsViewContent({
       </div>
 
       {syncMessage && (
-        <div className="p-3.5 rounded-xl bg-[#E6F6EE] border border-[#B3E2CA] text-xs text-[#14213D] flex items-center gap-2 font-medium">
-          <CheckCircle2 className="w-4 h-4 text-[#14213D] shrink-0" />
-          <span>{syncMessage}</span>
-        </div>
+        <DismissibleBanner
+          variant="success"
+          onDismiss={() => setSyncMessage(null)}
+          autoDismissMs={6000}
+          closeLabel={language === 'es' ? 'Cerrar aviso' : 'Dismiss'}
+        >
+          {syncMessage}
+        </DismissibleBanner>
       )}
 
       {/* Flat MetricStrip (Sendípides Palette) */}
@@ -288,34 +292,38 @@ function AnalyticsViewContent({
         ]}
       />
 
-      {/* Telemetry Tracking Explanation (production-safe; local tip only when isLocalhost is true) */}
-      <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-4 flex items-start gap-3 text-xs text-[#475D54]">
-        <Info className="w-4 h-4 text-[#14213D] shrink-0 mt-0.5" />
-        <div className="space-y-1.5 leading-relaxed">
-          <div className="font-bold text-[#14213D]">
-            {language === 'es'
-              ? '¿Cómo funcionan las detecciones de Rebotes, Respuestas y Aperturas?'
-              : 'How do Bounce, Reply, and Open tracking work?'}
-          </div>
-          <p className="text-[11px] text-[#475D54]">
+      {/* Collapsible Telemetry Tracking Explanation (visible by default) */}
+      <CollapsibleNotice
+        title={
+          language === 'es'
+            ? '¿Cómo funcionan las detecciones de Rebotes, Respuestas y Aperturas?'
+            : 'How do Bounce, Reply, and Open tracking work?'
+        }
+        icon={<Info className="w-4 h-4 text-[#14213D]" aria-hidden="true" />}
+        storageKey="sendipides_notice_analytics_tracking"
+        collapseLabel={language === 'es' ? 'Ocultar' : 'Hide'}
+        expandLabel={language === 'es' ? 'Mostrar' : 'Show'}
+      >
+        <div className="space-y-1.5 text-[11px] text-[#475D54] leading-relaxed">
+          <p>
             {language === 'es'
               ? '• Respuestas y Rebotes (IMAP): Se sincronizan automáticamente desde las casillas conectadas del workspace al ejecutar la sincronización IMAP o abrir Unibox, actualizando el estado del contacto a "Respondido" o "Rebotado".'
               : '• Replies & Bounces (IMAP): Synced directly from your workspace mailboxes during IMAP sync or Unibox visits, automatically updating contact statuses to "Replied" or "Bounced".'}
           </p>
-          <p className="text-[11px] text-[#475D54]">
+          <p>
             {language === 'es'
               ? '• Aperturas (Píxel de seguimiento): Cada correo HTML inserta un píxel transparente (/api/track/open) que registra la lectura en tiempo real cuando el cliente de correo del destinatario carga las imágenes.'
               : '• Opens (Tracking Pixel): Outbound HTML emails include a lightweight tracking pixel (/api/track/open) that logs opens in real time when the recipient email client loads images.'}
           </p>
           {isLocalhost && (
-            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 pt-1">
+            <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
               {language === 'es'
                 ? '• Diagnóstico en entorno local (localhost): Al enviar desde tu propia PC sin un dominio público en internet, los servidores externos del destinatario no pueden conectarse a localhost para notificar la apertura; el píxel operará automáticamente en tu dominio público desplegado.'
                 : '• Local environment notice (localhost): External recipient mail servers cannot connect back to localhost to trigger /api/track/open; open tracking operates automatically once deployed on a public HTTPS domain.'}
             </p>
           )}
         </div>
-      </div>
+      </CollapsibleNotice>
 
       {/* Outbound Conversion Funnel */}
       <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-6 space-y-4">

@@ -6,6 +6,7 @@ import {
   normalizeAiLanguage,
 } from '@/core/services/AiOutreachService';
 import { Lead } from '@/types';
+import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
 
 const MAX_LEADS_PER_REQUEST = 100;
 
@@ -20,6 +21,15 @@ export async function POST(req: NextRequest) {
 
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 });
+    }
+
+    const workspaceId =
+      (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
+      req.headers.get('x-workspace-id')?.trim() ||
+      undefined;
+    const access = await checkFeatureAccess(workspaceId, 'aiPersonalize');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
     }
 
     const rawLeads = body.leads;

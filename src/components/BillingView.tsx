@@ -2,18 +2,13 @@
 
 import React, { useState, useEffect } from 'react';
 import {
-  CreditCard,
   Check,
-  Sparkles,
   Server,
   Users,
   Zap,
-  Globe,
   ShieldCheck,
   Clock,
   Building2,
-  AlertTriangle,
-  CheckCircle2,
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
@@ -21,6 +16,7 @@ import {
   Repeat,
   Settings2,
 } from 'lucide-react';
+import { CollapsibleNotice, DismissibleBanner } from '@/components/ui/Notice';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -44,8 +40,7 @@ interface PlanFeatureMeta {
 }
 
 interface GatewayConfigState {
-  usdToArsRate: number;
-  rateSource: string;
+  usdToArsRate: number | null;
   mercadopagoConfigured: boolean;
   lemonsqueezyConfigured: boolean;
   stripeConfigured: boolean;
@@ -55,58 +50,60 @@ interface GatewayConfigState {
 const PLAN_DETAILS: PlanFeatureMeta[] = [
   {
     id: 'starter',
-    taglineEs: 'Ideal para fundadores y primeros envíos outbound',
-    taglineEn: 'Ideal for founders launching initial outbound outreach',
+    taglineEs: 'Ideal para fundadores y operación comercial propia',
+    taglineEn: 'Ideal for founders and single-team outbound outreach',
     featuresEs: [
-      'Hasta 3 casillas conectadas (SMTP / OAuth)',
-      '1,000 leads activos en secuencias',
-      '1,000 créditos de verificación DNS/MX',
-      'Rotación básica e informes de campañas',
+      '1 Workspace y 1 usuario operativo',
+      'Hasta 5 casillas conectadas (SMTP / OAuth)',
+      '2,000 leads activos con contexto de origen',
+      '1,000 créditos de verificación DNS/MX por mes',
+      'Warmup P2P, supresión global, secuencias y Unibox básica',
     ],
     featuresEn: [
-      'Up to 3 connected mailboxes (SMTP / OAuth)',
-      '1,000 active leads in sequences',
-      '1,000 email & DNS/MX verification credits',
-      'Basic inbox rotation & campaign analytics',
+      '1 Workspace & 1 team seat included',
+      'Up to 5 connected mailboxes (SMTP / OAuth)',
+      '2,000 active leads with origin context',
+      '1,000 email & DNS/MX verification credits/mo',
+      'P2P Warmup, global suppression, sequences & basic Unibox',
     ],
   },
   {
     id: 'growth',
-    taglineEs: 'Motor completo con IA, Warmup P2P y CRM integrado',
-    taglineEn: 'Full outbound engine with AI, P2P Warmup & built-in CRM',
+    taglineEs: 'Motor completo con IA, CRM Kanban y Automatizaciones',
+    taglineEn: 'Full outbound engine with AI, Kanban CRM & Automations',
     popular: true,
     featuresEs: [
-      'Hasta 10 casillas conectadas con rotación',
-      '10,000 leads activos y variables dinámicas',
-      '2,500 créditos de verificación incluidos',
-      'Unibox con análisis de sentimiento IA',
-      'CRM Kanban Dealflow y Red Warmup P2P',
+      'Hasta 3 Workspaces y 3 usuarios',
+      'Hasta 15 casillas conectadas con rotación',
+      '15,000 leads activos y variables dinámicas',
+      '3,000 créditos de verificación por mes',
+      'Unibox IA, Personalización IA, Copiloto, CRM Kanban y Reglas',
     ],
     featuresEn: [
-      'Up to 10 connected mailboxes with rotation',
-      '10,000 active leads & custom variables',
-      '2,500 verification credits included',
-      'Unibox with AI reply sentiment classification',
-      'Kanban CRM Dealflow & P2P Warmup Network',
+      'Up to 3 Workspaces & 3 team seats',
+      'Up to 15 connected mailboxes with rotation',
+      '15,000 active leads & custom variables',
+      '3,000 verification credits/mo included',
+      'AI Unibox, AI Icebreakers, Copilot, Kanban CRM & Automations',
     ],
   },
   {
     id: 'agency',
-    taglineEs: 'Escala ilimitada para agencias y equipos comerciales',
-    taglineEn: 'Unlimited scale for agencies and multi-client teams',
+    taglineEs: 'Escala multi-cliente y API para agencias y equipos',
+    taglineEn: 'Multi-client scale & API for agencies and outbound teams',
     featuresEs: [
+      'Hasta 10 Workspaces incluidos y usuarios ilimitados',
       'Casillas ilimitadas (pool 999+ buzones)',
-      '50,000 leads activos y alto volumen',
-      '15,000 créditos de verificación incluidos',
-      'Multi-Workspace ilimitado por cliente',
-      'Webhooks en tiempo real, API y soporte prioritario',
+      '50,000 leads activos y portal de cliente (Solo Lectura)',
+      '15,000 créditos de verificación por mes',
+      'Webhooks en tiempo real, API Pública v1 y Multicanal',
     ],
     featuresEn: [
+      'Up to 10 Workspaces & unlimited team seats',
       'Unlimited mailboxes (999+ pool capacity)',
-      '50,000 active leads & high-volume dispatch',
-      '15,000 verification credits included',
-      'Unlimited multi-workspace client isolation',
-      'Real-time Webhooks, API & priority support',
+      '50,000 active leads & Read-Only client portal',
+      '15,000 verification credits/mo included',
+      'Real-time Webhooks, Public API v1 & Multichannel steps',
     ],
   },
 ];
@@ -137,7 +134,8 @@ function getProviderDisplayName(
 }
 
 export default function BillingView() {
-  const { user, currentWorkspace, workspaces, refreshWorkspaces, openAuthModal } = useAuth();
+  const { user, currentWorkspace, workspaces, visibleWorkspaces, refreshWorkspaces, openAuthModal } =
+    useAuth();
   const { language } = useLanguage();
   const { showToast } = useFeedback();
   const isEs = language === 'es';
@@ -158,8 +156,7 @@ export default function BillingView() {
   const [isSetupOpen, setIsSetupOpen] = useState<boolean>(false);
   const [copiedWebhook, setCopiedWebhook] = useState<boolean>(false);
   const [gatewayConfig, setGatewayConfig] = useState<GatewayConfigState>({
-    usdToArsRate: 1200,
-    rateSource: 'fallback',
+    usdToArsRate: null,
     mercadopagoConfigured: false,
     lemonsqueezyConfigured: false,
     stripeConfigured: false,
@@ -191,8 +188,6 @@ export default function BillingView() {
         setGatewayConfig((prev) => ({
           usdToArsRate:
             Number(data.usdToArsRate) > 0 ? Number(data.usdToArsRate) : prev.usdToArsRate,
-          rateSource:
-            typeof data.rateSource === 'string' ? data.rateSource : prev.rateSource,
           mercadopagoConfigured: isSuperAdmin ? Boolean(data.mercadopagoConfigured) : false,
           lemonsqueezyConfigured: isSuperAdmin ? Boolean(data.lemonsqueezyConfigured) : false,
           stripeConfigured: isSuperAdmin ? Boolean(data.stripeConfigured) : false,
@@ -254,6 +249,8 @@ export default function BillingView() {
   const effectiveLimits = getEffectiveWorkspaceLimits(currentWorkspace);
   const maxAccounts = effectiveLimits.maxAccounts;
   const maxLeads = effectiveLimits.maxLeads;
+  const maxWorkspaces = effectiveLimits.maxWorkspaces;
+  const usedWorkspaces = isSuperAdmin ? workspaces.length : visibleWorkspaces.length;
   const credits = effectiveLimits.credits;
 
   const accountsPct =
@@ -261,16 +258,6 @@ export default function BillingView() {
       ? Math.min(100, Math.round((accountsCount / 50) * 100))
       : Math.min(100, Math.round((accountsCount / Math.max(1, maxAccounts)) * 100));
   const leadsPct = Math.min(100, Math.round((leadsCount / Math.max(1, maxLeads)) * 100));
-
-  const rateSourceLabel = (() => {
-    if (gatewayConfig.rateSource === 'dolarapi-mep') {
-      return isEs ? 'Dólar MEP en vivo' : 'Live MEP Rate';
-    }
-    if (gatewayConfig.rateSource === 'env') {
-      return isEs ? 'Tarifa configurada' : 'Configured Rate';
-    }
-    return isEs ? 'Referencia base' : 'Reference Rate';
-  })();
 
   const handleCheckout = async (planId: WorkspacePlan) => {
     setProcessingPlan(planId);
@@ -446,9 +433,8 @@ export default function BillingView() {
         {/* Header & Active Workspace Plan Banner */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#D6E2DC] pb-5">
           <div>
-            <h1 className="text-lg font-bold text-[#14213D] flex items-center gap-2.5 tracking-tight">
-              <CreditCard className="w-5 h-5 text-[#14213D]" />
-              <span>{isEs ? 'Facturación, Planes y Límites SaaS' : 'Billing, Plans & SaaS Limits'}</span>
+            <h1 className="text-lg font-bold text-[#14213D] tracking-tight">
+              {isEs ? 'Facturación, Planes y Límites SaaS' : 'Billing, Plans & SaaS Limits'}
             </h1>
             <p className="text-xs text-[#475D54] mt-1">
               {isEs
@@ -463,7 +449,11 @@ export default function BillingView() {
               <span className="text-[#14213D] font-semibold">{currentWorkspace.name}</span>
               <span className="text-[#6E8279]">/</span>
               <span className="bg-[#E6F6EE] text-[#14213D] px-1.5 py-0.5 rounded font-bold text-[11px]">
-                {activePlanConfig.name}
+                {effectiveLimits.isTrial
+                  ? isEs
+                    ? 'Prueba (Starter)'
+                    : 'Trial (Starter)'
+                  : activePlanConfig.name}
               </span>
             </div>
 
@@ -479,31 +469,67 @@ export default function BillingView() {
               onClick={() => openAuthModal('workspace')}
               className="flex items-center gap-1.5 bg-white hover:bg-[#ECF2EF] border border-[#D6E2DC] text-[#14213D] shadow-sm px-3 py-1.5 rounded-lg text-xs font-semibold font-mono tabular-nums transition cursor-pointer"
             >
-              <span>{`+ Workspace (${workspaces.length})`}</span>
+              <span>
+                {`+ Workspace (${usedWorkspaces} / ${isSuperAdmin ? '∞' : maxWorkspaces})`}
+              </span>
             </button>
           </div>
         </div>
 
-        {/* Inline Feedback Banner */}
+        {/* Inline Dismissible Feedback Banner */}
         {feedback && (
-          <div
-            className={`flex items-center gap-3 p-4 rounded-xl border text-xs font-medium ${
-              feedback.type === 'success'
-                ? 'bg-[#E6F6EE] border-[#B3E2CA] text-[#14213D]'
-                : 'bg-rose-50 border-rose-200 text-rose-700'
-            }`}
+          <DismissibleBanner
+            variant={feedback.type}
+            onDismiss={() => setFeedback(null)}
+            autoDismissMs={feedback.type === 'success' ? 6000 : undefined}
+            closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
           >
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-[#14213D] shrink-0" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-            )}
-            <span>{feedback.text}</span>
-          </div>
+            {feedback.text}
+          </DismissibleBanner>
         )}
 
         {/* Real Usage Meters */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Workspaces Usage */}
+          <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#475D54]">
+                <Building2 className="w-4 h-4 text-[#14213D]" />
+                <span>{isEs ? 'Workspaces Activos' : 'Active Workspaces'}</span>
+              </div>
+              <span className="text-xs font-mono tabular-nums font-bold text-[#14213D]">
+                {usedWorkspaces} / {isSuperAdmin ? '∞' : maxWorkspaces}
+              </span>
+            </div>
+            <div className="w-full h-2 bg-[#ECF2EF] border border-[#D6E2DC] rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  !isSuperAdmin && usedWorkspaces >= maxWorkspaces ? 'bg-amber-500' : 'bg-[#14213D]'
+                }`}
+                style={{
+                  width: `${
+                    isSuperAdmin
+                      ? Math.min(100, Math.max(8, usedWorkspaces * 10))
+                      : Math.min(100, Math.round((usedWorkspaces / Math.max(1, maxWorkspaces)) * 100))
+                  }%`,
+                }}
+              />
+            </div>
+            <div className="text-[11px] text-[#475D54] font-mono tabular-nums">
+              {isSuperAdmin
+                ? isEs
+                  ? 'Vista global de administrador'
+                  : 'Global admin view'
+                : effectiveLimits.isTrial
+                  ? isEs
+                    ? `Base Starter en prueba (${maxWorkspaces} incluido)`
+                    : `Trial Starter cap (${maxWorkspaces} included)`
+                  : isEs
+                    ? `${Math.max(0, maxWorkspaces - usedWorkspaces)} disponibles en ${activePlanConfig.name}`
+                    : `${Math.max(0, maxWorkspaces - usedWorkspaces)} slots left on ${activePlanConfig.name}`}
+            </div>
+          </div>
+
           {/* Mailboxes Usage */}
           <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -583,9 +609,13 @@ export default function BillingView() {
               <div className="h-full rounded-full bg-[#14213D]" style={{ width: '100%' }} />
             </div>
             <div className="text-[11px] text-[#475D54]">
-              {isEs
-                ? `Proveedor activo: ${getProviderDisplayName(currentWorkspace.billingProvider, isSuperAdmin, isEs)}`
-                : `Active provider: ${getProviderDisplayName(currentWorkspace.billingProvider, isSuperAdmin, isEs)}`}
+              {effectiveLimits.isTrial
+                ? isEs
+                  ? 'Tope prueba gratis: 100 créditos de verificación'
+                  : 'Free trial cap: 100 verification credits'
+                : isEs
+                  ? `Proveedor activo: ${getProviderDisplayName(currentWorkspace.billingProvider, isSuperAdmin, isEs)}`
+                  : `Active provider: ${getProviderDisplayName(currentWorkspace.billingProvider, isSuperAdmin, isEs)}`}
             </div>
           </div>
         </div>
@@ -635,9 +665,8 @@ export default function BillingView() {
 
             {/* 3-Gateway Selector */}
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold text-[#475D54] flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-[#14213D]" />
-                <span>{isEs ? 'Pasarela:' : 'Payment Gateway:'}</span>
+              <span className="text-xs font-semibold text-[#475D54]">
+                {isEs ? 'Pasarela:' : 'Payment Gateway:'}
               </span>
 
               <button
@@ -687,7 +716,6 @@ export default function BillingView() {
                     : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:text-[#14213D] hover:border-[#6E8279]'
                 }`}
               >
-                <CreditCard className="w-3.5 h-3.5 text-[#475D54]" />
                 <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#14213D]">
                   USD
                 </span>
@@ -698,7 +726,7 @@ export default function BillingView() {
             </div>
           </div>
 
-          {/* MercadoPago Live Exchange Rate & Recurring Preapproval Toggle */}
+          {/* MercadoPago General Conversion Bar & Recurring Preapproval Toggle */}
           {provider === 'mercadopago' && (
             <div className="pt-3 border-t border-[#D6E2DC] flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="flex items-center flex-wrap gap-2 text-xs text-[#475D54] bg-[#F5F8F6] border border-[#D6E2DC] px-3 py-2 rounded-lg">
@@ -706,10 +734,18 @@ export default function BillingView() {
                   {isEs ? 'Tipo de cambio USD → ARS:' : 'USD → ARS Exchange Rate:'}
                 </span>
                 <span className="font-mono tabular-nums font-bold text-[#14213D]">
-                  1 USD = ARS ${gatewayConfig.usdToArsRate.toLocaleString(locale)}
+                  {gatewayConfig.usdToArsRate !== null
+                    ? `1 USD = ARS $${gatewayConfig.usdToArsRate.toLocaleString(locale)}`
+                    : isEs
+                      ? 'Consultando cotización...'
+                      : 'Fetching rate...'}
                 </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA] font-semibold">
-                  {rateSourceLabel}
+                <span className="text-[10px] text-[#14213D] bg-[#E6F6EE] border border-[#B3E2CA] px-2 py-0.5 rounded font-semibold">
+                  {mpRecurring
+                    ? isEs
+                      ? 'Débito Automático'
+                      : 'Auto-Debit'
+                    : 'Checkout Pro'}
                 </span>
               </div>
 
@@ -736,7 +772,7 @@ export default function BillingView() {
           {PLAN_DETAILS.map((meta) => {
             const cfg = SAAS_PLANS[meta.id];
             const isCurrent = activePlanId === meta.id && subStatus === 'active';
-            const isTrialingThis = activePlanId === meta.id && subStatus === 'trialing';
+            const isTrialingThis = effectiveLimits.isTrial && effectiveLimits.effectivePlan === meta.id;
             const features = isEs ? meta.featuresEs : meta.featuresEn;
             const tagline = isEs ? meta.taglineEs : meta.taglineEn;
             const discountMultiplier = billingCycle === 'annual' ? 0.85 : 1;
@@ -745,8 +781,10 @@ export default function BillingView() {
               billingCycle === 'annual'
                 ? Number((monthlyEquivalentUsd * 12).toFixed(2))
                 : monthlyEquivalentUsd;
-            const monthlyEquivalentArs = Math.round(monthlyEquivalentUsd * gatewayConfig.usdToArsRate);
-            const totalArs = Math.round(totalUsd * gatewayConfig.usdToArsRate);
+            const activeRate = gatewayConfig.usdToArsRate;
+            const monthlyEquivalentArs =
+              activeRate !== null ? Math.round(monthlyEquivalentUsd * activeRate) : null;
+            const totalArs = activeRate !== null ? Math.round(totalUsd * activeRate) : null;
 
             return (
               <div
@@ -758,8 +796,7 @@ export default function BillingView() {
                 }`}
               >
                 {meta.popular && (
-                  <div className="absolute -top-3 right-5 bg-[#14213D] text-white text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg shadow-sm flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-[#5EE8A5]" />
+                  <div className="absolute -top-3 right-5 bg-[#14213D] text-white text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg shadow-sm">
                     <span>{isEs ? 'Más Popular' : 'Most Popular'}</span>
                   </div>
                 )}
@@ -804,33 +841,30 @@ export default function BillingView() {
                       )}
                     </div>
 
-                    {/* Exact ARS Converted Price Box when MercadoPago is selected */}
+                    {/* Clean inline ARS equivalent when MercadoPago is selected */}
                     {provider === 'mercadopago' && (
-                      <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-3 space-y-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-sm font-bold text-[#14213D] font-mono tabular-nums">
-                            {`ARS $${monthlyEquivalentArs.toLocaleString(locale)}`}
-                            <span className="text-[11px] font-normal text-[#475D54]">
-                              {isEs ? ' / mes' : ' / mo'}
+                      <div className="pt-2 border-t border-[#D6E2DC]/70 flex items-baseline justify-between gap-2">
+                        {activeRate !== null && monthlyEquivalentArs !== null && totalArs !== null ? (
+                          <>
+                            <span className="text-sm font-bold text-[#14213D] font-mono tabular-nums">
+                              {`ARS $${monthlyEquivalentArs.toLocaleString(locale)}`}
+                              <span className="text-[11px] font-normal text-[#475D54]">
+                                {isEs ? ' / mes' : ' / mo'}
+                              </span>
                             </span>
+                            {billingCycle === 'annual' && (
+                              <span className="text-[11px] text-[#475D54] font-mono tabular-nums">
+                                {isEs
+                                  ? `ARS $${totalArs.toLocaleString(locale)} / año`
+                                  : `ARS $${totalArs.toLocaleString(locale)} / yr`}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-[#475D54] font-mono">
+                            {isEs ? 'Calculando monto en ARS...' : 'Calculating ARS amount...'}
                           </span>
-                          <span className="text-[10px] text-[#14213D] bg-[#E6F6EE] px-2 py-0.5 rounded font-semibold">
-                            {mpRecurring
-                              ? isEs
-                                ? 'Débito Automático'
-                                : 'Auto-Debit'
-                              : 'Checkout Pro'}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
-                          {billingCycle === 'annual'
-                            ? isEs
-                              ? `Cobro único anual: ARS $${totalArs.toLocaleString(locale)} (MEP $${gatewayConfig.usdToArsRate.toLocaleString(locale)})`
-                              : `Annual charge: ARS $${totalArs.toLocaleString(locale)} (MEP $${gatewayConfig.usdToArsRate.toLocaleString(locale)})`
-                            : isEs
-                              ? `Conversión exacta ARS $${totalArs.toLocaleString(locale)} • Cotización $${gatewayConfig.usdToArsRate.toLocaleString(locale)}`
-                              : `Exact charge ARS $${totalArs.toLocaleString(locale)} • Rate $${gatewayConfig.usdToArsRate.toLocaleString(locale)}`}
-                        </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1010,8 +1044,8 @@ export default function BillingView() {
                       </li>
                       <li>
                         {isEs
-                          ? 'Agrega en Vercel tu Access Token de Producción en MERCADOPAGO_ACCESS_TOKEN (y opcionalmente MP_USD_TO_ARS_RATE como respaldo del MEP).'
-                          : 'Add your Production Access Token in Vercel as MERCADOPAGO_ACCESS_TOKEN (plus optional MP_USD_TO_ARS_RATE fallback).'}
+                          ? 'Agrega en Vercel tu Access Token de Producción en MERCADOPAGO_ACCESS_TOKEN (y opcionalmente MP_USD_TO_ARS_RATE como tarifa base de respaldo).'
+                          : 'Add your Production Access Token in Vercel as MERCADOPAGO_ACCESS_TOKEN (plus optional MP_USD_TO_ARS_RATE fallback base rate).'}
                       </li>
                       <li>
                         {isEs
@@ -1070,7 +1104,6 @@ export default function BillingView() {
                   <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-xs font-bold text-[#14213D] flex items-center gap-2">
-                        <CreditCard className="w-3.5 h-3.5 text-[#475D54]" />
                         <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#475D54]">
                           USD
                         </span>
@@ -1117,19 +1150,22 @@ export default function BillingView() {
           </div>
         )}
 
-        {/* Commercial / SuperAdmin Footer Note */}
-        <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-4 flex items-center gap-3 text-xs text-[#475D54]">
-          <ShieldCheck className="w-4 h-4 text-[#14213D] shrink-0" />
-          <span>
-            {isSuperAdmin
-              ? isEs
-                ? 'Los pagos soportan MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. En Modo Sandbox los cambios de plan y webhooks simulados activan los límites de inmediato.'
-                : 'Payments support MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. In Sandbox Mode, plan changes and simulated webhooks activate workspace limits immediately.'
-              : isEs
-                ? 'Los pagos se procesan de forma segura con MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. Los límites del plan se activan automáticamente al confirmarse el pago.'
-                : 'Payments are securely processed via MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. Plan limits activate automatically upon payment confirmation.'}
-          </span>
-        </div>
+        {/* Collapsible Commercial / SuperAdmin Footer Note */}
+        <CollapsibleNotice
+          title={isEs ? 'Medios de pago y activación automática' : 'Payment methods & instant activation'}
+          icon={<ShieldCheck className="w-4 h-4 text-[#14213D]" aria-hidden="true" />}
+          storageKey="sendipides_notice_billing_payments"
+          collapseLabel={isEs ? 'Ocultar' : 'Hide'}
+          expandLabel={isEs ? 'Mostrar' : 'Show'}
+        >
+          {isSuperAdmin
+            ? isEs
+              ? 'Los pagos soportan MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. En Modo Sandbox los cambios de plan y webhooks simulados activan los límites de inmediato.'
+              : 'Payments support MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. In Sandbox Mode, plan changes and simulated webhooks activate workspace limits immediately.'
+            : isEs
+              ? 'Los pagos se procesan de forma segura con MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. Los límites del plan se activan automáticamente al confirmarse el pago.'
+              : 'Payments are securely processed via MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. Plan limits activate automatically upon payment confirmation.'}
+        </CollapsibleNotice>
       </div>
     </div>
   );

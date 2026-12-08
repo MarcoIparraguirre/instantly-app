@@ -12,14 +12,20 @@ import {
   Copy,
   Check,
   Play,
-  AlertCircle,
   Lock,
   Layers,
 } from 'lucide-react';
+import { CollapsibleNotice, DismissibleBanner } from '@/components/ui/Notice';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useFeedback } from '@/context/FeedbackContext';
-import { TeamMember, UserRole, ROLE_PERMISSIONS, normalizeRole } from '@/types';
+import {
+  TeamMember,
+  UserRole,
+  ROLE_PERMISSIONS,
+  getEffectiveWorkspaceLimits,
+  normalizeRole,
+} from '@/types';
 
 export default function TeamManagementView() {
   const { user, visibleWorkspaces, currentWorkspace, signInAsRole } = useAuth();
@@ -53,9 +59,22 @@ function TeamManagementContent({
 
   const userRole = normalizeRole(user?.role);
   const canManageTeam = ROLE_PERMISSIONS[userRole].canManageTeam;
+  const effectiveLimits = getEffectiveWorkspaceLimits(currentWorkspace);
+  const clientPortalAllowed =
+    userRole === 'super_admin' || effectiveLimits.features.clientPortal;
 
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const workspaceMembersCount = members.filter(
+    (m) =>
+      m.workspaceId === currentWorkspace.id ||
+      Boolean(m.allowedWorkspaceIds?.includes(currentWorkspace.id))
+  ).length;
+  const seatLimitReached =
+    userRole !== 'super_admin' &&
+    effectiveLimits.maxSeats < 999 &&
+    workspaceMembersCount >= effectiveLimits.maxSeats;
 
   // Add Member form state
   const [fullName, setFullName] = useState('');
@@ -438,6 +457,10 @@ function TeamManagementContent({
               <span className="text-[11px] font-mono tabular-nums px-2.5 py-0.5 rounded-lg bg-[#ECF2EF] text-[#14213D] border border-[#D6E2DC]">
                 Workspace: {currentWorkspace.name}
               </span>
+              <span className="text-[11px] font-mono tabular-nums px-2.5 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]">
+                {isEs ? 'Asientos' : 'Seats'}: {workspaceMembersCount} /{' '}
+                {effectiveLimits.maxSeats >= 999 ? '∞' : effectiveLimits.maxSeats}
+              </span>
             </div>
             <p className="text-xs text-[#475D54] mt-1 max-w-2xl leading-relaxed">
               {isEs
@@ -448,26 +471,33 @@ function TeamManagementContent({
         </div>
       </div>
 
-      {/* Role Guide Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {roleCards.map((card) => {
-          const Icon = card.icon;
-          return (
-            <div
-              key={card.role}
-              className="rounded-xl border border-[#D6E2DC] bg-white shadow-sm p-4 space-y-2.5"
-            >
-              <div className="flex items-center gap-2 font-bold text-xs text-[#14213D]">
-                <span className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${card.badgeClass}`}>
-                  <Icon className={`w-3.5 h-3.5 ${card.iconClass}`} />
-                </span>
-                <span>{card.title}</span>
+      {/* Collapsible Role Guide Cards (visible by default) */}
+      <CollapsibleNotice
+        title={isEs ? 'Guía de roles y permisos' : 'Roles & permissions guide'}
+        storageKey="sendipides_notice_team_roles"
+        collapseLabel={isEs ? 'Ocultar' : 'Hide'}
+        expandLabel={isEs ? 'Mostrar' : 'Show'}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+          {roleCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <div
+                key={card.role}
+                className="rounded-xl border border-[#D6E2DC] bg-[#F5F8F6] p-4 space-y-2"
+              >
+                <div className="flex items-center gap-2 font-bold text-xs text-[#14213D]">
+                  <span className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${card.badgeClass}`}>
+                    <Icon className={`w-3.5 h-3.5 ${card.iconClass}`} />
+                  </span>
+                  <span>{card.title}</span>
+                </div>
+                <p className="text-[11px] text-[#475D54] leading-relaxed">{card.desc}</p>
               </div>
-              <p className="text-[11px] text-[#475D54] leading-relaxed">{card.desc}</p>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      </CollapsibleNotice>
 
       {/* Add User Form */}
       <form
@@ -516,9 +546,31 @@ function TeamManagementContent({
         </div>
 
         {errorMsg && (
-          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-            <span>{errorMsg}</span>
+          <DismissibleBanner
+            variant="error"
+            onDismiss={() => setErrorMsg(null)}
+            closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+          >
+            {errorMsg}
+          </DismissibleBanner>
+        )}
+
+        {seatLimitReached && (
+          <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+            <span>
+              {isEs
+                ? `Alcanzaste el tope de usuarios del workspace (${workspaceMembersCount}/${effectiveLimits.maxSeats}). Mejora tu plan en Facturación para sumar más miembros.`
+                : `Workspace seat limit reached (${workspaceMembersCount}/${effectiveLimits.maxSeats}). Upgrade in Billing to invite more members.`}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent('misender:navigate-tab', { detail: 'billing' }))
+              }
+              className="px-2.5 py-1 rounded-lg bg-[#14213D] text-white font-semibold text-[11px] shrink-0 cursor-pointer"
+            >
+              {isEs ? 'Ver planes' : 'View plans'}
+            </button>
           </div>
         )}
 
@@ -578,8 +630,14 @@ function TeamManagementContent({
               <option value="campaign_manager">
                 {isEs ? 'Gestor de Campañas (SDR)' : 'Campaign Manager (SDR)'}
               </option>
-              <option value="viewer">
-                {isEs ? 'Solo Lectura (Cliente)' : 'Read Only (Client)'}
+              <option value="viewer" disabled={!clientPortalAllowed}>
+                {isEs
+                  ? clientPortalAllowed
+                    ? 'Solo Lectura (Cliente)'
+                    : 'Solo Lectura (Plan Agency)'
+                  : clientPortalAllowed
+                    ? 'Read Only (Client)'
+                    : 'Read Only (Agency plan)'}
               </option>
               <option value="admin">
                 {isEs ? 'Admin de Agencia' : 'Agency Admin'}

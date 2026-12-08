@@ -7,6 +7,7 @@ import {
   getEligibleLeadsForDispatch,
   getMissingMarketReviewCountries
 } from '@/core/services/MarketReviewGuard';
+import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
 
 function resolveWorkspaceId(req: NextRequest, body?: Record<string, unknown>): string {
   const { searchParams } = new URL(req.url);
@@ -25,6 +26,10 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const workspaceId = resolveWorkspaceId(req);
+    const access = await checkFeatureAccess(workspaceId, 'publicApi');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
     const status = searchParams.get('status')?.trim() || undefined;
 
     let campaigns = await container.campaignRepo.getCampaigns(workspaceId);
@@ -50,6 +55,10 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
     const workspaceId = resolveWorkspaceId(req, body);
+    const access = await checkFeatureAccess(workspaceId, 'publicApi');
+    if (!access.allowed) {
+      return NextResponse.json(access, { status: access.status });
+    }
     const action = typeof body?.action === 'string' ? body.action.trim().toLowerCase() : '';
 
     if (action) {

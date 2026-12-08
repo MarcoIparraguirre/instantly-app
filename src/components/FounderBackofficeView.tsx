@@ -10,7 +10,6 @@ import {
   PauseCircle,
   PlayCircle,
   ShieldCheck,
-  AlertCircle,
   KeyRound,
   Trash2,
   UserPlus,
@@ -18,6 +17,7 @@ import {
   LogIn,
 } from 'lucide-react';
 import { MetricStrip } from '@/components/ui/MetricStrip';
+import { DismissibleBanner } from '@/components/ui/Notice';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -65,7 +65,7 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
   const userRole = normalizeRole(user?.role);
 
   const [allMembers, setAllMembers] = useState<TeamMember[]>([]);
-  const [usdToArsRate, setUsdToArsRate] = useState<number>(1200);
+  const [usdToArsRate, setUsdToArsRate] = useState<number | null>(null);
   const [loadingMembers, setLoadingMembers] = useState<boolean>(true);
 
   // Concierge Agency Form State
@@ -180,7 +180,8 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
     (acc, w) => acc + SAAS_PLANS[normalizePlan(w.plan)].monthlyPriceUsd,
     0
   );
-  const estimatedMrrArs = Math.round(estimatedMrrUsd * usdToArsRate);
+  const estimatedMrrArs =
+    usdToArsRate !== null ? Math.round(estimatedMrrUsd * usdToArsRate) : null;
   const unlimitedCount = workspaces.filter((w) => (w.maxAccounts ?? 10) >= 999).length;
   const limitedMailboxesSum = workspaces.reduce(
     (acc, w) => acc + ((w.maxAccounts ?? 10) >= 999 ? 0 : (w.maxAccounts ?? 10)),
@@ -613,9 +614,12 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
             id: 'backoffice-mrr',
             label: isEs ? 'MRR Activo Estimado' : 'Estimated Active MRR',
             value: `$${estimatedMrrUsd.toLocaleString()} USD`,
-            sublabel: `≈ ARS $${estimatedMrrArs.toLocaleString('es-AR')} (${
-              isEs ? 'potencial' : 'potential'
-            } $${potentialMrrUsd} USD)`,
+            sublabel:
+              estimatedMrrArs !== null
+                ? `≈ ARS $${estimatedMrrArs.toLocaleString('es-AR')} (${
+                    isEs ? 'potencial' : 'potential'
+                  } $${potentialMrrUsd} USD)`
+                : `${isEs ? 'Potencial' : 'Potential'} $${potentialMrrUsd} USD`,
             tone: 'positive',
           },
           {
@@ -663,10 +667,13 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
           </div>
 
           {errorMsg && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <span>{errorMsg}</span>
-            </div>
+            <DismissibleBanner
+              variant="error"
+              onDismiss={() => setErrorMsg(null)}
+              closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+            >
+              {errorMsg}
+            </DismissibleBanner>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

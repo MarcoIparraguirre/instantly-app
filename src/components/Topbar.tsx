@@ -6,7 +6,7 @@ import {
   Search,
   ChevronDown,
   Check,
-  Sparkles,
+  Bot,
   Settings,
   Mail,
   Users,
@@ -326,7 +326,7 @@ export default function Topbar({
             language === 'es'
               ? 'Consultar optimizaciones o crear secuencias'
               : 'Ask optimizations or draft sequences',
-          icon: Sparkles,
+          icon: Bot,
           onSelect: () => {
             openCopilot();
             setIsCommandPaletteOpen(false);
@@ -429,7 +429,7 @@ export default function Topbar({
             : currentTabLabel}
         </span>
 
-        {/* Light Command Palette Trigger (⌘K) */}
+        {/* Command Palette Trigger */}
         <button
           type="button"
           onClick={() => {
@@ -441,9 +441,6 @@ export default function Topbar({
         >
           <Search className="w-3.5 h-3.5 text-[#6E8279]" />
           <span className="hidden lg:inline">{language === 'es' ? 'Buscar...' : 'Search...'}</span>
-          <kbd className="text-[10px] bg-white text-[#475D54] px-1.5 py-0.5 rounded border border-[#D6E2DC] font-mono">
-            ⌘K
-          </kbd>
         </button>
       </div>
 
@@ -863,7 +860,7 @@ export default function Topbar({
         }}
       />
 
-      {/* Command Palette Modal (⌘K / Ctrl+K) */}
+      {/* Command Palette Modal (Ctrl+K / Cmd+K) */}
       {isCommandPaletteOpen && (
         <div
           onClick={() => {

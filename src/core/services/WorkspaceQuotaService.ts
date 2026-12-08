@@ -2,12 +2,17 @@ import { supabase } from '@/core/supabase/client';
 import { container } from '@/core/container';
 import {
   EffectiveWorkspaceLimits,
+  PlanFeatureKey,
   SAAS_PLANS,
   SubscriptionStatus,
+  TeamMember,
   TRIAL_QUOTA_CAPS,
   Workspace,
+  WorkspacePlan,
   getEffectiveWorkspaceLimits,
+  getRequiredPlanForFeature,
   normalizePlan,
+  normalizeRole,
 } from '@/types';
 
 export { TRIAL_QUOTA_CAPS, getEffectiveWorkspaceLimits };
@@ -18,14 +23,27 @@ export type QuotaCheckResult =
   | {
       allowed: false;
       status: 402 | 403;
-      code: 'QUOTA_EXCEEDED' | 'TRIAL_EXPIRED' | 'SUBSCRIPTION_INACTIVE';
-      resource?: 'accounts' | 'leads' | 'credits';
+      code:
+        | 'QUOTA_EXCEEDED'
+        | 'TRIAL_EXPIRED'
+        | 'SUBSCRIPTION_INACTIVE'
+        | 'FEATURE_NOT_IN_PLAN';
+      resource?: 'accounts' | 'leads' | 'credits' | 'workspaces' | 'seats';
+      feature?: PlanFeatureKey;
+      requiredPlan?: WorkspacePlan;
       current?: number;
       limit?: number;
       incoming?: number;
       subscriptionStatus?: SubscriptionStatus;
       error: string;
     };
+
+export type WorkspaceCreationQuotaResult = QuotaCheckResult & {
+  inheritedPlan?: WorkspacePlan;
+  inheritedStatus?: SubscriptionStatus;
+  inheritedBillingProvider?: string;
+  inheritedTrialEndsAt?: string;
+};
 
 function shouldUseSupabase(): boolean {
   const hasEnv = Boolean(
@@ -294,4 +312,279 @@ export async function checkAndConsumeVerificationCredits(
     workspace: { ...ws, credits: nextCredits },
     limits: { ...limits, credits: nextCredits },
   };
+}
+
+async function listAllWorkspaces(): Promise<Workspace[]> {
+  if (shouldUseSupabase()) {
+    try {
+      const table = supabase.from('workspaces') as unknown as {
+        select?: (cols: string) => {
+          order?: (col: string, opts: { ascending: boolean }) => Promise<{ data?: Record<string, unknown>[] | null; error?: unknown }>;
+        } & Promise<{ data?: Record<string, unknown>[] | null; error?: unknown }>;
+      };
+      if (typeof table?.select === 'function') {
+        const query = table.select('*');
+        const res =
+          typeof query?.order === 'function'
+            ? await query.order('created_at', { ascending: true })
+            : await query;
+        if (!res?.error && Array.isArray(res?.data)) {
+          return res.data.map(mapRowToWorkspace);
+        }
+      }
+    } catch {
+      // Fall back to in-memory store
+    }
+  }
+  return getFallbackWorkspaces();
+}
+
+const PLAN_TIER_RANK: Record<WorkspacePlan, number> = {
+  starter: 1,
+  growth: 2,
+  agency: 3,
+};
+
+function selectAuthoritativeWorkspace(siblings: Workspace[]): Workspace {
+  const sorted = [...siblings].sort((a, b) => {
+    const aActive = a.subscriptionStatus === 'active' ? 1 : 0;
+    const bActive = b.subscriptionStatus === 'active' ? 1 : 0;
+    if (aActive !== bActive) return bActive - aActive;
+
+    const aRank = PLAN_TIER_RANK[normalizePlan(a.plan)];
+    const bRank = PLAN_TIER_RANK[normalizePlan(b.plan)];
+    if (aRank !== bRank) return bRank - aRank;
+
+    return 0;
+  });
+  return sorted[0];
+}
+
+const FEATURE_LABELS_ES: Record<PlanFeatureKey, string> = {
+  warmup: 'Warmup P2P',
+  uniboxAi: 'IA en Unibox (clasificación y sugerencias)',
+  aiPersonalize: 'Personalización de icebreakers con IA',
+  copilot: 'Copiloto IA',
+  crm: 'CRM Kanban de oportunidades',
+  automations: 'Automatizaciones y reglas',
+  webhooks: 'Webhooks en tiempo real',
+  publicApi: 'API Pública v1',
+  multichannel: 'Secuencias Multicanal',
+  clientPortal: 'Portal de cliente (Solo Lectura)',
+};
+
+export async function checkFeatureAccess(
+  workspaceId: string | undefined,
+  feature: PlanFeatureKey
+): Promise<QuotaCheckResult> {
+  if (!workspaceId) {
+    return { allowed: true };
+  }
+
+  const ws = await resolveWorkspaceById(workspaceId);
+  if (!ws) {
+    return { allowed: true };
+  }
+
+  const statusBlock = checkWorkspaceWriteStatus(ws);
+  if (statusBlock) return statusBlock;
+
+  const limits = getEffectiveWorkspaceLimits(ws);
+  if (!limits.features[feature]) {
+    const requiredPlan = getRequiredPlanForFeature(feature);
+    const requiredPlanName = SAAS_PLANS[requiredPlan].name;
+    const featureLabel = FEATURE_LABELS_ES[feature] || feature;
+    const currentLabel = limits.isTrial
+      ? 'la prueba gratuita (base Starter)'
+      : `tu plan ${SAAS_PLANS[limits.effectivePlan].name}`;
+
+    return {
+      allowed: false,
+      status: 403,
+      code: 'FEATURE_NOT_IN_PLAN',
+      feature,
+      requiredPlan,
+      subscriptionStatus: ws.subscriptionStatus,
+      error: `${featureLabel} no está incluido en ${currentLabel}. Activa el plan ${requiredPlanName} en Facturación para habilitarlo.`,
+    };
+  }
+
+  return { allowed: true, workspace: ws, limits };
+}
+
+export async function checkWorkspaceCreationQuota(params: {
+  agencyId?: string;
+  ownerId?: string;
+  ownerEmail?: string;
+  callerRole?: string;
+}): Promise<WorkspaceCreationQuotaResult> {
+  if (params.callerRole === 'super_admin') {
+    return { allowed: true };
+  }
+
+  const cleanAgencyId = typeof params.agencyId === 'string' ? params.agencyId.trim() : '';
+  const cleanOwnerId = typeof params.ownerId === 'string' ? params.ownerId.trim() : '';
+  const cleanOwnerEmail =
+    typeof params.ownerEmail === 'string' ? params.ownerEmail.trim().toLowerCase() : '';
+
+  if (!cleanAgencyId && !cleanOwnerId && !cleanOwnerEmail) {
+    return { allowed: true };
+  }
+
+  const allWorkspaces = await listAllWorkspaces();
+  const siblings = allWorkspaces.filter((w) => {
+    if (cleanAgencyId && w.agencyId === cleanAgencyId) return true;
+    if (cleanOwnerId && w.ownerId === cleanOwnerId) return true;
+    if (cleanOwnerEmail && (w.ownerEmail || '').trim().toLowerCase() === cleanOwnerEmail) {
+      return true;
+    }
+    return false;
+  });
+
+  if (siblings.length === 0) {
+    return { allowed: true };
+  }
+
+  const authority = selectAuthoritativeWorkspace(siblings);
+  const statusBlock = checkWorkspaceWriteStatus(authority);
+  if (statusBlock) return statusBlock;
+
+  const limits = getEffectiveWorkspaceLimits(authority);
+  if (siblings.length >= limits.maxWorkspaces) {
+    const scopeLabel = limits.isTrial
+      ? 'la prueba gratuita (base Starter)'
+      : `tu plan ${SAAS_PLANS[limits.effectivePlan].name}`;
+    return {
+      allowed: false,
+      status: 403,
+      code: 'QUOTA_EXCEEDED',
+      resource: 'workspaces',
+      current: siblings.length,
+      limit: limits.maxWorkspaces,
+      incoming: 1,
+      subscriptionStatus: authority.subscriptionStatus,
+      error: `Límite de workspaces alcanzado para ${scopeLabel} (${siblings.length}/${limits.maxWorkspaces}). Mejora tu plan en Facturación para sumar más espacios de trabajo.`,
+    };
+  }
+
+  return {
+    allowed: true,
+    workspace: authority,
+    limits,
+    inheritedPlan: normalizePlan(authority.plan),
+    inheritedStatus: authority.subscriptionStatus || 'active',
+    inheritedBillingProvider: authority.billingProvider || 'sandbox',
+    inheritedTrialEndsAt: authority.trialEndsAt,
+  };
+}
+
+function getFallbackTeamMembers(): TeamMember[] {
+  const g = globalThis as unknown as { __misenderTeamStore?: TeamMember[] };
+  return Array.isArray(g.__misenderTeamStore) ? g.__misenderTeamStore : [];
+}
+
+async function listTeamMembers(): Promise<TeamMember[]> {
+  if (shouldUseSupabase()) {
+    try {
+      const table = supabase.from('user_profiles') as unknown as {
+        select?: (cols: string) => {
+          order?: (col: string, opts: { ascending: boolean }) => Promise<{ data?: Record<string, unknown>[] | null; error?: unknown }>;
+        } & Promise<{ data?: Record<string, unknown>[] | null; error?: unknown }>;
+      };
+      if (typeof table?.select === 'function') {
+        const query = table.select('*');
+        const res =
+          typeof query?.order === 'function'
+            ? await query.order('created_at', { ascending: true })
+            : await query;
+        if (!res?.error && Array.isArray(res?.data)) {
+          return res.data.map((row) => {
+            const roleId = normalizeRole(
+              typeof (row.role_id ?? row.roleId) === 'string'
+                ? String(row.role_id ?? row.roleId)
+                : undefined
+            );
+            const workspaceId = String(row.workspace_id ?? row.workspaceId ?? 'ws-founder');
+            const rawAllowed = row.allowed_workspace_ids ?? row.allowedWorkspaceIds;
+            const allowedWorkspaceIds = Array.isArray(rawAllowed)
+              ? rawAllowed.map(String)
+              : [workspaceId];
+            return {
+              id: String(row.id),
+              workspaceId,
+              allowedWorkspaceIds,
+              agencyId:
+                typeof (row.agency_id ?? row.agencyId) === 'string'
+                  ? String(row.agency_id ?? row.agencyId)
+                  : undefined,
+              fullName: String(row.full_name ?? row.fullName ?? 'Usuario'),
+              email: String(row.email ?? '').toLowerCase(),
+              roleId,
+            };
+          });
+        }
+      }
+    } catch {
+      // Fall back to in-memory store
+    }
+  }
+  return getFallbackTeamMembers();
+}
+
+export async function checkTeamSeatQuota(
+  workspaceId: string | undefined,
+  incomingEmail: string,
+  callerRole?: string
+): Promise<QuotaCheckResult> {
+  if (callerRole === 'super_admin' || !workspaceId) {
+    return { allowed: true };
+  }
+
+  const ws = await resolveWorkspaceById(workspaceId);
+  if (!ws) {
+    return { allowed: true };
+  }
+
+  const statusBlock = checkWorkspaceWriteStatus(ws);
+  if (statusBlock) return statusBlock;
+
+  const limits = getEffectiveWorkspaceLimits(ws);
+  if (limits.maxSeats >= 999) {
+    return { allowed: true, workspace: ws, limits };
+  }
+
+  const allMembers = await listTeamMembers();
+  const wsMembers = allMembers.filter(
+    (m) =>
+      m.id !== 'admin-default' &&
+      m.roleId !== 'super_admin' &&
+      (m.workspaceId === workspaceId || Boolean(m.allowedWorkspaceIds?.includes(workspaceId)))
+  );
+
+  const normalizedIncoming = incomingEmail.trim().toLowerCase();
+  if (
+    normalizedIncoming &&
+    wsMembers.some((m) => (m.email || '').trim().toLowerCase() === normalizedIncoming)
+  ) {
+    return { allowed: true, workspace: ws, limits };
+  }
+
+  if (wsMembers.length >= limits.maxSeats) {
+    const scopeLabel = limits.isTrial
+      ? 'la prueba gratuita (base Starter)'
+      : `tu plan ${SAAS_PLANS[limits.effectivePlan].name}`;
+    return {
+      allowed: false,
+      status: 403,
+      code: 'QUOTA_EXCEEDED',
+      resource: 'seats',
+      current: wsMembers.length,
+      limit: limits.maxSeats,
+      incoming: 1,
+      subscriptionStatus: ws.subscriptionStatus,
+      error: `Límite de usuarios alcanzado para ${scopeLabel} (${wsMembers.length}/${limits.maxSeats}). Mejora tu plan en Facturación para invitar más miembros.`,
+    };
+  }
+
+  return { allowed: true, workspace: ws, limits };
 }

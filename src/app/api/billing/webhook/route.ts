@@ -48,6 +48,7 @@ interface WorkspaceRow {
   id: string;
   name?: string;
   client_name?: string;
+  agency_id?: string | null;
   credits?: number;
   owner_id?: string | null;
   owner_email?: string | null;
@@ -72,6 +73,7 @@ const LEMON_SQUEEZY_EVENTS = new Set([
   'subscription_created',
   'subscription_updated',
   'subscription_cancelled',
+  'subscription_payment_success',
 ]);
 
 function getErrorMessage(err: unknown): string {
@@ -216,10 +218,12 @@ async function resolveWorkspaceContext(workspaceId: string): Promise<{
   store: Workspace[];
   existing: Workspace;
   foundInSupabase: boolean;
+  allDbRows: WorkspaceRow[];
 }> {
   const store = getFallbackStore();
   let existing: Workspace | undefined = store.find((w) => w.id === workspaceId);
   let foundInSupabase = false;
+  let allDbRows: WorkspaceRow[] = [];
 
   if (shouldUseSupabase()) {
     try {
@@ -227,6 +231,7 @@ async function resolveWorkspaceContext(workspaceId: string): Promise<{
       if (typeof table.select === 'function') {
         const selectRes = await table.select('*');
         if (Array.isArray(selectRes?.data)) {
+          allDbRows = selectRes.data;
           const found = selectRes.data.find((r) => r.id === workspaceId);
           if (found) {
             foundInSupabase = true;
@@ -234,6 +239,7 @@ async function resolveWorkspaceContext(workspaceId: string): Promise<{
               id: found.id,
               name: found.name || 'Espacio Principal',
               clientName: found.client_name || 'Internal',
+              agencyId: found.agency_id ?? undefined,
               credits: Number(found.credits ?? SAAS_PLANS.growth.credits),
               ownerId: found.owner_id ?? undefined,
               ownerEmail: found.owner_email ?? undefined,
@@ -264,7 +270,7 @@ async function resolveWorkspaceContext(workspaceId: string): Promise<{
     billingProvider: 'sandbox',
   };
 
-  return { store, existing: base, foundInSupabase };
+  return { store, existing: base, foundInSupabase, allDbRows };
 }
 
 async function applyWorkspaceUpdate(
@@ -272,7 +278,7 @@ async function applyWorkspaceUpdate(
   patch: Partial<Workspace>,
   nowIso: string
 ): Promise<Workspace> {
-  const { store, existing, foundInSupabase } = await resolveWorkspaceContext(workspaceId);
+  const { store, existing, foundInSupabase, allDbRows } = await resolveWorkspaceContext(workspaceId);
 
   const updatedWorkspace: Workspace = {
     ...existing,
@@ -280,9 +286,31 @@ async function applyWorkspaceUpdate(
     ...patch,
   };
 
-  const nextStore = store.some((w) => w.id === workspaceId)
+  const agencyId = updatedWorkspace.agencyId;
+  const shouldSyncSiblings = Boolean(
+    agencyId && (patch.plan !== undefined || patch.subscriptionStatus !== undefined)
+  );
+  const siblingPatch: Partial<Workspace> = {
+    ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
+    ...(patch.subscriptionStatus !== undefined ? { subscriptionStatus: patch.subscriptionStatus } : {}),
+    ...(patch.maxAccounts !== undefined ? { maxAccounts: patch.maxAccounts } : {}),
+    ...(patch.maxLeads !== undefined ? { maxLeads: patch.maxLeads } : {}),
+    ...(patch.credits !== undefined && updatedWorkspace.subscriptionStatus === 'active'
+      ? { credits: patch.credits }
+      : {}),
+    ...(patch.billingProvider ? { billingProvider: patch.billingProvider } : {}),
+    updatedAt: nowIso,
+  };
+
+  let nextStore = store.some((w) => w.id === workspaceId)
     ? store.map((w) => (w.id === workspaceId ? updatedWorkspace : w))
     : [...store, updatedWorkspace];
+
+  if (shouldSyncSiblings) {
+    nextStore = nextStore.map((w) =>
+      w.id !== workspaceId && w.agencyId === agencyId ? { ...w, ...siblingPatch } : w
+    );
+  }
   setFallbackStore(nextStore);
 
   if (shouldUseSupabase()) {
@@ -313,6 +341,36 @@ async function applyWorkspaceUpdate(
         );
       } else if (typeof table.update === 'function') {
         await table.update(dbPatch).eq('id', workspaceId);
+      }
+
+      if (shouldSyncSiblings && typeof table.update === 'function') {
+        const siblingDbPatch: Record<string, unknown> = {
+          updated_at: nowIso,
+        };
+        if (siblingPatch.plan) siblingDbPatch.plan = siblingPatch.plan;
+        if (siblingPatch.subscriptionStatus) {
+          siblingDbPatch.subscription_status = siblingPatch.subscriptionStatus;
+        }
+        if (siblingPatch.maxAccounts !== undefined) {
+          siblingDbPatch.max_accounts = siblingPatch.maxAccounts;
+        }
+        if (siblingPatch.maxLeads !== undefined) {
+          siblingDbPatch.max_leads = siblingPatch.maxLeads;
+        }
+        if (siblingPatch.credits !== undefined) {
+          siblingDbPatch.credits = siblingPatch.credits;
+        }
+        if (siblingPatch.billingProvider) {
+          siblingDbPatch.billing_provider = siblingPatch.billingProvider;
+        }
+
+        const siblingIds = allDbRows
+          .filter((r) => r.id !== workspaceId && r.agency_id === agencyId)
+          .map((r) => r.id);
+
+        for (const sibId of siblingIds) {
+          await table.update(siblingDbPatch).eq('id', sibId);
+        }
       }
     } catch (err: unknown) {
       console.warn('POST /api/billing/webhook Supabase update warning:', getErrorMessage(err));
@@ -584,7 +642,7 @@ export async function POST(req: NextRequest) {
     const { existing } = await resolveWorkspaceContext(workspaceId);
     let patch: Partial<Workspace> | null = null;
 
-    if (eventType === 'checkout.session.completed') {
+    if (eventType === 'checkout.session.completed' || eventType === 'invoice.paid' || eventType === 'invoice.payment_succeeded') {
       const plan = normalizePlan(metadata.planId || event?.planId || existing.plan);
       const planConfig = SAAS_PLANS[plan];
       patch = {
