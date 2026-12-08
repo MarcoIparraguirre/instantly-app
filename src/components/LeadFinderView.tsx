@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import EditLeadModal from './EditLeadModal';
 import LeadImportModal from './LeadImportModal';
+import { filterNonCoreCustomColumns } from '@/core/utils/leadColumns';
 
 interface LeadFinderViewProps {
   campaigns: Campaign[];
@@ -250,8 +251,8 @@ function LeadFinderViewContent({
     setSearchQuery('');
   };
 
-  const dynamicColumns = Array.from(
-    new Set(filteredLeads.flatMap((l) => Object.keys(l.customVariables || {})))
+  const dynamicColumns = filterNonCoreCustomColumns(
+    Array.from(new Set(filteredLeads.flatMap((l) => Object.keys(l.customVariables || {}))))
   );
 
   const toggleSelectLead = (id: string) => {
@@ -476,19 +477,19 @@ function LeadFinderViewContent({
       />
 
       {/* Horizontal Filter Bar */}
-      <div className="px-5 py-3 bg-white border-b border-[#D6E2DC] flex flex-wrap items-center gap-2.5 shrink-0">
-        <div className="relative flex-1 min-w-[200px] max-w-xs">
-          <Search className="w-3.5 h-3.5 text-[#6E8279] absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="px-5 py-2.5 bg-white border-b border-[#D6E2DC] flex flex-wrap items-center gap-2 shrink-0">
+        <div className="relative flex-1 min-w-[170px] max-w-[260px]">
+          <Search className="w-3.5 h-3.5 text-[#6E8279] absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={
               isEs
-                ? 'Buscar email, origen, país o variable...'
-                : 'Search email, source, country, variable...'
+                ? 'Buscar email, origen, país...'
+                : 'Search email, source, country...'
             }
-            className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
+            className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
           />
         </div>
 
@@ -496,9 +497,9 @@ function LeadFinderViewContent({
           value={selectedCampaignFilter}
           onChange={(e) => setSelectedCampaignFilter(e.target.value)}
           aria-label={isEs ? 'Secuencia' : 'Sequence'}
-          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[180px]"
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[155px]"
         >
-          <option value="all">{isEs ? 'Todas las secuencias' : 'All sequences'}</option>
+          <option value="all">{isEs ? 'Todas secuencias' : 'All sequences'}</option>
           {campaigns.map((camp) => (
             <option key={camp.id} value={camp.id}>
               {camp.name}
@@ -510,9 +511,9 @@ function LeadFinderViewContent({
           value={selectedStatusFilter}
           onChange={(e) => setSelectedStatusFilter(e.target.value)}
           aria-label={isEs ? 'Estado' : 'Status'}
-          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[135px]"
         >
-          <option value="all">{isEs ? 'Todos los estados' : 'All statuses'}</option>
+          <option value="all">{isEs ? 'Todos estados' : 'All statuses'}</option>
           <option value="pending">{isEs ? 'Pendiente' : 'Pending'}</option>
           <option value="sent">{isEs ? 'Enviado' : 'Sent'}</option>
           <option value="opened">{isEs ? 'Abierto' : 'Opened'}</option>
@@ -526,9 +527,9 @@ function LeadFinderViewContent({
           value={selectedCountryFilter}
           onChange={(e) => setSelectedCountryFilter(e.target.value)}
           aria-label={isEs ? 'País' : 'Country'}
-          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[130px]"
         >
-          <option value="all">{isEs ? 'Todos los países' : 'All countries'}</option>
+          <option value="all">{isEs ? 'Todos países' : 'All countries'}</option>
           {uniqueCountries.map((c) => (
             <option key={c} value={c}>
               {c}
@@ -540,9 +541,9 @@ function LeadFinderViewContent({
           value={selectedSourceFilter}
           onChange={(e) => setSelectedSourceFilter(e.target.value)}
           aria-label={isEs ? 'Origen' : 'Source'}
-          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[170px]"
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[145px]"
         >
-          <option value="all">{isEs ? 'Todos los orígenes' : 'All sources'}</option>
+          <option value="all">{isEs ? 'Todos orígenes' : 'All sources'}</option>
           {uniqueSources.map((s) => (
             <option key={s} value={s}>
               {s}
@@ -554,7 +555,7 @@ function LeadFinderViewContent({
           value={selectedAudienceFilter}
           onChange={(e) => setSelectedAudienceFilter(e.target.value)}
           aria-label={isEs ? 'Audiencia' : 'Audience'}
-          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer"
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[130px]"
         >
           <option value="all">{isEs ? 'Toda audiencia' : 'All audiences'}</option>
           <option value="business">B2B</option>
@@ -598,7 +599,7 @@ function LeadFinderViewContent({
                   <th className="py-3 px-4 font-bold text-[#14213D] w-36 min-w-[144px] sm:sticky left-12 z-20 bg-[#ECF2EF]">
                     {isEs ? 'Nombre' : 'Name'}
                   </th>
-                  <th className="py-3 px-4 font-bold text-[#14213D] min-w-[200px] sm:sticky left-[192px] z-20 bg-[#ECF2EF] border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)]">
+                  <th className="py-3 px-4 font-bold text-[#14213D] min-w-[170px] max-w-[210px] sm:sticky left-[192px] z-20 bg-[#ECF2EF] border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)]">
                     Email
                   </th>
                   <th className="py-3 px-4 font-bold text-[#14213D]">
@@ -677,7 +678,8 @@ function LeadFinderViewContent({
                           {[lead.firstName, lead.lastName].filter(Boolean).join(' ') || '-'}
                         </td>
                         <td
-                          className={`py-3 px-4 font-mono text-[#14213D] font-semibold min-w-[200px] sm:sticky left-[192px] z-10 border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)] ${stickyBg}`}
+                          title={lead.email}
+                          className={`py-3 px-4 font-mono text-[#14213D] font-semibold min-w-[170px] max-w-[210px] truncate sm:sticky left-[192px] z-10 border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)] ${stickyBg}`}
                         >
                           {lead.email}
                         </td>

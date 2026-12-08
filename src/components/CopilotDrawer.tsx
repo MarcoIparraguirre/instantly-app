@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Bot, X, Send, Sparkles, AlertCircle, CheckCircle, ShieldAlert } from 'lucide-react';
+import { Bot, X, Send, AlertCircle, CheckCircle, ShieldAlert } from 'lucide-react';
 import { Campaign, CopilotMessage, ActionApproval } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 
@@ -15,12 +15,13 @@ interface CopilotDrawerProps {
 export default function CopilotDrawer({ isOpen, onClose, campaign, onCampaignUpdated }: CopilotDrawerProps) {
   const { t, language } = useLanguage();
   const msgSeqRef = useRef(0);
+  const nowLabel = () => (language === 'es' ? 'Ahora' : 'Just now');
   const [messages, setMessages] = useState<CopilotMessage[]>([
     {
       id: 'welcome',
       role: 'assistant',
       content: t('copilot.welcome'),
-      timestamp: 'Just now',
+      timestamp: '',
     },
   ]);
   const [input, setInput] = useState('');
@@ -68,7 +69,7 @@ export default function CopilotDrawer({ isOpen, onClose, campaign, onCampaignUpd
       id: nextId('usr'),
       role: 'user',
       content: textToSend,
-      timestamp: 'Just now',
+      timestamp: nowLabel(),
     };
 
     setMessages((prev) => [...prev, userMsg]);
@@ -92,7 +93,7 @@ export default function CopilotDrawer({ isOpen, onClose, campaign, onCampaignUpd
           id: nextId('ast'),
           role: 'assistant',
           content: data.reply,
-          timestamp: 'Just now',
+          timestamp: nowLabel(),
           approval: data.approval,
         };
         setMessages((prev) => [...prev, assistantMsg]);
@@ -108,7 +109,7 @@ export default function CopilotDrawer({ isOpen, onClose, campaign, onCampaignUpd
             content:
               data.error ||
               (language === 'es' ? 'No se pudo procesar la solicitud.' : 'Failed to process request.'),
-            timestamp: 'Just now',
+            timestamp: nowLabel(),
           },
         ]);
       }
@@ -123,7 +124,7 @@ export default function CopilotDrawer({ isOpen, onClose, campaign, onCampaignUpd
             language === 'es'
               ? 'Error de conexión con el asistente.'
               : 'Network error communicating with assistant.',
-          timestamp: 'Just now',
+          timestamp: nowLabel(),
         },
       ]);
     } finally {
@@ -160,7 +161,7 @@ export default function CopilotDrawer({ isOpen, onClose, campaign, onCampaignUpd
             id: nextId('ast'),
             role: 'assistant',
             content: data.reply,
-            timestamp: 'Just now',
+            timestamp: nowLabel(),
           },
         ]);
 
@@ -241,16 +242,15 @@ export default function CopilotDrawer({ isOpen, onClose, campaign, onCampaignUpd
         </div>
 
         {/* Quick Action Chips */}
-        <div className="p-3 border-b border-[#D6E2DC] bg-[#F5F8F6] flex gap-2 overflow-x-auto no-scrollbar shrink-0">
+        <div className="p-3 border-b border-[#D6E2DC] bg-[#F5F8F6] flex flex-wrap items-center gap-1.5 shrink-0">
           {quickPrompts.map((qp, i) => (
             <button
               key={i}
               type="button"
               onClick={() => handleSend(qp.prompt)}
               disabled={loading}
-              className="text-[11px] whitespace-nowrap bg-white hover:bg-[#E6F6EE] text-[#475D54] hover:text-[#14213D] border border-[#D6E2DC] hover:border-[#B3E2CA] px-2.5 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="text-[11px] bg-white hover:bg-[#E6F6EE] text-[#475D54] hover:text-[#14213D] border border-[#D6E2DC] hover:border-[#B3E2CA] px-2.5 py-1.5 rounded-lg transition cursor-pointer disabled:opacity-50"
             >
-              <Sparkles className="w-3 h-3 text-[#14213D]" />
               <span>{qp.label}</span>
             </button>
           ))}
@@ -334,7 +334,7 @@ export default function CopilotDrawer({ isOpen, onClose, campaign, onCampaignUpd
                 )}
 
                 <span className="text-[10px] font-mono tabular-nums text-[#475D54] mt-1 px-1">
-                  {msg.timestamp}
+                  {msg.id === 'welcome' ? nowLabel() : msg.timestamp}
                 </span>
               </div>
             );

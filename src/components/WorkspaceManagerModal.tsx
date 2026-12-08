@@ -205,11 +205,11 @@ export default function WorkspaceManagerModal({
         {/* Workspace List */}
         <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
           {workspaces.length === 0 ? (
-            <div className="p-4 rounded-xl border border-dashed border-[#6E8279] bg-[#F5F8F6] text-center text-xs text-[#475D54]">
+            <p className="py-6 px-4 text-center text-xs text-[#475D54]">
               {isEs
                 ? 'Todavía no tienes espacios de trabajo. Crea el primero abajo.'
                 : 'No workspaces yet. Create the first one below.'}
-            </div>
+            </p>
           ) : (
             workspaces.map((ws) => {
             const isActive = currentWorkspace.id === ws.id;
@@ -439,9 +439,13 @@ export default function WorkspaceManagerModal({
           <button
             type="button"
             onClick={() => setIsCreating(true)}
-            className="w-full py-2.5 px-4 bg-[#F5F8F6] hover:bg-[#ECF2EF] border border-dashed border-[#6E8279] hover:border-[#14213D] rounded-xl text-xs font-semibold text-[#475D54] hover:text-[#14213D] flex items-center justify-center gap-2 transition cursor-pointer"
+            className={`w-full py-2.5 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${
+              workspaces.length === 0
+                ? 'bg-[#14213D] hover:bg-[#1D2F54] text-white shadow-sm'
+                : 'bg-[#F5F8F6] hover:bg-[#ECF2EF] border border-[#D6E2DC] hover:border-[#14213D]/40 text-[#14213D]'
+            }`}
           >
-            <Plus className="w-4 h-4 text-[#14213D]" />
+            <Plus className={`w-4 h-4 ${workspaces.length === 0 ? 'text-[#5EE8A5]' : 'text-[#14213D]'}`} />
             <span>
               {isEs ? 'Crear Nuevo Espacio de Trabajo' : 'Create New Workspace'}
             </span>

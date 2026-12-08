@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   X,
   Check,
-  Sparkles,
   Database,
   Lock,
 } from 'lucide-react';
@@ -126,9 +125,9 @@ function AdminProfileForm({
 
       {/* Modal Form */}
       <form onSubmit={handleSave} className="p-6 space-y-5">
-        {/* Avatar Preview Card */}
-        <div className="flex items-center gap-4 bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-4">
-          <div className="w-14 h-14 rounded-xl bg-[#14213D] border border-[#14213D] flex items-center justify-center text-[#5EE8A5] font-mono font-bold text-xl tracking-tight shrink-0">
+        {/* Flat Identity Strip */}
+        <div className="flex items-center gap-3 pb-4 border-b border-[#D6E2DC]">
+          <div className="w-11 h-11 rounded-xl bg-[#14213D] flex items-center justify-center text-[#5EE8A5] font-mono font-bold text-base tracking-tight shrink-0">
             {previewInitials}
           </div>
           <div className="flex-1 min-w-0">
@@ -140,14 +139,6 @@ function AdminProfileForm({
             </div>
             <div className="text-xs text-[#475D54] font-mono mt-0.5 truncate">
               {email || 'admin@tudominio.com'}
-            </div>
-            <div className="text-[11px] text-[#475D54] mt-1 flex items-center gap-1 font-mono font-medium">
-              <Sparkles className="w-3 h-3 text-[#14213D]" />
-              <span>
-                {isEs
-                  ? `Iniciales del avatar: "${previewInitials}"`
-                  : `Avatar initials: "${previewInitials}"`}
-              </span>
             </div>
           </div>
         </div>
@@ -169,22 +160,6 @@ function AdminProfileForm({
             />
           </div>
 
-          {/* Email Address */}
-          <div>
-            <label className="block text-xs font-semibold text-[#475D54] mb-1.5 flex items-center gap-1.5">
-              <Mail className="w-3.5 h-3.5 text-[#475D54]" />
-              <span>{isEs ? 'Correo Electrónico' : 'Email Address'}</span>
-            </label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="marcos@vectrasystems.com.ar"
-              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-sm font-mono text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
-            />
-          </div>
-
           {/* Company / Brand Name */}
           <div>
             <label className="block text-xs font-semibold text-[#475D54] mb-1.5 flex items-center gap-1.5">
@@ -200,14 +175,27 @@ function AdminProfileForm({
             />
           </div>
 
-          {/* Role / Permissions: Editable ONLY for super_admin, locked badge for everyone else */}
-          <div>
-            <label className="block text-xs font-semibold text-[#475D54] mb-1.5 flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <Database className="w-3.5 h-3.5 text-[#14213D]" />
-                <span>{isEs ? 'Rol Asignado' : 'Assigned Role'}</span>
-              </span>
-              <span className="text-[10px] text-[#475D54] font-mono">RBAC</span>
+          {/* Email Address (full width so long emails don't truncate) */}
+          <div className="md:col-span-2">
+            <label className="block text-xs font-semibold text-[#475D54] mb-1.5 flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-[#475D54]" />
+              <span>{isEs ? 'Correo Electrónico' : 'Email Address'}</span>
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="marcos@vectrasystems.com.ar"
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3.5 py-2 text-sm font-mono text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
+            />
+          </div>
+
+          {/* Role / Permissions: Editable ONLY for super_admin */}
+          <div className="md:col-span-2">
+            <label className="block text-xs font-semibold text-[#475D54] mb-1.5 flex items-center gap-1.5">
+              <Database className="w-3.5 h-3.5 text-[#14213D]" />
+              <span>{isEs ? 'Rol Asignado' : 'Assigned Role'}</span>
             </label>
 
             {canEditRole ? (
@@ -232,35 +220,29 @@ function AdminProfileForm({
                 )}
               </select>
             ) : (
-              <div className="w-full bg-[#ECF2EF] border border-[#D6E2DC] rounded-lg px-3 py-2 text-xs text-[#14213D] flex items-center justify-between gap-2 select-none">
+              <div className="w-full bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg px-3.5 py-2 text-xs text-[#475D54] flex items-center justify-between gap-2 select-none">
                 <span className="font-semibold text-[#14213D] truncate">
                   {currentRoleObj.name}
                 </span>
-                <span className="inline-flex items-center gap-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg shrink-0">
-                  <Lock className="w-3 h-3" />
-                  {isEs ? 'Bloqueado' : 'Locked'}
-                </span>
+                <Lock className="w-3.5 h-3.5 text-[#6E8279] shrink-0" />
               </div>
             )}
           </div>
         </div>
 
-        {/* Description of the active RBAC role */}
-        <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-3.5 text-xs flex items-start gap-2.5">
-          <ShieldCheck className="w-4 h-4 text-[#14213D] shrink-0 mt-0.5" />
-          <div>
-            <div className="font-semibold text-[#14213D]">{currentRoleObj.name}:</div>
-            <div className="text-[11px] text-[#475D54] mt-0.5 leading-relaxed">
-              {currentRoleObj.description}
-            </div>
-            {!canEditRole && (
-              <div className="text-[11px] text-amber-800 mt-1.5 leading-relaxed">
-                {isEs
-                  ? 'Por seguridad, tu rol no puede auto-elevarse. Solo el Administrador de la Agencia o el Super Admin puede modificar roles desde la sección "Mi Equipo".'
-                  : 'For security, your role cannot self-escalate. Only the Agency Admin or Super Admin can modify roles in "My Team".'}
-              </div>
-            )}
-          </div>
+        {/* Inline Role Description Note */}
+        <div className="pt-3 border-t border-[#D6E2DC] text-[11px] text-[#475D54] leading-relaxed space-y-1">
+          <p>
+            <span className="font-semibold text-[#14213D]">{currentRoleObj.name}:</span>{' '}
+            {currentRoleObj.description}
+          </p>
+          {!canEditRole && (
+            <p className="text-[#475D54]">
+              {isEs
+                ? 'Solo el Administrador de la Agencia o el Super Admin pueden modificar roles desde "Mi Equipo".'
+                : 'Only the Agency Admin or Super Admin can modify roles in "My Team".'}
+            </p>
+          )}
         </div>
 
         {/* Action Buttons */}
@@ -313,17 +295,22 @@ export default function AdminProfileModal() {
     return () => window.removeEventListener('keydown', onKey);
   }, [isProfileModalOpen, setIsProfileModalOpen]);
 
-  // Load roles directly from Supabase / DB
+  // Load roles lazily only when modal opens (avoids unauthenticated 401s on initial boot)
   useEffect(() => {
+    if (!isProfileModalOpen || roles.length > 0) return;
+    let active = true;
     fetch('/api/roles')
-      .then((res) => res.json())
+      .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
+        if (active && Array.isArray(data) && data.length > 0) {
           setRoles(data);
         }
       })
       .catch((err) => console.error('Error fetching roles:', err));
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [isProfileModalOpen, roles.length]);
 
   if (!isProfileModalOpen) return null;
 

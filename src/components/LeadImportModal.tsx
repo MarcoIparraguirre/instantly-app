@@ -535,7 +535,7 @@ export default function LeadImportModal({
               </div>
               <p className="text-xs text-[#475D54] mt-0.5">
                 {isEs
-                  ? 'Conecta tu Google Sheets público o sube un archivo .CSV y elige exactamente qué columnas usar en tu campaña.'
+                  ? 'Conectá tu Google Sheets público o subí un archivo .CSV y elegí exactamente qué columnas usar en tu secuencia.'
                   : 'Connect a public Google Sheet or upload a .CSV file and choose which columns to use in your campaign.'}
               </p>
             </div>
@@ -678,7 +678,7 @@ export default function LeadImportModal({
                         {uploadedFileName
                           ? `${isEs ? 'Archivo cargado:' : 'Loaded file:'} ${uploadedFileName}`
                           : isEs
-                            ? 'Haz clic para seleccionar un archivo .CSV o arrástralo aquí'
+                            ? 'Hacé clic para seleccionar un archivo .CSV o arrastralo acá'
                             : 'Click to select a .CSV file or drag and drop it here'}
                       </p>
                       <p className="text-[11px] text-[#475D54]">
@@ -705,7 +705,7 @@ export default function LeadImportModal({
                           ? 'Ocultar cuadro de texto manual'
                           : 'Hide manual text box'
                         : isEs
-                          ? '¿Prefieres pegar el texto CSV manualmente?'
+                          ? '¿Preferís pegar el texto CSV manualmente?'
                           : 'Prefer to paste CSV text manually?'}
                     </button>
 
@@ -756,7 +756,8 @@ export default function LeadImportModal({
 
         {/* STEP 2: TARGET SEQUENCE, EMAIL COLUMN, VARIABLES & ORIGIN CONTEXT */}
         {wizardStep === 'columns' && (
-          <div className="p-6 overflow-y-auto space-y-5 flex-1">
+          <>
+            <div className="p-6 overflow-y-auto space-y-5 flex-1 min-h-0">
             {/* Top summary strip */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#D6E2DC] text-xs">
               <div>
@@ -1034,7 +1035,7 @@ export default function LeadImportModal({
                 </div>
               </div>
 
-              <MarketReviewNotice countryCodes={resolvedCountryCodes} isEs={isEs} />
+              <MarketReviewNotice countryCodes={resolvedCountryCodes} isEs={isEs} compact />
             </section>
 
             {/* 4. Live Table Preview of Selected Columns */}
@@ -1188,20 +1189,51 @@ export default function LeadImportModal({
                 <div>{errorMsg}</div>
               </div>
             )}
+            </div>
 
-            {/* Single Action Footer */}
-            <div className="flex items-center justify-between pt-3 border-t border-[#D6E2DC]">
-              <button
-                type="button"
-                onClick={() => {
-                  setWizardStep('source');
-                  setErrorMsg(null);
-                }}
-                className="flex items-center gap-1.5 text-xs text-[#475D54] hover:text-[#14213D] px-4 py-2 rounded-lg hover:bg-[#ECF2EF] transition cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{isEs ? 'Atrás' : 'Back'}</span>
-              </button>
+            {/* Sticky Action Footer with Compact Dry-Run Summary */}
+            <div className="shrink-0 px-6 py-3.5 border-t border-[#D6E2DC] bg-[#F5F8F6] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWizardStep('source');
+                    setErrorMsg(null);
+                  }}
+                  className="flex items-center gap-1.5 text-xs text-[#475D54] hover:text-[#14213D] px-3 py-2 rounded-lg hover:bg-[#ECF2EF] transition cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{isEs ? 'Atrás' : 'Back'}</span>
+                </button>
+
+                {isCheckingDryRun ? (
+                  <span className="text-[11px] font-mono text-[#475D54]">
+                    {isEs ? 'Validando lote...' : 'Validating batch...'}
+                  </span>
+                ) : dryRunPreview ? (
+                  <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-mono tabular-nums">
+                    <span className="px-2 py-0.5 rounded-md bg-[#E6F6EE] text-[#143326] border border-[#B3E2CA] font-semibold">
+                      +{dryRunPreview.newAddedCount} {isEs ? 'nuevos' : 'new'}
+                    </span>
+                    {dryRunPreview.updatedPendingCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-white text-[#14213D] border border-[#D6E2DC]">
+                        {dryRunPreview.updatedPendingCount} {isEs ? 'act.' : 'upd.'}
+                      </span>
+                    )}
+                    {dryRunPreview.skippedSuppressedCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                        {dryRunPreview.skippedSuppressedCount} {isEs ? 'excl.' : 'supp.'}
+                      </span>
+                    )}
+                    {dryRunPreview.invalidEmailCount + dryRunPreview.duplicateInFileCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                        {dryRunPreview.invalidEmailCount + dryRunPreview.duplicateInFileCount}{' '}
+                        {isEs ? 'inv/dup' : 'inv/dup'}
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+              </div>
 
               <button
                 type="button"
@@ -1212,7 +1244,7 @@ export default function LeadImportModal({
                   (Boolean(campaigns?.length) && !targetCampaignId) ||
                   dryRunPreview?.quota?.allowed === false
                 }
-                className="flex items-center gap-2 bg-[#0D9E59] hover:bg-[#0A844A] disabled:opacity-50 text-white font-semibold text-xs px-6 py-2.5 rounded-lg transition cursor-pointer"
+                className="flex items-center gap-2 bg-[#0D9E59] hover:bg-[#0A844A] disabled:opacity-50 text-white font-semibold text-xs px-5 py-2.5 rounded-lg transition cursor-pointer shrink-0"
               >
                 {isSyncing ? (
                   <>
@@ -1226,14 +1258,14 @@ export default function LeadImportModal({
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
                       {isEs
-                        ? `Importar contactos (${selectedColumns.length} variables)`
-                        : `Import contacts (${selectedColumns.length} variables)`}
+                        ? `Importar contactos (${selectedColumns.length} var.)`
+                        : `Import contacts (${selectedColumns.length} var.)`}
                     </span>
                   </>
                 )}
               </button>
             </div>
-          </div>
+          </>
         )}
 
         {/* STEP 3: SYNC SUMMARY (flat MetricStrip) */}

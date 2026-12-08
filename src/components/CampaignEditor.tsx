@@ -23,6 +23,7 @@ import SendTestEmailModal from './SendTestEmailModal';
 import EditLeadModal from './EditLeadModal';
 import { buildMarketReviewConfirmOptions } from './MarketReviewNotice';
 import { applyMarketReviewAckToOptions } from '@/core/services/MarketReviewGuard';
+import { filterNonCoreCustomColumns } from '@/core/utils/leadColumns';
 
 interface CampaignEditorProps {
   campaign: Campaign;
@@ -39,6 +40,11 @@ interface CampaignEditorProps {
 interface DispatchLogItem {
   status?: string;
   error?: string;
+  leadEmail?: string;
+  senderEmail?: string;
+  subject?: string;
+  stepNumber?: number;
+  timestamp?: string;
 }
 
 interface DispatchResultState {
@@ -149,7 +155,6 @@ export default function CampaignEditor({
   onBack,
   allCampaigns = [],
   onSelectCampaign,
-  onCreateCampaign
 }: CampaignEditorProps) {
   const { t, language } = useLanguage();
   const { user, currentWorkspace } = useAuth();
@@ -269,8 +274,13 @@ export default function CampaignEditor({
     saveToServer(updated);
   };
 
-  const activeStep = campaign.steps[activeStepIndex] || campaign.steps[0];
-  const activeVariant = activeStep?.variants[activeVariantIndex] || activeStep?.variants[0];
+  const safeStepIndex = Math.min(activeStepIndex, Math.max(0, campaign.steps.length - 1));
+  const activeStep = campaign.steps[safeStepIndex];
+  const safeVariantIndex = Math.min(
+    activeVariantIndex,
+    Math.max(0, (activeStep?.variants.length || 1) - 1)
+  );
+  const activeVariant = activeStep?.variants[safeVariantIndex];
 
   // Live Spam Check on Active Variant supporting English & Spanish
   const subjectSpam = activeVariant ? checkSpamWords(activeVariant.subject, language) : [];
@@ -287,6 +297,7 @@ export default function CampaignEditor({
       allRelevantLeads.flatMap(l => Object.keys(l.customVariables || {}))
     )
   );
+  const tableCustomColumns = filterNonCoreCustomColumns(detectedVariables);
 
   // If the user imported a sheet/CSV and selected specific columns, show ONLY those selected columns.
   const availableTags =
@@ -431,11 +442,11 @@ export default function CampaignEditor({
     if (!activeStep || !activeVariant) return;
 
     const newSteps = campaign.steps.map((step, sIdx) => {
-      if (sIdx !== activeStepIndex) return step;
+      if (sIdx !== safeStepIndex) return step;
       return {
         ...step,
         variants: step.variants.map((variant, vIdx) =>
-          vIdx === activeVariantIndex ? { ...variant, ...updates } : variant
+          vIdx === safeVariantIndex ? { ...variant, ...updates } : variant
         )
       };
     });
@@ -1186,17 +1197,6 @@ export default function CampaignEditor({
               </>
             )}
           </div>
-
-          {!isReadOnly && onCreateCampaign && (
-            <button
-              type="button"
-              onClick={onCreateCampaign}
-              title={isEs ? 'Nueva Secuencia' : 'New Sequence'}
-              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#ECF2EF] hover:bg-[#D6E2DC] text-[#14213D] border border-[#D6E2DC] text-xs font-semibold transition cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
       </div>
 
@@ -1300,7 +1300,11 @@ export default function CampaignEditor({
                     <span className="w-2 h-2 rounded-full bg-[#0D9E59]" />
                     <span className="text-[#475D54]">{isEs ? 'Enviados:' : 'Sent:'}</span>
                     <span className="font-bold text-[#14213D] font-mono tabular-nums">
-                      {campaignLeads.filter((l) => l.status === 'sent').length}
+                      {
+                        campaignLeads.filter((l) =>
+                          ['sent', 'opened', 'replied', 'completed'].includes(l.status)
+                        ).length
+                      }
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1338,14 +1342,14 @@ export default function CampaignEditor({
                       <th className="py-3 px-4 font-bold text-[#14213D] w-36 min-w-[144px] sm:sticky left-12 z-20 bg-[#ECF2EF]">
                         {isEs ? 'Nombre' : 'Name'}
                       </th>
-                      <th className="py-3 px-4 font-bold text-[#14213D] min-w-[200px] sm:sticky left-[192px] z-20 bg-[#ECF2EF] border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)]">
+                      <th className="py-3 px-4 font-bold text-[#14213D] min-w-[175px] max-w-[215px] sm:sticky left-[192px] z-20 bg-[#ECF2EF] border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)]">
                         Email
                       </th>
                       <th className="py-3 px-4 font-bold text-[#14213D]">{isEs ? 'Estado' : 'Status'}</th>
                       <th className="py-3 px-4 font-bold text-[#14213D]">{isEs ? 'País' : 'Country'}</th>
-                      <th className="py-3 px-4 font-bold text-[#14213D]">{t('common.edit')}</th>
+                      <th className="py-3 px-4 font-bold text-[#14213D]">{isEs ? 'Origen' : 'Origin'}</th>
                       <th className="py-3 px-4 font-bold text-[#14213D]">{isEs ? 'Empresa' : 'Company'}</th>
-                      {detectedVariables.map((col) => (
+                      {tableCustomColumns.map((col) => (
                         <th
                           key={col}
                           className="py-3 px-4 text-[#14213D] bg-[#E6F6EE]/45 border-l border-[#D6E2DC] font-mono font-bold"
@@ -1353,13 +1357,16 @@ export default function CampaignEditor({
                           &#123;&#123;{col}&#125;&#125;
                         </th>
                       ))}
+                      <th className="py-3 px-4 font-bold text-[#14213D] text-right">
+                        {t('common.edit')}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#D6E2DC] text-[#14213D]">
                     {campaignLeads.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={7 + detectedVariables.length}
+                          colSpan={8 + tableCustomColumns.length}
                           className="py-8 text-center text-[#475D54]"
                         >
                           {isEs
@@ -1424,7 +1431,10 @@ export default function CampaignEditor({
                             <td className="py-2.5 px-4 text-[#14213D] w-36 min-w-[144px] max-w-[144px] truncate sm:sticky left-12 z-10 bg-white group-hover:bg-[#ECF2EF] transition">
                               {[l.firstName, l.lastName].filter(Boolean).join(' ') || '-'}
                             </td>
-                            <td className="py-2.5 px-4 font-mono text-[#14213D] font-medium min-w-[200px] sm:sticky left-[192px] z-10 bg-white group-hover:bg-[#ECF2EF] border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)] transition">
+                            <td
+                              title={l.email}
+                              className="py-2.5 px-4 font-mono text-[#14213D] font-medium min-w-[175px] max-w-[215px] truncate sm:sticky left-[192px] z-10 bg-white group-hover:bg-[#ECF2EF] border-r border-[#D6E2DC] shadow-[2px_0_6px_rgba(20,33,61,0.06)] transition"
+                            >
                               {l.email}
                             </td>
                             <td className="py-2.5 px-4">
@@ -1438,19 +1448,27 @@ export default function CampaignEditor({
                             <td className="py-2.5 px-4 text-[#475D54] font-mono">
                               {l.processingContext?.countryCode || '—'}
                             </td>
-                            <td className="py-2.5 px-4">
-                              <button
-                                type="button"
-                                disabled={isReadOnly}
-                                onClick={() => !isReadOnly && setEditingLead(l)}
-                                className="flex items-center gap-1 bg-[#ECF2EF] hover:bg-[#14213D] text-[#14213D] hover:text-white px-2.5 py-1 rounded-lg border border-[#D6E2DC] hover:border-[#14213D] text-[10px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                              >
-                                <Edit3 className="w-3 h-3" />
-                                <span>{isEs ? 'Editar' : 'Edit'}</span>
-                              </button>
+                            <td
+                              className="py-2.5 px-4 max-w-[200px]"
+                              title={l.processingContext?.evidenceNote || l.processingContext?.source || undefined}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                {l.processingContext?.audienceType && (
+                                  <Badge variant="neutral">
+                                    {l.processingContext.audienceType === 'business'
+                                      ? 'B2B'
+                                      : l.processingContext.audienceType === 'consumer'
+                                        ? 'B2C'
+                                        : '?'}
+                                  </Badge>
+                                )}
+                                <span className="text-[11px] text-[#475D54] truncate">
+                                  {l.processingContext?.source || (!l.processingContext?.audienceType ? '—' : '')}
+                                </span>
+                              </div>
                             </td>
                             <td className="py-2.5 px-4 text-[#475D54]">{l.companyName || '-'}</td>
-                            {detectedVariables.map((col) => (
+                            {tableCustomColumns.map((col) => (
                               <td
                                 key={col}
                                 className="py-2.5 px-4 font-mono text-[#475D54] border-l border-[#D6E2DC] bg-[#F5F8F6]/60 max-w-xs truncate"
@@ -1461,6 +1479,17 @@ export default function CampaignEditor({
                                   : '-'}
                               </td>
                             ))}
+                            <td className="py-2.5 px-4 text-right">
+                              <button
+                                type="button"
+                                disabled={isReadOnly}
+                                onClick={() => !isReadOnly && setEditingLead(l)}
+                                className="inline-flex items-center gap-1 bg-[#ECF2EF] hover:bg-[#14213D] text-[#14213D] hover:text-white px-2.5 py-1 rounded-lg border border-[#D6E2DC] hover:border-[#14213D] text-[10px] font-semibold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>{isEs ? 'Editar' : 'Edit'}</span>
+                              </button>
+                            </td>
                           </tr>
                         );
                       })
@@ -1783,85 +1812,18 @@ export default function CampaignEditor({
                   </div>
                 )}
 
-                {/* Subject Line Input */}
-                <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-5 space-y-3">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <label className="text-xs font-semibold text-[#14213D] uppercase tracking-wider">
-                      {t('campaignWizard.subjectLine')}
-                    </label>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] text-[#475D54] mr-1">
-                        {t('campaignWizard.insertTag')}
-                      </span>
-                      {availableTags.map((tag) => {
-                        const isCustomSheet = detectedVariables.includes(tag);
-                        return (
-                          <button
-                            key={tag}
-                            type="button"
-                            disabled={isReadOnly}
-                            onClick={() => insertVariable(tag, 'subject')}
-                            className={`text-[10px] px-2 py-0.5 rounded-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                              isCustomSheet
-                                ? 'bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 text-[#14213D] border border-[#6E8279]/50 font-mono font-medium'
-                                : 'bg-[#ECF2EF] hover:bg-[#D6E2DC] text-[#14213D] border border-[#D6E2DC]'
-                            }`}
-                            title={
-                              isCustomSheet
-                                ? isEs
-                                  ? 'Columna de tu Hoja de Leads'
-                                  : 'Sheet Column Tag'
-                                : 'Campo de contacto'
-                            }
-                          >
-                            +{tag}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <input
-                    ref={subjectInputRef}
-                    type="text"
-                    disabled={isReadOnly}
-                    value={activeVariant?.subject || ''}
-                    onChange={(e) => handleUpdateActiveVariant({ subject: e.target.value })}
-                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:bg-white rounded-lg px-4 py-2.5 text-sm text-[#14213D] placeholder-[#475D54]/70 focus:outline-none focus:border-[#0D9E59] transition disabled:opacity-60 disabled:cursor-not-allowed"
-                  />
-                </div>
-
-                {/* Email Body Input */}
-                <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-5 space-y-3">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <label className="text-xs font-semibold text-[#14213D] uppercase tracking-wider">
-                      {t('campaignWizard.emailBody')}
-                    </label>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        disabled={isReadOnly}
-                        onClick={handleAddSpintaxToBody}
-                        className="text-[11px] bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 text-[#14213D] border border-[#6E8279]/50 font-medium px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        title={isEs ? 'Aplicar Spintax automático' : 'Apply Auto Spintax'}
-                      >
-                        <Sparkles className="w-3 h-3 text-[#14213D]" />
-                        {t('campaignWizard.autoSpintax')}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handlePreviewSpintax}
-                        className="text-[11px] bg-[#ECF2EF] hover:bg-[#D6E2DC] text-[#14213D] border border-[#D6E2DC] px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer"
-                        title={isEs ? 'Previsualizar variaciones' : 'Preview variations'}
-                      >
-                        <Eye className="w-3 h-3 text-[#475D54]" />
-                        {t('campaignWizard.previewSpintax')}
-                      </button>
-
-                      <div className="h-4 w-px bg-[#D6E2DC] hidden sm:block" />
-
-                      <div className="flex items-center gap-1 flex-wrap">
+                {/* Unified Subject Line & Email Body Composer */}
+                <div className="bg-white border border-[#D6E2DC] rounded-xl divide-y divide-[#D6E2DC]">
+                  {/* Subject Section */}
+                  <div className="p-5 space-y-2.5">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <label className="text-xs font-semibold text-[#14213D] uppercase tracking-wider">
+                        {t('campaignWizard.subjectLine')}
+                      </label>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] text-[#475D54] mr-1">
+                          {t('campaignWizard.insertTag')}
+                        </span>
                         {availableTags.map((tag) => {
                           const isCustomSheet = detectedVariables.includes(tag);
                           return (
@@ -1869,7 +1831,7 @@ export default function CampaignEditor({
                               key={tag}
                               type="button"
                               disabled={isReadOnly}
-                              onClick={() => insertVariable(tag, 'body')}
+                              onClick={() => insertVariable(tag, 'subject')}
                               className={`text-[10px] px-2 py-0.5 rounded-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                                 isCustomSheet
                                   ? 'bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 text-[#14213D] border border-[#6E8279]/50 font-mono font-medium'
@@ -1889,17 +1851,87 @@ export default function CampaignEditor({
                         })}
                       </div>
                     </div>
+
+                    <input
+                      ref={subjectInputRef}
+                      type="text"
+                      disabled={isReadOnly}
+                      value={activeVariant?.subject || ''}
+                      onChange={(e) => handleUpdateActiveVariant({ subject: e.target.value })}
+                      className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:bg-white rounded-lg px-4 py-2.5 text-sm text-[#14213D] placeholder-[#475D54]/70 focus:outline-none focus:border-[#0D9E59] transition disabled:opacity-60 disabled:cursor-not-allowed"
+                    />
                   </div>
 
-                  <textarea
-                    ref={bodyTextareaRef}
-                    rows={9}
-                    disabled={isReadOnly}
-                    value={activeVariant?.body || ''}
-                    onChange={(e) => handleUpdateActiveVariant({ body: e.target.value })}
-                    placeholder={t('campaignWizard.bodyPlaceholder')}
-                    className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:bg-white rounded-lg p-4 text-sm text-[#14213D] placeholder-[#475D54]/70 focus:outline-none focus:border-[#0D9E59] transition leading-relaxed font-sans disabled:opacity-60 disabled:cursor-not-allowed"
-                  />
+                  {/* Body Section */}
+                  <div className="p-5 space-y-2.5">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <label className="text-xs font-semibold text-[#14213D] uppercase tracking-wider">
+                        {t('campaignWizard.emailBody')}
+                      </label>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={handleAddSpintaxToBody}
+                          className="text-[11px] bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 text-[#14213D] border border-[#6E8279]/50 font-medium px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={isEs ? 'Aplicar Spintax automático' : 'Apply Auto Spintax'}
+                        >
+                          <Sparkles className="w-3 h-3 text-[#14213D]" />
+                          {t('campaignWizard.autoSpintax')}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handlePreviewSpintax}
+                          className="text-[11px] bg-[#ECF2EF] hover:bg-[#D6E2DC] text-[#14213D] border border-[#D6E2DC] px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer"
+                          title={isEs ? 'Previsualizar variaciones' : 'Preview variations'}
+                        >
+                          <Eye className="w-3 h-3 text-[#475D54]" />
+                          {t('campaignWizard.previewSpintax')}
+                        </button>
+
+                        <div className="h-4 w-px bg-[#D6E2DC] hidden sm:block" />
+
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {availableTags.map((tag) => {
+                            const isCustomSheet = detectedVariables.includes(tag);
+                            return (
+                              <button
+                                key={tag}
+                                type="button"
+                                disabled={isReadOnly}
+                                onClick={() => insertVariable(tag, 'body')}
+                                className={`text-[10px] px-2 py-0.5 rounded-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                  isCustomSheet
+                                    ? 'bg-[#E6F6EE] hover:bg-[#B3E2CA]/55 text-[#14213D] border border-[#6E8279]/50 font-mono font-medium'
+                                    : 'bg-[#ECF2EF] hover:bg-[#D6E2DC] text-[#14213D] border border-[#D6E2DC]'
+                                }`}
+                                title={
+                                  isCustomSheet
+                                    ? isEs
+                                      ? 'Columna de tu Hoja de Leads'
+                                      : 'Sheet Column Tag'
+                                    : 'Campo de contacto'
+                                }
+                              >
+                                +{tag}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <textarea
+                      ref={bodyTextareaRef}
+                      rows={9}
+                      disabled={isReadOnly}
+                      value={activeVariant?.body || ''}
+                      onChange={(e) => handleUpdateActiveVariant({ body: e.target.value })}
+                      placeholder={t('campaignWizard.bodyPlaceholder')}
+                      className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:bg-white rounded-lg p-4 text-sm text-[#14213D] placeholder-[#475D54]/70 focus:outline-none focus:border-[#0D9E59] transition leading-relaxed font-sans disabled:opacity-60 disabled:cursor-not-allowed"
+                    />
+                  </div>
                 </div>
               </>
             ) : (
@@ -1977,24 +2009,31 @@ export default function CampaignEditor({
 
                   return (
                     <div
-                      key={previewRandomSeed}
+                      key={`${activeStep?.id ?? safeStepIndex}:${activeVariant?.id ?? safeVariantIndex}:${previewLeadIndex}:${previewRandomSeed}`}
                       className={`w-full bg-white border border-[#D6E2DC] text-[#14213D] rounded-xl shadow-md overflow-hidden transition-all duration-200 ${
                         previewDevice === 'mobile' ? 'max-w-[375px]' : 'max-w-[640px]'
                       }`}
                     >
                       {/* Window Header */}
-                      <div className="bg-[#ECF2EF] px-4 py-2.5 border-b border-[#D6E2DC] flex items-center justify-center">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#475D54] truncate text-center px-2">
+                      <div className="bg-[#ECF2EF] px-4 py-2.5 border-b border-[#D6E2DC] flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#475D54] truncate">
                           {previewDevice === 'mobile' ? (
                             <>
-                              <Smartphone className="w-3.5 h-3.5" />
+                              <Smartphone className="w-3.5 h-3.5 shrink-0" />
                               <span>Mobile Mail (375px)</span>
                             </>
                           ) : (
                             <>
-                              <Monitor className="w-3.5 h-3.5" />
+                              <Monitor className="w-3.5 h-3.5 shrink-0" />
                               <span>Desktop Mail (640px)</span>
                             </>
+                          )}
+                        </span>
+                        <span className="text-[10px] font-mono bg-white border border-[#D6E2DC] text-[#14213D] px-2 py-0.5 rounded-md truncate">
+                          {isEs ? 'Paso' : 'Step'} {activeStep?.stepNumber ?? safeStepIndex + 1} ·{' '}
+                          {(activeVariant?.name || (isEs ? 'Variante A' : 'Variant A')).replace(
+                            /^Variant\s+/i,
+                            isEs ? 'Variante ' : 'Variant '
                           )}
                         </span>
                       </div>
@@ -2395,13 +2434,8 @@ export default function CampaignEditor({
                                   : 'SMTP'}
                             </div>
                             <div className="min-w-0">
-                              <div className="font-bold text-[#14213D] truncate text-xs flex items-center gap-2">
-                                <span>{acc.name || acc.email}</span>
-                                {isSelected && (
-                                  <span className="text-[9px] bg-[#14213D] text-white px-1.5 py-0.5 rounded-lg font-semibold uppercase">
-                                    {isEs ? 'Activa' : 'Active'}
-                                  </span>
-                                )}
+                              <div className="font-bold text-[#14213D] truncate text-xs">
+                                {acc.name || acc.email}
                               </div>
                               <div className="text-[11px] text-[#475D54] font-mono truncate">
                                 {acc.email}
@@ -2834,6 +2868,80 @@ export default function CampaignEditor({
                   </div>
                 </div>
               </div>
+
+              {Array.isArray(dispatchResult.logs) && dispatchResult.logs.length > 0 && (
+                <details className="border-t border-[#D6E2DC] pt-3">
+                  <summary className="text-xs font-semibold text-[#14213D] cursor-pointer select-none hover:text-[#0D9E59] transition">
+                    {isEs
+                      ? `Ver detalle por contacto (${dispatchResult.logs.length})`
+                      : `View per-recipient details (${dispatchResult.logs.length})`}
+                  </summary>
+                  <div className="mt-2.5 max-h-56 overflow-y-auto rounded-lg border border-[#D6E2DC] divide-y divide-[#D6E2DC] text-[11px]">
+                    {dispatchResult.logs.map((logItem, idx) => {
+                      const st = logItem.status || 'sent';
+                      const badgeVariant =
+                        st === 'sent'
+                          ? 'success'
+                          : st === 'error'
+                            ? 'danger'
+                            : st === 'suppressed' || st === 'skipped'
+                              ? 'warning'
+                              : 'neutral';
+                      const badgeLabel =
+                        st === 'sent'
+                          ? isEs
+                            ? 'Enviado'
+                            : 'Sent'
+                          : st === 'simulated'
+                            ? isEs
+                              ? 'Simulado'
+                              : 'Simulated'
+                            : st === 'suppressed'
+                              ? isEs
+                                ? 'Excluido'
+                                : 'Suppressed'
+                              : st === 'skipped'
+                                ? isEs
+                                  ? 'Omitido'
+                                  : 'Skipped'
+                                : 'Error';
+
+                      return (
+                        <div
+                          key={`${logItem.leadEmail || idx}-${idx}`}
+                          className="px-3 py-2 bg-white flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono font-semibold text-[#14213D] truncate">
+                                {logItem.leadEmail || `#${idx + 1}`}
+                              </span>
+                              {typeof logItem.stepNumber === 'number' && (
+                                <span className="text-[10px] font-mono text-[#475D54] shrink-0">
+                                  {isEs ? `Paso ${logItem.stepNumber}` : `Step ${logItem.stepNumber}`}
+                                </span>
+                              )}
+                            </div>
+                            {logItem.senderEmail && (
+                              <div className="text-[10px] font-mono text-[#475D54] truncate">
+                                {isEs ? 'Desde:' : 'From:'} {logItem.senderEmail}
+                              </div>
+                            )}
+                            {logItem.error && (
+                              <div className="text-[10px] text-rose-700 break-words">
+                                {logItem.error}
+                              </div>
+                            )}
+                          </div>
+                          <Badge variant={badgeVariant} className="shrink-0">
+                            {badgeLabel}
+                          </Badge>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+              )}
             </div>
           ))}
 

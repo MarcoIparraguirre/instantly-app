@@ -43,39 +43,65 @@ export function AdminProfileProvider({ children }: { children: ReactNode }) {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   useEffect(() => {
-    // 1. Load from localStorage for instant initial render
-    try {
-      const stored = localStorage.getItem('misender_admin_profile');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        setProfile(prev => ({
-          ...prev,
-          ...parsed,
-          initials: calculateInitials(parsed.name || prev.name)
-        }));
-      }
-    } catch (e) {}
+    let active = true;
 
-    // 2. Fetch fresh record from Supabase / DB
-    fetch('/api/user-profile')
-      .then(res => res.json())
-      .then(data => {
-        if (data && data.fullName) {
+    // 1. Load from localStorage asynchronously for instant initial render
+    const cacheTimer = window.setTimeout(() => {
+      if (!active) return;
+      try {
+        const stored = localStorage.getItem('misender_admin_profile');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          setProfile((prev) => ({
+            ...prev,
+            ...parsed,
+            initials: calculateInitials(parsed.name || prev.name),
+          }));
+        }
+      } catch {}
+    }, 0);
+
+    // 2. Only fetch /api/user-profile when a server session exists (eliminates pre-login 401s)
+    const loadProfileFromServer = async () => {
+      try {
+        const sessionRes = await fetch('/api/auth/session', { cache: 'no-store' });
+        if (!sessionRes.ok || !active) return;
+        const sessionData = await sessionRes.json().catch(() => null);
+        if (!sessionData?.authenticated || !active) return;
+
+        const res = await fetch('/api/user-profile', { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        if (active && data && data.fullName) {
           const freshProfile: AdminProfile = {
             name: data.fullName,
             email: data.email,
             company: data.company,
             role: data.roleName || 'Super Admin',
             roleId: data.roleId || 'super_admin',
-            initials: calculateInitials(data.fullName)
+            initials: calculateInitials(data.fullName),
           };
           setProfile(freshProfile);
           try {
             localStorage.setItem('misender_admin_profile', JSON.stringify(freshProfile));
-          } catch (e) {}
+          } catch {}
         }
-      })
-      .catch(err => console.warn('Error fetching user profile from DB:', err));
+      } catch (err) {
+        console.warn('Error fetching user profile from DB:', err);
+      }
+    };
+
+    void loadProfileFromServer();
+    const handleSessionReady = () => {
+      void loadProfileFromServer();
+    };
+    window.addEventListener('sendipides:session-ready', handleSessionReady);
+
+    return () => {
+      active = false;
+      window.clearTimeout(cacheTimer);
+      window.removeEventListener('sendipides:session-ready', handleSessionReady);
+    };
   }, []);
 
   const updateProfile = (updates: Partial<AdminProfile>) => {
@@ -89,7 +115,7 @@ export function AdminProfileProvider({ children }: { children: ReactNode }) {
 
       try {
         localStorage.setItem('misender_admin_profile', JSON.stringify(next));
-      } catch (e) {}
+      } catch {}
 
       // Persist to Supabase in background
       fetch('/api/user-profile', {

@@ -440,8 +440,8 @@ export default function Topbar({
           className="hidden sm:inline-flex items-center gap-2 bg-[#F5F8F6] hover:bg-[#ECF2EF] border border-[#D6E2DC] hover:border-[#0D9E59]/50 rounded-lg px-2.5 py-1 text-xs text-[#475D54] transition cursor-pointer shrink-0"
         >
           <Search className="w-3.5 h-3.5 text-[#6E8279]" />
-          <span className="hidden lg:inline">{language === 'es' ? 'Ir a vista o buscar...' : 'Jump to view...'}</span>
-          <kbd className="text-[10px] bg-white text-[#475D54] px-1.5 py-0.2 rounded border border-[#D6E2DC] font-mono">
+          <span className="hidden lg:inline">{language === 'es' ? 'Buscar...' : 'Search...'}</span>
+          <kbd className="text-[10px] bg-white text-[#475D54] px-1.5 py-0.5 rounded border border-[#D6E2DC] font-mono">
             ⌘K
           </kbd>
         </button>
@@ -465,7 +465,7 @@ export default function Topbar({
                 />
               </button>
             ) : (
-              <div className="flex items-center gap-2 bg-[#F5F8F6] text-[#14213D] border border-[#D6E2DC] px-2.5 py-1.5 rounded-lg text-xs font-semibold max-w-[180px]">
+              <div className="flex items-center gap-1.5 px-1.5 text-[#475D54] text-xs font-medium max-w-[180px]">
                 {workspaceBadgeContent}
               </div>
             )}
@@ -913,8 +913,8 @@ export default function Topbar({
                 }}
                 placeholder={
                   language === 'es'
-                    ? 'Escribe o busca una vista (Campañas, Leads, Casillas, Unibox, CRM, Calentamiento)...'
-                    : 'Type or search a view (Campaigns, Leads, Mailboxes, Unibox, CRM, Warmup)...'
+                    ? 'Buscar vista o comando (Cuentas, Contactos, Supresión, Secuencias, Bandeja)...'
+                    : 'Search view or command (Accounts, Contacts, Suppression, Sequences, Inbox)...'
                 }
                 className="flex-1 bg-transparent text-sm text-[#14213D] placeholder-[#475D54]/70 focus:outline-none"
               />
@@ -933,7 +933,7 @@ export default function Topbar({
             </div>
 
             {/* Results List */}
-            <div className="max-h-96 overflow-y-auto p-2 space-y-3">
+            <div className="max-h-[360px] overflow-y-auto px-2 py-2.5 space-y-3">
               {selectableItems.length === 0 ? (
                 <div className="py-12 text-center text-[#475D54] text-xs">
                   <Search className="w-6 h-6 mx-auto mb-2 text-[#6E8279]" />

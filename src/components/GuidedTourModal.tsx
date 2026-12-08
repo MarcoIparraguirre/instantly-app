@@ -12,9 +12,8 @@ import {
   Send,
   Inbox,
   Kanban,
-  CreditCard,
   Lightbulb,
-  Sparkles,
+  ShieldBan,
   ExternalLink,
   ListChecks,
 } from 'lucide-react';
@@ -51,33 +50,33 @@ const TOUR_STATIONS: TourStation[] = [
   {
     id: 'welcome',
     stepNumber: 1,
-    targetTab: 'campaigns',
-    icon: Sparkles,
+    targetTab: 'accounts',
+    icon: Compass,
     accentColor: 'text-[#14213D] bg-[#E6F6EE] border-[#B3E2CA]',
-    shortLabelEs: 'Bienvenida y Workspaces',
-    shortLabelEn: 'Welcome & Workspaces',
-    titleEs: 'Bienvenida: Workspaces Multi-Cliente y Paleta de Comandos ⌘K',
-    titleEn: 'Welcome: Multi-Client Workspaces & Command Palette ⌘K',
-    badgeEs: 'Consola Unificada',
-    badgeEn: 'Unified Console',
+    shortLabelEs: 'Workspaces y Flujo',
+    shortLabelEn: 'Workspaces & Flow',
+    titleEs: 'Consola Operativa: Workspaces Multi-Cliente y Paleta ⌘K',
+    titleEn: 'Operations Console: Multi-Client Workspaces & ⌘K Palette',
+    badgeEs: 'Inicio Rápido',
+    badgeEn: 'Quick Start',
     whatItDoesEs:
-      'Sendípides reúne en una consola unificada tus campañas, pruebas A/Z, auditor DNS, Unibox y CRM Kanban. Con Workspaces Multi-Cliente aíslas clientes, créditos y límites SaaS en una misma cuenta, y con la Paleta de Comandos ⌘K navegas sin fricción entre módulos.',
+      'Sendípides sigue el orden real de operación: Cuentas -> Contactos -> Supresión -> Secuencias -> Bandeja. Cada Workspace aísla casillas, listas, secuencias y bloqueos por cliente o marca, y ⌘K permite saltar entre vistas en un segundo.',
     whatItDoesEn:
-      'Sendípides brings campaigns, A/Z testing, live DNS auditing, Unibox, and Kanban CRM into one unified console. Multi-Client Workspaces isolate clients, credits, and SaaS limits under one account, while the ⌘K Command Palette lets you jump anywhere in seconds.',
+      'Sendípides follows your actual outreach workflow: Accounts -> Contacts -> Suppression -> Sequences -> Inbox. Each Workspace isolates mailboxes, lists, sequences, and suppressions by client, while ⌘K jumps anywhere in one second.',
     stepsEs: [
-      'Abre el selector de Workspace arriba a la izquierda para cambiar o crear espacios independientes por cliente o marca.',
-      'Recorre el menú lateral izquierdo para acceder a Campañas, Leads, Casillas, Unibox, CRM y Analíticas.',
-      'Presiona ⌘K (o Ctrl+K) para abrir la Paleta de Comandos y saltar rápido entre vistas, campañas o el Tour.',
+      'Abrí el selector de Workspace arriba a la derecha para alternar o crear espacios independientes por cliente.',
+      'Seguí el menú lateral izquierdo en orden operativo: Cuentas, Contactos, Supresión, Secuencias y Bandeja.',
+      'Presioná ⌘K (o Ctrl+K) para saltar rápido entre vistas o secuencias activas.',
     ],
     stepsEn: [
-      'Open the top-left Workspace switcher to jump between or create isolated spaces per client or brand.',
-      'Use the left sidebar to navigate directly between Campaigns, Leads, Mailboxes, Unibox, CRM, and Analytics.',
-      'Press ⌘K (or Ctrl+K) to open the Command Palette and jump straight to views, campaigns, or this Tour.',
+      'Open the top-right Workspace switcher to switch or create isolated spaces per client.',
+      'Follow the left sidebar in operational order: Accounts, Contacts, Suppression, Sequences, and Inbox.',
+      'Press ⌘K (or Ctrl+K) to jump straight to any view or active sequence.',
     ],
     tipEs:
-      'Si trabajas como agencia o gestionas varias líneas de negocio, crea un Workspace separado por cliente para mantener aislados sus dominios, métricas y listas de bloqueo.',
+      'Creá un Workspace separado por cada cliente o línea comercial para mantener aislados sus dominios remitentes, límites diarios y listas de exclusión.',
     tipEn:
-      'If you run an agency or manage multiple brands, create a separate Workspace per client to isolate sending domains, metrics, and suppression lists.',
+      'Create a separate Workspace per client or product line to isolate sending domains, daily limits, and suppression lists.',
   },
   {
     id: 'accounts',
@@ -85,30 +84,30 @@ const TOUR_STATIONS: TourStation[] = [
     targetTab: 'accounts',
     icon: Server,
     accentColor: 'text-amber-800 bg-amber-50 border-amber-200',
-    shortLabelEs: 'Casillas y DNS',
-    shortLabelEn: 'Mailboxes & DNS',
-    titleEs: 'Casillas de Envío: Conexión OAuth 1-Click y Auditoría DNS (SPF/DKIM/DMARC)',
-    titleEn: 'Sending Mailboxes: 1-Click OAuth & DNS Audit (SPF/DKIM/DMARC)',
+    shortLabelEs: 'Cuentas y Warmup',
+    shortLabelEn: 'Accounts & Warmup',
+    titleEs: 'Cuentas Remitentes: OAuth 1-Click, SMTP Manual y Auditoría DNS',
+    titleEn: 'Sending Accounts: 1-Click OAuth, Manual SMTP & Live DNS Audit',
     badgeEs: 'Infraestructura & Warmup',
     badgeEn: 'Infrastructure & Warmup',
     whatItDoesEs:
-      'Conecta buzones de Google Workspace, Microsoft 365 o SMTP personalizado para rotar tus envíos, activar el calentamiento P2P automático (Warmup) y auditar en tiempo real tus 5 registros críticos de entregabilidad: SPF, DKIM, DMARC, MX y Tracking Domain.',
+      'Conectá buzones de Google Workspace, Microsoft 365 o SMTP personalizado (con Usuario SMTP dedicado para SES, Resend o Postmark), activá el calentamiento P2P y auditá SPF, DKIM, DMARC, MX y Tracking Domain en vivo.',
     whatItDoesEn:
-      'Connect Google Workspace, Microsoft 365, or custom SMTP mailboxes to rotate outreach automatically, run P2P Warmup, and audit all 5 critical deliverability records live: SPF, DKIM, DMARC, MX, and Custom Tracking Domain.',
+      'Connect Google Workspace, Microsoft 365, or custom SMTP mailboxes (with dedicated SMTP Username for SES, Resend, or Postmark), run P2P Warmup, and audit SPF, DKIM, DMARC, MX, and Tracking Domain live.',
     stepsEs: [
-      'Haz clic en "Conectar Casilla de Envío" y elige Google Workspace o Microsoft 365 para conexión OAuth 1-Click (o SMTP manual).',
-      'Abre "Audit DNS →" en cualquier casilla y pulsa "Auditar DNS en vivo" para verificar SPF, DKIM y DMARC reales del dominio.',
-      'Activa el interruptor Warmup y define un límite diario seguro de 30 a 50 correos por buzón.',
+      'Hacé clic en "Conectar Cuenta" y elegí OAuth 1-Click o la pestaña SMTP Manual.',
+      'Abrí "Auditoría DNS" en cualquier casilla para verificar SPF, DKIM, DMARC y probar el handshake SMTP.',
+      'Activá Warmup y mantené un límite diario seguro de 30 a 50 envíos por casilla.',
     ],
     stepsEn: [
-      'Click "Add Sending Account" and pick Google Workspace or Microsoft 365 for 1-Click OAuth (or manual SMTP).',
-      'Open "Audit DNS →" on any mailbox and click live DNS audit to verify your domain SPF, DKIM, and DMARC records.',
-      'Enable Warmup and set a safe daily sending limit of 30–50 emails per mailbox.',
+      'Click "Add Account" and choose 1-Click OAuth or the Manual SMTP tab.',
+      'Open "DNS Audit" on any mailbox to verify SPF, DKIM, DMARC, and run a live SMTP check.',
+      'Enable Warmup and set a safe daily sending cap between 30 and 50 emails per mailbox.',
     ],
     tipEs:
-      'Nunca superes los 40–50 envíos diarios por casilla. Rotar 4 buzones a 35 correos/día protege mucho más la reputación de dominio que forzar 1 buzón a 140/día.',
+      'Nunca superes los 40–50 envíos diarios por casilla. Rotar varias casillas con límites moderados protege la reputación de dominio mucho mejor que forzar un solo buzón.',
     tipEn:
-      'Never exceed 40–50 cold emails per day from a single mailbox. Rotating 4 mailboxes at 35/day protects domain reputation far better than pushing 140/day through one.',
+      'Keep cold outreach under 40–50 emails/day per mailbox. Rotating multiple mailboxes at moderate volume protects domain reputation.',
   },
   {
     id: 'finder',
@@ -116,154 +115,154 @@ const TOUR_STATIONS: TourStation[] = [
     targetTab: 'finder',
     icon: FileSpreadsheet,
     accentColor: 'text-[#14213D] bg-[#E6F6EE] border-[#B3E2CA]',
-    shortLabelEs: 'Leads y Sheets',
-    shortLabelEn: 'Leads & Sheets',
-    titleEs: 'Grupos de Leads: Sincronización Viva con Google Sheets y Verificador MX',
-    titleEn: 'Lead Groups: Live Google Sheets Sync & MX Verifier',
-    badgeEs: 'Audiencia & Calidad',
-    badgeEn: 'Audience & Hygiene',
+    shortLabelEs: 'Contactos y Origen',
+    shortLabelEn: 'Contacts & Origin',
+    titleEs: 'Contactos: Importación con Contexto de Origen y Validación Previa',
+    titleEn: 'Contacts: Origin-Aware Import & Pre-Save Validation',
+    badgeEs: 'Listas & Trazabilidad',
+    badgeEn: 'Lists & Provenance',
     whatItDoesEs:
-      'Organiza y edita tus listas de prospectos agrupadas por campaña, filtra por estado de envío (Pendiente, Enviado, Abierto, Respondido, Rebotado), importa CSV o sincroniza planillas de Google Sheets conservando columnas personalizadas {{tag}} y validación MX anti-rebote.',
+      'Importá CSV o Google Sheets eligiendo columna de Email, variables personalizadas {{tag}} y contexto de origen (país, tipo de audiencia B2B/B2C, fuente y fecha), con pre-chequeo dryRun automático contra la supresión global.',
     whatItDoesEn:
-      'Organize and edit prospect lists grouped by campaign, filter by dispatch status (Pending, Sent, Opened, Replied, Bounced), import CSVs, or sync live Google Sheets preserving custom {{tag}} columns with anti-bounce MX validation.',
+      'Import CSV files or Google Sheets selecting Email, custom {{tag}} variables, and origin context (country, B2B/B2C audience, source, and date), with automatic dryRun deduplication against global suppression.',
     stepsEs: [
-      'Pulsa "Importar / Sincronizar (Sheets o CSV)" y pega la URL de tu Google Sheet o carga un archivo CSV.',
-      'Mapea la columna de Email y marca las columnas adicionales (cargo, empresa, ciudad) para usarlas como variables {{dinámicas}}.',
-      'Usa los filtros de campaña y estado, edita filas con columnas congeladas o actualiza estados en lote.',
+      'Pulsá "Importar lista" y pegá la URL pública de Google Sheets o subí tu archivo .CSV.',
+      'Mapeá la columna de Email, marcá las variables de personalización y completá el contexto de origen del lote.',
+      'Revisá el resumen en el footer (nuevos, excluidos e inválidos) antes de confirmar la importación.',
     ],
     stepsEn: [
-      'Click "Import / Sync (Sheets or CSV)" and paste your Google Sheet link or upload a CSV file.',
-      'Map the Email column and select extra columns (title, company, city) to inject as {{dynamic}} variables.',
-      'Filter by campaign or status, edit contacts inline with frozen columns, or bulk-update lead statuses.',
+      'Click "Import list" and paste a public Google Sheets link or upload a .CSV file.',
+      'Map the Email column, choose personalization variables, and fill in the batch origin context.',
+      'Check the sticky footer validation summary (new, suppressed, invalid) before confirming import.',
     ],
     tipEs:
-      'Mantén la tasa de rebote debajo del 2%. La verificación MX y deduplicación automática frente a listas de supresión evitan que envíes a correos inválidos o repetidos.',
+      'Filtrá luego en Contactos por origen, país o audiencia para segmentar cada lote y ver el contexto del prospecto directamente desde Bandeja.',
     tipEn:
-      'Keep bounce rates below 2%. Automated MX checks and workspace deduplication prevent emailing invalid addresses or suppressed contacts.',
+      'Filter Contacts by origin, country, or audience later and inspect prospect context directly inside Inbox threads.',
+  },
+  {
+    id: 'suppression',
+    stepNumber: 4,
+    targetTab: 'suppression',
+    icon: ShieldBan,
+    accentColor: 'text-rose-800 bg-rose-50 border-rose-200',
+    shortLabelEs: 'Supresión Global',
+    shortLabelEn: 'Global Suppression',
+    titleEs: 'Supresión Global: Control de Bajas, Dominios y Borrado GDPR',
+    titleEn: 'Global Suppression: Opt-Outs, Domain Blocks & GDPR Erasure',
+    badgeEs: 'Cumplimiento & Protección',
+    badgeEn: 'Compliance & Guardrails',
+    whatItDoesEs:
+      'Centraliza emails y dominios bloqueados. Toda exclusión registrada impide el envío en todas las secuencias actuales y futuras y marca automáticamente como Baja a los contactos activos coincidentes.',
+    whatItDoesEn:
+      'Centralizes blocked emails and domains. Every rule prevents outreach across all current and future sequences and propagates unsubscribe status to matching active contacts.',
+    stepsEs: [
+      'Usá "Alta rápida" o "Lista masiva" para bloquear direcciones individuales o dominios completos (ej: competidor.com).',
+      'Cambiá a "Verificar bloqueo" para consultar en vivo si un email o dominio ya está bloqueado en cualquier workspace.',
+      'Si necesitás anonimizar datos personales, usá "Borrado GDPR" desde el header (conserva solo un hash SHA-256).',
+    ],
+    stepsEn: [
+      'Use "Single entry" or "Bulk paste" to suppress individual addresses or entire domains.',
+      'Switch to "Global check" to verify live if an email or domain is blocked across any workspace.',
+      'For Art. 17 requests, use "GDPR Erase" in the header to remove PII while keeping a SHA-256 block hash.',
+    ],
+    tipEs:
+      'Suprimir un dominio entero protege cuentas sensibles o clientes actuales frente a futuras importaciones con listas distintas.',
+    tipEn:
+      'Suppressing an entire domain protects existing customers or sensitive accounts across future list imports.',
   },
   {
     id: 'sequences',
-    stepNumber: 4,
+    stepNumber: 5,
     targetTab: 'campaigns',
     icon: Send,
     accentColor: 'text-[#14213D] bg-[#ECF2EF] border-[#B3E2CA]',
-    shortLabelEs: 'Secuencias e IA',
-    shortLabelEn: 'Sequences & AI',
-    titleEs: 'Editor de Secuencias: Multietapa, Spintax IA, Anti-Spam y Live Preview',
-    titleEn: 'Sequence Editor: Multi-Step, AI Spintax, Anti-Spam & Live Preview',
-    badgeEs: 'Motor de Conversión',
-    badgeEn: 'Conversion Engine',
+    shortLabelEs: 'Secuencias y Horarios',
+    shortLabelEn: 'Sequences & Windows',
+    titleEs: 'Secuencias: Pasos, Variantes A/Z, Ventanas Horarias y Reporte',
+    titleEn: 'Sequences: Steps, A/Z Variants, Sending Windows & Logs',
+    badgeEs: 'Cadencia & Entregabilidad',
+    badgeEn: 'Cadence & Deliverability',
     whatItDoesEs:
-      'Crea secuencias multietapa con días de espera, pruebas A/Z con pesos de tráfico, variaciones automáticas con Auto-Spintax, detector en vivo de palabras que activan filtros de spam con limpieza IA y Vista Previa en tiempo real (Desktop/Móvil) sobre leads reales.',
+      'Armá secuencias multietapa con esperas en días, pesos A/Z, detector anti-spam, Spintax, Vista Previa Desktop/Móvil con datos reales y ventanas horarias estrictas por día, franja, zona horaria y rotación de casillas.',
     whatItDoesEn:
-      'Build multi-step follow-up cadences, weighted A/Z variants, automatic Auto-Spintax variations, real-time spam trigger scanning with AI cleanup, and Desktop/Mobile Live Preview rendered with real prospect data.',
+      'Build multi-step follow-ups, weighted A/Z variants, live anti-spam checks, Spintax, Desktop/Mobile Preview with real lead data, and strict sending windows by day, time range, timezone, and mailbox rotation.',
     stepsEs: [
-      'Entra en cualquier campaña (o crea una nueva) y redacta el Paso 1 y tus seguimientos insertando variables como {{firstName}}.',
-      'Pulsa "Auto Spintax" para diversificar saludos/frases y revisa el indicador Anti-Spam antes de guardar.',
-      'Activa "Vista Previa" para probar datos reales de cada prospecto y configura Horarios y Opciones (rotación, texto plano, stopOnDomainReply).',
+      'En "1. Leads" revisá tus destinatarios y contexto; en "2. Secuencias" redactá cada paso y probalo en "Vista Previa en Vivo".',
+      'En "3. Horarios" definí días hábiles, franja horaria, zona horaria y ritmo entre lotes.',
+      'En "4. Opciones" elegí las casillas activas, modo texto plano y corte automático al responder del mismo dominio.',
     ],
     stepsEn: [
-      'Open any campaign (or create a new one) and draft Step 1 plus follow-ups using variables like {{firstName}}.',
-      'Click "Auto Spintax" to diversify phrasing and review the live Anti-Spam detector before saving.',
-      'Switch to "Preview" to inspect real lead rendering, then configure Schedule and Options (rotation, plain text, stopOnDomainReply).',
+      'Review recipients and origin in "1. Leads", then draft steps and test variants in "2. Sequences -> Live Preview".',
+      'Set active days, time window, timezone, and batch pacing in "3. Schedule".',
+      'Choose active mailboxes, plain-text mode, and stop-on-domain-reply in "4. Options".',
     ],
     tipEs:
-      'Combina Spintax + Modo Texto Plano + "Detener si alguien del mismo dominio responde" para lograr máxima llegada a Bandeja Principal y evitar incomodar a una misma empresa.',
+      'Antes de activar una secuencia en vivo, corré una Simulación para revisar qué contactos quedan cubiertos y ver el detalle por destinatario.',
     tipEn:
-      'Combine Spintax + Plain Text Mode + "Stop on domain reply" for peak Primary Inbox placement and clean account-based outreach.',
+      'Before launching live, run a Simulation to verify per-recipient rendering, schedule checks, and suppression skips.',
   },
   {
     id: 'unibox',
-    stepNumber: 5,
+    stepNumber: 6,
     targetTab: 'unibox',
     icon: Inbox,
     accentColor: 'text-[#14213D] bg-[#E6F6EE] border-[#B3E2CA]',
-    shortLabelEs: 'Unibox IMAP/IA',
-    shortLabelEn: 'Unibox IMAP/AI',
-    titleEs: 'Buzón Unificado (Unibox): Lectura IMAP y Clasificación IA de Respuestas',
-    titleEn: 'Unified Inbox (Unibox): IMAP Sync & AI Reply Classification',
+    shortLabelEs: 'Bandeja Unificada',
+    shortLabelEn: 'Unified Inbox',
+    titleEs: 'Bandeja: Respuestas Humanas, Baja en 1 Clic y Pase a CRM',
+    titleEn: 'Unified Inbox: Human Replies, 1-Click Unsubscribe & CRM Sync',
     badgeEs: 'Respuestas Centralizadas',
     badgeEn: 'Centralized Replies',
     whatItDoesEs:
-      'Centraliza todas las conversaciones de tus múltiples buzones en un solo lugar mediante lectura IMAP real, filtra automáticamente correos de warmup y clasifica cada respuesta con IA (Interesado, Reunión Agendada, No Interesado, Fuera de Oficina).',
+      'Separa respuestas humanas reales de rebotes y auto-respuestas OOO mediante sincronización IMAP, muestra el contexto completo del contacto (origen y secuencia) y permite responder, dar de baja en 1 clic o mover a CRM.',
     whatItDoesEn:
-      'Unify all replies across dozens of connected mailboxes via real IMAP sync, automatically filter out warmup traffic, and classify every thread with AI sentiment (Interested, Meeting Booked, Not Interested, Out of Office).',
+      'Separates real human replies from bounces and OOO auto-responders via IMAP sync, surfaces lead origin and sequence context, and lets you reply, unsubscribe in 1 click, or promote to CRM.',
     stepsEs: [
-      'Pulsa "Sincronizar IMAP" para descargar respuestas recientes y actualizar automáticamente rebotes o respuestas en tus campañas.',
-      'Filtra a la izquierda por "Interesado" o "Reunión Agendada" para atender primero los tratos con intención de compra.',
-      'Usa "Sugerir Respuesta con IA", responde en el mismo hilo o promueve el contacto directamente al CRM.',
+      'Pulsá "Sincronizar IMAP" para traer respuestas recientes y reflejar rebotes automáticamente.',
+      'Alterná entre "Humanas", "Sin responder" y "Auto / Reb.", y abrí "Filtros" si necesitás acotar por secuencia o casilla.',
+      'Respondé desde el hilo, aplicá baja global inmediata si el contacto no desea recibir más correos, o envialo al CRM.',
     ],
     stepsEn: [
-      'Click "Sync IMAP" to pull incoming replies and auto-sync reply/bounce statuses across your active campaigns.',
-      'Filter by "Interested" or "Meeting Booked" on the left panel to prioritize high-intent prospects first.',
-      'Use AI reply suggestions, respond right inside the thread, or promote the contact straight to your CRM.',
+      'Click "Sync IMAP" to pull recent replies and sync bounces back to active sequences.',
+      'Switch between "Human", "Awaiting reply", and "Auto / Bnc.", or expand "Filters" by sequence or mailbox.',
+      'Reply inside the thread, trigger an immediate 1-click suppression opt-out, or promote to CRM.',
     ],
     tipEs:
-      'Responder dentro de los primeros 15 minutos a un prospecto etiquetado como "Interesado" multiplica hasta 3x la probabilidad de cerrar una reunión.',
+      'Al dar de baja desde Bandeja, el compositor se bloquea de inmediato y el email entra en la lista global de supresión.',
     tipEn:
-      'Replying within 15 minutes to an "Interested" lead increases your meeting-booking conversion rate by up to 3x.',
+      'Unsubscribing from a thread locks the reply composer immediately and adds the contact to global suppression.',
   },
   {
     id: 'crm',
-    stepNumber: 6,
+    stepNumber: 7,
     targetTab: 'crm',
     icon: Kanban,
     accentColor: 'text-[#14213D] bg-[#ECF2EF] border-[#D6E2DC]',
-    shortLabelEs: 'CRM Kanban',
-    shortLabelEn: 'CRM Kanban',
-    titleEs: 'Pipeline CRM Kanban: Oportunidades con Drag & Drop',
-    titleEn: 'Kanban CRM Pipeline: Drag & Drop Opportunities',
-    badgeEs: 'CRM • Dealflow',
-    badgeEn: 'CRM • Dealflow',
+    shortLabelEs: 'CRM y Analíticas',
+    shortLabelEn: 'CRM & Analytics',
+    titleEs: 'Seguimiento: Pipeline CRM Kanban, Analíticas y Planes SaaS',
+    titleEn: 'Tracking: Kanban CRM Pipeline, Analytics & SaaS Plans',
+    badgeEs: 'Cierre & Escala',
+    badgeEn: 'Pipeline & Scale',
     whatItDoesEs:
-      'Convierte las respuestas positivas de prospección en un tablero visual de ventas. Calcula el valor total del pipeline en tiempo real, detecta tratos inactivos que requieren seguimiento y permite mover oportunidades con Drag & Drop.',
+      'Convertí respuestas calificadas en oportunidades con Drag & Drop en CRM, medí tasas reales de apertura/respuesta/rebote por casilla en Analíticas y gestioná cupos y facturación desde Facturación.',
     whatItDoesEn:
-      'Turn positive cold email replies into a visual revenue pipeline. Tracks total projected deal value in real time, flags stale deals needing follow-up, and lets you move opportunities across stages with Drag & Drop.',
+      'Turn qualified replies into drag-and-drop CRM opportunities, monitor per-mailbox deliverability in Analytics, and manage plan limits from Billing.',
     stepsEs: [
-      'Promueve hilos calificados desde Unibox o crea oportunidades con "Añadir Trato Manualmente" asignando su valor estimado.',
-      'Arrastra y suelta las tarjetas entre columnas: Respuesta Positiva → Demo Agendada → Propuesta Enviada → Cerrada Ganada.',
-      'Revisa las alertas rojas de días inactivos para reactivar negociaciones antes de que se enfríen.',
+      'Arrastrá las tarjetas entre etapas del pipeline Kanban o registrá tratos manualmente.',
+      'Revisá en Analíticas la tasa de rebote por casilla para pausar o ajustar límites a tiempo.',
+      'Controlá el uso de casillas y contactos de tu Workspace desde Facturación y Equipo.',
     ],
     stepsEn: [
-      'Promote qualified threads from Unibox or click "Add Deal Manually" with an estimated deal value.',
-      'Drag and drop deal cards across stages: Positive Reply → Demo Scheduled → Proposal Sent → Closed Won.',
-      'Watch inactivity alerts to follow up on stalled deals before momentum fades.',
+      'Drag deal cards across Kanban stages or log opportunities manually.',
+      'Check per-mailbox bounce rates in Analytics to adjust daily caps early.',
+      'Monitor workspace mailbox and lead quotas from Billing and Team.',
     ],
     tipEs:
-      'Mantén tu proyección de ingresos honesta moviendo a "Cerrada Perdida" los tratos sin avance luego de 3 seguimientos, enfocando energía en oportunidades activas.',
+      'Si la tasa de rebote de una casilla sube por encima del 2%, pausala o bajá su límite diario desde Cuentas antes de reanudar secuencias.',
     tipEn:
-      'Keep pipeline revenue forecasts accurate by moving unresponsive opportunities to Closed Lost after 3 follow-ups and focusing on active deals.',
-  },
-  {
-    id: 'billing',
-    stepNumber: 7,
-    targetTab: 'billing',
-    icon: CreditCard,
-    accentColor: 'text-[#14213D] bg-[#E6F6EE] border-[#B3E2CA]',
-    shortLabelEs: 'Planes y Pagos',
-    shortLabelEn: 'Plans & Billing',
-    titleEs: 'Planes SaaS y Pasarela de Pagos (MercadoPago ARS + Internacional USD)',
-    titleEn: 'SaaS Plans & Payment Gateways (MercadoPago ARS + International USD)',
-    badgeEs: 'Suscripción & Escalado',
-    badgeEn: 'Billing & Scale',
-    whatItDoesEs:
-      'Supervisa el consumo real de casillas, leads y créditos de tu Workspace frente a los planes Starter, Growth y Agency. Soporta cobros en pesos argentinos (ARS al tipo de cambio MEP en vivo) vía MercadoPago y pagos globales en USD mediante Lemon Squeezy y Stripe.',
-    whatItDoesEn:
-      'Track real-time mailbox, lead, and credit consumption for your Workspace across Starter, Growth, and Agency plans. Supports Argentine Pesos (ARS at live MEP exchange rate) via MercadoPago plus global USD checkout via Lemon Squeezy and Stripe.',
-    stepsEs: [
-      'Consulta tus medidores de uso en tiempo real y los días restantes de tu prueba gratis de 7 días.',
-      'Elige ciclo Mensual o Anual (-15%) y selecciona MercadoPago (ARS), Lemon Squeezy (USD) o Stripe (USD).',
-      'Confirma tu suscripción para desbloquear al instante los cupos completos de casillas, leads y créditos del plan.',
-    ],
-    stepsEn: [
-      'Review live usage meters for connected mailboxes, active leads, and your remaining 7-day trial period.',
-      'Switch between Monthly and Annual (-15%) billing and pick MercadoPago (ARS), Lemon Squeezy (USD), or Stripe (USD).',
-      'Confirm your subscription to immediately unlock full mailbox, lead, and verification credit limits for your plan.',
-    ],
-    tipEs:
-      'Escalar al plan Growth (10 casillas) o Agency (casillas y workspaces multi-cliente ilimitados) con facturación anual reduce 15% el costo operativo por dominio.',
-    tipEn:
-      'Upgrading to Growth (10 mailboxes) or Agency (unlimited mailboxes & multi-client workspaces) on annual billing cuts your per-domain outbound cost by 15%.',
+      'If a mailbox bounce rate rises above 2%, pause it or lower its daily cap in Accounts before continuing.',
   },
 ];
 
@@ -492,8 +491,8 @@ export default function GuidedTourModal({
               </h3>
             </div>
 
-            {/* What this module does */}
-            <div className="p-4 rounded-xl bg-[#F5F8F6] border border-[#D6E2DC] space-y-1.5">
+            {/* What this module does (flat prose) */}
+            <div className="space-y-1.5">
               <div className="text-[11px] font-bold uppercase tracking-wider text-[#14213D]">
                 {isEs ? '¿Qué hace este módulo?' : 'What does this module do?'}
               </div>
@@ -502,8 +501,8 @@ export default function GuidedTourModal({
               </p>
             </div>
 
-            {/* Step-by-step usage */}
-            <div className="p-4 rounded-xl bg-[#F5F8F6] border border-[#D6E2DC] space-y-3">
+            {/* Step-by-step usage (divider instead of nested card) */}
+            <div className="pt-4 border-t border-[#D6E2DC] space-y-3">
               <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#475D54]">
                 <ListChecks className="w-4 h-4" />
                 <span>{isEs ? 'Cómo usarlo paso a paso' : 'How to use it step-by-step'}</span>
@@ -524,18 +523,14 @@ export default function GuidedTourModal({
               </ol>
             </div>
 
-            {/* Expert Tip */}
-            <div className="p-4 rounded-xl bg-[#ECF2EF] border border-[#B3E2CA] flex items-start gap-3">
-              <div className="w-8 h-8 rounded-lg bg-[#E6F6EE] border border-[#B3E2CA] flex items-center justify-center shrink-0">
-                <Lightbulb className="w-4 h-4 text-[#14213D]" />
-              </div>
-              <div className="space-y-1">
+            {/* Expert Tip (single flat callout without inner icon box) */}
+            <div className="pt-4 border-t border-[#D6E2DC] flex items-start gap-2.5 text-xs">
+              <Lightbulb className="w-4 h-4 text-[#0D9E59] shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[#14213D]">
-                  {isEs
-                    ? 'Tip Experto de Entregabilidad y Conversión'
-                    : 'Expert Deliverability & Conversion Tip'}
+                  {isEs ? 'Recomendación operativa' : 'Operational tip'}
                 </div>
-                <p className="text-xs text-[#475D54] leading-relaxed">
+                <p className="text-[#475D54] leading-relaxed">
                   {isEs ? station.tipEs : station.tipEn}
                 </p>
               </div>
