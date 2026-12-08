@@ -114,6 +114,12 @@ export function isFounderEmail(email?: string | null): boolean {
   return FOUNDER_EMAILS.includes(clean);
 }
 
+function dispatchSessionReady(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('sendipides:session-ready'));
+  }
+}
+
 async function syncServerSessionWithSupabaseToken(accessToken?: string): Promise<boolean> {
   if (!accessToken) return false;
   try {
@@ -603,15 +609,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       } catch {}
 
-      // 2. Hydrate Supabase session or verified team/concierge fallback session
+      // 2. Hydrate Supabase session or verified server session cookie first (avoids unauthenticated 401 calls)
       let resolvedWorkspaceId: string | undefined;
-      const hydrateFromServerSession = async () => {
+      let hasServerSession = false;
+
+      const hydrateFromServerSession = async (): Promise<boolean> => {
         try {
           const res = await fetch('/api/auth/session', { cache: 'no-store' });
-          if (!res.ok || !active) return;
+          if (!res.ok || !active) return false;
           const data = await res.json();
-          if (!active || !data?.authenticated || !data?.session?.email) return;
+          if (!active || !data?.authenticated || !data?.session?.email) return false;
 
+          hasServerSession = true;
           const s = data.session as {
             userId: string;
             email: string;
@@ -621,7 +630,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             allowedWorkspaceIds: string[];
           };
           const teamMatch = await lookupTeamMemberByEmail(s.email);
-          if (!active) return;
+          if (!active) return true;
 
           const fullName = teamMatch?.fullName || s.email.split('@')[0] || 'Usuario';
           const role = isFounderEmail(s.email)
@@ -651,58 +660,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               isDemo: false,
             });
           }
-        } catch {}
+          dispatchSessionReady();
+          return true;
+        } catch {
+          return false;
+        }
       };
 
       const hydrateStoredDemoUser = async () => {
-        let hydratedLocal = false;
+        const serverAuthed = await hydrateFromServerSession();
+        if (serverAuthed || !active) return;
+
         try {
           const demoRaw = localStorage.getItem(DEMO_USER_STORAGE_KEY);
           if (active && demoRaw) {
             const normalized = normalizeStoredAuthUser(JSON.parse(demoRaw));
-            const teamMatch = normalized.email
-              ? await lookupTeamMemberByEmail(normalized.email)
-              : null;
-            if (!active) return;
-
-            if (!teamMatch && !isFounderEmail(normalized.email)) {
-              localStorage.removeItem(DEMO_USER_STORAGE_KEY);
-            } else {
-              const syncedUser: AuthUser = teamMatch
-                ? {
-                    ...normalized,
-                    id: teamMatch.id || normalized.id,
-                    fullName: teamMatch.fullName || normalized.fullName,
-                    company: teamMatch.company || normalized.company,
-                    agencyId: teamMatch.agencyId ?? normalized.agencyId,
-                    workspaceId: teamMatch.workspaceId || normalized.workspaceId,
-                    allowedWorkspaceIds:
-                      teamMatch.allowedWorkspaceIds ?? normalized.allowedWorkspaceIds,
-                    role: isFounderEmail(normalized.email)
-                      ? normalized.role
-                      : normalizeRole(teamMatch.roleId),
-                  }
-                : normalized;
-
-              setUser(syncedUser);
-              resolvedWorkspaceId = syncedUser.workspaceId;
-              if (isFounderEmail(syncedUser.email)) {
-                persistFounderSession({
-                  email: syncedUser.email,
-                  fullName: syncedUser.fullName,
-                  company: syncedUser.company,
-                  id: syncedUser.id,
-                  isDemo: syncedUser.isDemo,
-                });
-              }
-              hydratedLocal = true;
+            setUser(normalized);
+            resolvedWorkspaceId = normalized.workspaceId;
+            if (isFounderEmail(normalized.email)) {
+              persistFounderSession({
+                email: normalized.email,
+                fullName: normalized.fullName,
+                company: normalized.company,
+                id: normalized.id,
+                isDemo: normalized.isDemo,
+              });
             }
           }
         } catch {}
-
-        if (!hydratedLocal && active) {
-          await hydrateFromServerSession();
-        }
       };
 
       const sb = getBrowserSupabase();
@@ -711,11 +696,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const { data } = await sb.auth.getSession();
           if (active && data.session?.user) {
             if (data.session.access_token) {
-              await syncServerSessionWithSupabaseToken(data.session.access_token);
+              hasServerSession = await syncServerSessionWithSupabaseToken(data.session.access_token);
             }
-            const teamMatch = data.session.user.email
-              ? await lookupTeamMemberByEmail(data.session.user.email)
-              : null;
+            const teamMatch =
+              hasServerSession && data.session.user.email
+                ? await lookupTeamMemberByEmail(data.session.user.email)
+                : null;
             const mapped = mapSupabaseUser(data.session.user, teamMatch);
             if (active) {
               setUser(mapped);
@@ -729,6 +715,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                   isDemo: false,
                 });
               }
+              if (hasServerSession) dispatchSessionReady();
             }
           } else {
             await hydrateStoredDemoUser();
@@ -740,8 +727,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await hydrateStoredDemoUser();
       }
 
-      // 3. Fetch authoritative workspaces from API / Supabase
-      await refreshWorkspaces(resolvedWorkspaceId);
+      // 3. Fetch authoritative workspaces only when an authenticated server session exists
+      if (hasServerSession) {
+        await refreshWorkspaces(resolvedWorkspaceId);
+      }
       if (active) setLoading(false);
     };
 
@@ -751,12 +740,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const subscription = sb
       ? sb.auth.onAuthStateChange(async (event, session) => {
           if (session?.user) {
+            let sessionOk = false;
             if (session.access_token) {
-              await syncServerSessionWithSupabaseToken(session.access_token);
+              sessionOk = await syncServerSessionWithSupabaseToken(session.access_token);
             }
-            const teamMatch = session.user.email
-              ? await lookupTeamMemberByEmail(session.user.email)
-              : null;
+            const teamMatch =
+              sessionOk && session.user.email
+                ? await lookupTeamMemberByEmail(session.user.email)
+                : null;
             const mapped = mapSupabaseUser(session.user, teamMatch);
             setUser(mapped);
             if (isFounderEmail(mapped.email)) {
@@ -773,7 +764,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             try {
               localStorage.removeItem(DEMO_USER_STORAGE_KEY);
             } catch {}
-            refreshWorkspaces(mapped.workspaceId);
+            if (sessionOk) {
+              dispatchSessionReady();
+              refreshWorkspaces(mapped.workspaceId);
+            }
           } else if (event === 'SIGNED_OUT') {
             try {
               const demoRaw = localStorage.getItem(DEMO_USER_STORAGE_KEY);
@@ -1105,6 +1099,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             clearFounderSession();
           }
 
+          dispatchSessionReady();
           await refreshWorkspaces(resolvedWorkspaceId);
           setIsAuthModalOpen(false);
           return { isDemo: false };

@@ -1,12 +1,45 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import { Mail, Plus, X, CheckCircle2, Lightbulb } from 'lucide-react';
 import { Campaign, SenderAccount } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAdminProfile } from '@/context/AdminProfileContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
+
+const TIMEZONE_OPTIONS = [
+  { value: 'America/Buenos_Aires', label: 'America/Buenos_Aires (ART, UTC-3)' },
+  { value: 'America/Montevideo', label: 'America/Montevideo (UYT, UTC-3)' },
+  { value: 'America/Santiago', label: 'America/Santiago (CLT)' },
+  { value: 'America/Sao_Paulo', label: 'America/Sao_Paulo (BRT, UTC-3)' },
+  { value: 'America/Bogota', label: 'America/Bogota (COT, UTC-5)' },
+  { value: 'America/Lima', label: 'America/Lima (PET, UTC-5)' },
+  { value: 'America/Mexico_City', label: 'America/Mexico_City (CST)' },
+  { value: 'America/New_York', label: 'America/New_York (EST / EDT)' },
+  { value: 'America/Chicago', label: 'America/Chicago (CST / CDT)' },
+  { value: 'America/Los_Angeles', label: 'America/Los_Angeles (PST / PDT)' },
+  { value: 'Europe/Madrid', label: 'Europe/Madrid (CET / CEST)' },
+  { value: 'Europe/London', label: 'Europe/London (GMT / BST)' },
+  { value: 'UTC', label: 'UTC (Tiempo Universal)' },
+];
+
+function detectDefaultTimezone(isEs: boolean): string {
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (resolved) {
+      if (resolved === 'America/Argentina/Buenos_Aires') return 'America/Buenos_Aires';
+      if (TIMEZONE_OPTIONS.some((tz) => tz.value === resolved)) return resolved;
+    }
+  } catch {}
+  return isEs ? 'America/Buenos_Aires' : 'America/New_York';
+}
+
+function computeRecommendedDailyLimit(selectedAccounts: SenderAccount[]): number {
+  if (selectedAccounts.length === 0) return 50;
+  const totalCapacity = selectedAccounts.reduce((sum, a) => sum + (a.dailyLimit || 50), 0);
+  return Math.max(5, Math.min(totalCapacity, selectedAccounts.length * 50, 200));
+}
 
 interface CreateCampaignModalProps {
   isOpen: boolean;
@@ -24,10 +57,13 @@ export default function CreateCampaignModal({
   const { currentWorkspace } = useAuth();
   const { showToast } = useFeedback();
   const isEs = language === 'es';
+  const titleId = useId();
 
   const [name, setName] = useState('');
   const [templateType, setTemplateType] = useState<'b2b' | 'short' | 'blank'>('b2b');
+  const [timezone, setTimezone] = useState(() => detectDefaultTimezone(isEs));
   const [dailyLimit, setDailyLimit] = useState(50);
+  const [dailyLimitTouched, setDailyLimitTouched] = useState(false);
   const [accounts, setAccounts] = useState<SenderAccount[]>([]);
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -47,20 +83,36 @@ export default function CreateCampaignModal({
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
+    const initTimer = window.setTimeout(() => {
+      if (!active) return;
+      setDailyLimitTouched(false);
+      setTimezone(detectDefaultTimezone(isEs));
+      setError(null);
+    }, 0);
+
     fetch(`/api/accounts?workspaceId=${encodeURIComponent(currentWorkspace.id)}`)
       .then((r) => r.json())
       .then((data) => {
         if (!active) return;
         if (Array.isArray(data)) {
           setAccounts(data);
-          setSelectedAccountIds(data.length > 0 ? [data[0].id] : []);
+          const preferred =
+            data.find((a) => (a.status === 'active' || !a.status) && !a.pausedReason) || data[0];
+          const initialIds = preferred ? [preferred.id] : [];
+          setSelectedAccountIds(initialIds);
+          if (preferred) {
+            setDailyLimit(computeRecommendedDailyLimit([preferred]));
+          } else {
+            setDailyLimit(50);
+          }
         }
       })
       .catch(() => {});
     return () => {
       active = false;
+      window.clearTimeout(initTimer);
     };
-  }, [isOpen, currentWorkspace.id]);
+  }, [isOpen, currentWorkspace.id, isEs]);
 
   if (!isOpen) return null;
 
@@ -109,7 +161,7 @@ export default function CreateCampaignModal({
           schedule: {
             timing: { from: '09:00', to: '17:00' },
             days: [1, 2, 3, 4, 5],
-            timezone: 'America/New_York',
+            timezone,
             dailyLimit,
             strategy: 'office-hours',
           },
@@ -124,13 +176,13 @@ export default function CreateCampaignModal({
 
       if (!res.ok) {
         throw new Error(
-          isEs ? 'Error al crear la campaña en el servidor' : 'Failed to create campaign on server'
+          isEs ? 'Error al crear la secuencia en el servidor' : 'Failed to create sequence on server'
         );
       }
 
       const created: Campaign = await res.json();
       showToast({
-        title: isEs ? 'Campaña creada' : 'Campaign created',
+        title: isEs ? 'Secuencia creada' : 'Sequence created',
         description: created.name,
         variant: 'success',
       });
@@ -142,11 +194,11 @@ export default function CreateCampaignModal({
         err instanceof Error
           ? err.message
           : isEs
-            ? 'Error al crear la campaña'
-            : 'Failed to create campaign';
+            ? 'Error al crear la secuencia'
+            : 'Failed to create sequence';
       setError(msg);
       showToast({
-        title: isEs ? 'No se pudo crear la campaña' : 'Could not create campaign',
+        title: isEs ? 'No se pudo crear la secuencia' : 'Could not create sequence',
         description: msg,
         variant: 'error',
       });
@@ -155,33 +207,40 @@ export default function CreateCampaignModal({
     }
   };
 
+  const selectedAccountsList = accounts.filter((a) => selectedAccountIds.includes(a.id));
+  const selectedCapacity = selectedAccountsList.reduce((sum, a) => sum + (a.dailyLimit || 50), 0);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       onClick={onClose}
     >
       <div
-        className="bg-white border border-[#D6E2DC] text-[#14213D] rounded-2xl w-full max-w-lg shadow-md overflow-hidden flex flex-col"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="bg-white border border-[#D6E2DC] text-[#14213D] rounded-2xl w-full max-w-lg shadow-md overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="px-6 py-5 border-b border-[#D6E2DC] flex items-center justify-between bg-[#F5F8F6]">
+        <div className="px-6 py-4 border-b border-[#D6E2DC] flex items-center justify-between bg-[#F5F8F6] shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#14213D] flex items-center justify-center text-white">
               <Plus className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-[#14213D] leading-tight">
-                {isEs ? 'Crear Nueva Campaña' : 'Create New Campaign'}
+              <h3 id={titleId} className="text-base font-bold text-[#14213D] leading-tight">
+                {isEs ? 'Crear Nueva Secuencia' : 'Create New Sequence'}
               </h3>
               <p className="text-xs text-[#475D54]">
-                {isEs ? 'Configura tu secuencia de correos en frío' : 'Set up your cold email sequence'}
+                {isEs ? 'Configurá tu secuencia de prospección y ventana horaria' : 'Set up your outreach sequence and schedule'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label={isEs ? 'Cerrar' : 'Close'}
             className="p-1.5 text-[#475D54] hover:text-[#14213D] hover:bg-[#ECF2EF] rounded-lg transition cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -189,17 +248,17 @@ export default function CreateCampaignModal({
         </div>
 
         {/* Modal Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           {error && (
             <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs">
               {error}
             </div>
           )}
 
-          {/* Campaign Name */}
+          {/* Sequence Name */}
           <div>
             <label className="block text-xs font-semibold text-[#14213D] mb-1.5">
-              {isEs ? 'Nombre de la Campaña' : 'Campaign Name'}
+              {isEs ? 'Nombre de la Secuencia' : 'Sequence Name'}
             </label>
             <input
               type="text"
@@ -208,7 +267,7 @@ export default function CreateCampaignModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={isEs ? 'ej: Prospección SaaS Q4' : 'e.g., Q4 SaaS Outbound'}
-              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-4 py-2.5 text-sm text-[#14213D] placeholder-[#475D54]/70 focus:outline-none transition"
+              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg px-4 py-2 text-sm text-[#14213D] placeholder-[#475D54]/70 focus:outline-none transition"
             />
           </div>
 
@@ -285,10 +344,18 @@ export default function CreateCampaignModal({
                     <div
                       key={acc.id}
                       onClick={() => {
+                        let nextIds: string[];
                         if (isSelected && selectedAccountIds.length > 1) {
-                          setSelectedAccountIds((prev) => prev.filter((id) => id !== acc.id));
+                          nextIds = selectedAccountIds.filter((id) => id !== acc.id);
                         } else if (!isSelected) {
-                          setSelectedAccountIds((prev) => [...prev, acc.id]);
+                          nextIds = [...selectedAccountIds, acc.id];
+                        } else {
+                          return;
+                        }
+                        setSelectedAccountIds(nextIds);
+                        if (!dailyLimitTouched) {
+                          const nextAccounts = accounts.filter((a) => nextIds.includes(a.id));
+                          setDailyLimit(computeRecommendedDailyLimit(nextAccounts));
                         }
                       }}
                       className={`p-2.5 rounded-xl border flex items-center justify-between text-xs cursor-pointer transition ${
@@ -326,32 +393,65 @@ export default function CreateCampaignModal({
             </div>
           )}
 
-          {/* Daily Sending Limit */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-semibold text-[#14213D]">
-                {isEs ? 'Límite Diario de Envíos' : 'Daily Sending Limit'}
-              </label>
-              <span className="text-xs font-bold text-[#14213D] font-mono tabular-nums">
-                {dailyLimit} {isEs ? 'correos/día' : 'emails/day'}
-              </span>
+          {/* Daily Sending Limit + Timezone */}
+          <div className="space-y-3">
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-semibold text-[#14213D]">
+                  {isEs ? 'Límite Diario de Envíos' : 'Daily Sending Limit'}
+                </label>
+                <span className="text-xs font-bold text-[#14213D] font-mono tabular-nums">
+                  {dailyLimit} {isEs ? 'correos/día' : 'emails/day'}
+                </span>
+              </div>
+              <input
+                type="range"
+                min="5"
+                max="200"
+                step="5"
+                value={dailyLimit}
+                onChange={(e) => {
+                  setDailyLimitTouched(true);
+                  setDailyLimit(Number(e.target.value));
+                }}
+                className="w-full accent-[#0D9E59] bg-[#ECF2EF] rounded-lg cursor-pointer h-2"
+              />
+              <div className="text-[11px] text-[#475D54] mt-1.5 flex items-center gap-1.5">
+                <Lightbulb className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>
+                  {selectedCapacity > 0
+                    ? dailyLimit > selectedCapacity
+                      ? isEs
+                        ? `El límite (${dailyLimit}/día) supera la capacidad combinada de casillas (${selectedCapacity}/día).`
+                        : `Limit (${dailyLimit}/day) exceeds combined selected mailbox capacity (${selectedCapacity}/day).`
+                      : isEs
+                        ? `Capacidad de casillas seleccionadas: ${selectedCapacity}/día.`
+                        : `Selected mailboxes capacity: ${selectedCapacity}/day.`
+                    : isEs
+                      ? 'Recomendación: 40–50/día por casilla para proteger reputación.'
+                      : 'Tip: 40–50/day per mailbox protects domain reputation.'}
+                </span>
+              </div>
             </div>
-            <input
-              type="range"
-              min="10"
-              max="200"
-              step="10"
-              value={dailyLimit}
-              onChange={(e) => setDailyLimit(Number(e.target.value))}
-              className="w-full accent-[#0D9E59] bg-[#ECF2EF] rounded-lg cursor-pointer h-2"
-            />
-            <div className="text-[10px] text-[#475D54] mt-1.5 flex items-center gap-1.5">
-              <Lightbulb className="w-3 h-3 text-amber-600 shrink-0" />
-              <span>
-                {isEs
-                  ? 'Recomendación: 50/día para proteger la reputación de tu dominio.'
-                  : 'Tip: 50/day protects domain reputation.'}
-              </span>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#14213D] mb-1">
+                {isEs ? 'Zona horaria inicial' : 'Initial timezone'}
+              </label>
+              <select
+                value={timezone}
+                onChange={(e) => setTimezone(e.target.value)}
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] font-mono focus:outline-none cursor-pointer"
+              >
+                {!TIMEZONE_OPTIONS.some((tz) => tz.value === timezone) && (
+                  <option value={timezone}>{timezone}</option>
+                )}
+                {TIMEZONE_OPTIONS.map((tz) => (
+                  <option key={tz.value} value={tz.value}>
+                    {tz.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -374,7 +474,7 @@ export default function CreateCampaignModal({
               ) : (
                 <>
                   <Plus className="w-4 h-4" />
-                  <span>{isEs ? 'Crear Campaña' : 'Create Campaign'}</span>
+                  <span>{isEs ? 'Crear Secuencia' : 'Create Sequence'}</span>
                 </>
               )}
             </button>

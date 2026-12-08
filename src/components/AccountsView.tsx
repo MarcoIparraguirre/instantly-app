@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Plus,
   ShieldCheck,
@@ -13,7 +13,6 @@ import {
   Trash2,
   ExternalLink,
   RefreshCw,
-  Zap,
   Lightbulb,
   ArrowRight,
   Pause,
@@ -28,20 +27,49 @@ import { MetricStrip } from '@/components/ui/MetricStrip';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 
-export default function AccountsView() {
-  const { currentWorkspace } = useAuth();
-  return <AccountsViewContent key={currentWorkspace.id} workspaceId={currentWorkspace.id} />;
+export interface AccountsViewProps {
+  onAccountsUpdated?: (accounts: SenderAccount[]) => void;
 }
 
-function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
+export default function AccountsView({ onAccountsUpdated }: AccountsViewProps = {}) {
+  const { currentWorkspace } = useAuth();
+  return (
+    <AccountsViewContent
+      key={currentWorkspace.id}
+      workspaceId={currentWorkspace.id}
+      onAccountsUpdated={onAccountsUpdated}
+    />
+  );
+}
+
+function AccountsViewContent({
+  workspaceId,
+  onAccountsUpdated
+}: {
+  workspaceId: string;
+  onAccountsUpdated?: (accounts: SenderAccount[]) => void;
+}) {
   const { t, language } = useLanguage();
   const { showToast, confirm } = useFeedback();
 
   const [accounts, setAccounts] = useState<SenderAccount[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const onAccountsUpdatedRef = useRef(onAccountsUpdated);
+
+  useEffect(() => {
+    onAccountsUpdatedRef.current = onAccountsUpdated;
+  }, [onAccountsUpdated]);
+
+  useEffect(() => {
+    if (!isLoading) {
+      onAccountsUpdatedRef.current?.(accounts);
+    }
+  }, [accounts, isLoading]);
   const [selectedAccount, setSelectedAccount] = useState<SenderAccount | null>(null);
   const [drawerTab, setDrawerTab] = useState<'general' | 'warmup' | 'dns'>('dns');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [addMode, setAddMode] = useState<'oauth' | 'smtp'>('oauth');
+  const [smtpUserCustom, setSmtpUserCustom] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAuditingDns, setIsAuditingDns] = useState(false);
   const [isSavingLimit, setIsSavingLimit] = useState(false);
@@ -71,8 +99,9 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
   const [isConnectingOauth, setIsConnectingOauth] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
 
+  const defaultMailboxName = language === 'es' ? 'Casilla Comercial 1' : 'Sales Mailbox 1';
   const [formData, setFormData] = useState({
-    name: 'Sales Mailbox 1',
+    name: defaultMailboxName,
     email: '',
     smtpHost: 'smtp.gmail.com',
     smtpPort: '587',
@@ -664,6 +693,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...formData,
+          smtpUser: formData.smtpUser.trim() || formData.email.trim(),
           workspaceId
         })
       });
@@ -671,8 +701,9 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
       if (res.ok) {
         setShowAddModal(false);
         const savedEmail = formData.email;
+        setSmtpUserCustom(false);
         setFormData({
-          name: 'Sales Mailbox',
+          name: defaultMailboxName,
           email: '',
           smtpHost: 'smtp.gmail.com',
           smtpPort: '587',
@@ -841,9 +872,15 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
             size="md"
             onClick={() => {
               setSelectedAccount(null);
+              setAddMode('oauth');
+              setSmtpUserCustom(false);
               setOauthProvider(null);
               setOauthError(null);
               setAddFormError(null);
+              setFormData((prev) => ({
+                ...prev,
+                name: prev.name === 'Sales Mailbox 1' || prev.name === 'Casilla Comercial 1' ? defaultMailboxName : prev.name,
+              }));
               setShowAddModal(true);
             }}
           >
@@ -874,7 +911,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
               value: activeAccountsCount,
               sublabel:
                 avgHealthScore !== null
-                  ? `${avgHealthScore}% ${language === 'es' ? 'salud DNS prom.' : 'avg DNS health'}`
+                  ? `${avgHealthScore}% ${language === 'es' ? 'DNS prom.' : 'avg DNS'}`
                   : t('accounts.statusUnaudited'),
               tone: activeAccountsCount > 0 ? 'positive' : 'default',
               active: statusFilter === 'active',
@@ -884,7 +921,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
               id: 'accounts-warmup',
               label: language === 'es' ? 'Warmup Activo' : 'Warmup Active',
               value: `${warmupActiveCount} / ${totalAccounts}`,
-              sublabel: language === 'es' ? 'Protección de reputación' : 'Reputation guard',
+              sublabel: language === 'es' ? 'Reputación activa' : 'Reputation active',
               tone: warmupActiveCount > 0 ? 'positive' : 'default',
               active: statusFilter === 'warmup',
               onClick: () => setStatusFilter(statusFilter === 'warmup' ? 'all' : 'warmup'),
@@ -1262,16 +1299,19 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                           key={i}
                           className={`p-3.5 space-y-2 ${!dns.valid ? 'bg-rose-50/40' : ''}`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="font-bold text-[11px] text-[#14213D] bg-[#ECF2EF] px-2 py-0.5 rounded font-mono">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <span className="font-bold text-[11px] text-[#14213D] bg-[#ECF2EF] px-2 py-0.5 rounded font-mono shrink-0">
                                 {dns.type}
                               </span>
-                              <span className="text-xs text-[#14213D] font-medium truncate">
+                              <span className="text-xs text-[#14213D] font-medium leading-snug">
                                 {dns.description}
                               </span>
                             </div>
-                            <Badge variant={dns.valid ? 'success' : 'danger'}>
+                            <Badge
+                              variant={dns.valid ? 'success' : 'danger'}
+                              className="whitespace-nowrap shrink-0"
+                            >
                               {dns.valid ? t('accounts.dnsItemStatusOk') : t('accounts.dnsItemStatusWarn')}
                             </Badge>
                           </div>
@@ -1399,9 +1439,9 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
                 </div>
               )}
 
-              {/* Tab: General Settings */}
+              {/* Tab: General Settings (flat inside drawer surface) */}
               {drawerTab === 'general' && (
-                <div className="space-y-4 text-xs bg-white border border-[#D6E2DC] rounded-xl p-4 shadow-sm">
+                <div className="space-y-4 text-xs">
                   <div>
                     <label className="text-[#475D54] font-medium block mb-1">
                       {language === 'es' ? 'Servidor SMTP' : 'SMTP Server'}
@@ -1509,7 +1549,7 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
             onClick={(e) => e.stopPropagation()}
             className="bg-white border border-[#D6E2DC] rounded-2xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-md text-[#14213D]"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between border-b border-[#D6E2DC] pb-3">
               <h2 className="text-base font-bold text-[#14213D] flex items-center gap-2">
                 <Server className="w-4 h-4 text-[#14213D]" />
                 <span>{t('accounts.modalTitle')}</span>
@@ -1524,348 +1564,391 @@ function AccountsViewContent({ workspaceId }: { workspaceId: string }) {
               </button>
             </div>
 
-            {/* Prominent Quick OAuth 2.0 (1-Click) Section */}
-            <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Zap className="w-4 h-4 text-[#14213D]" />
-                  <span className="text-xs font-bold text-[#14213D]">
-                    {language === 'es'
-                      ? 'Conexión Rápida OAuth 2.0 (1-Click)'
-                      : 'Quick OAuth 2.0 Connection (1-Click)'}
-                  </span>
-                </div>
-                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA] font-semibold">
-                  Auto SMTP + DNS
-                </span>
-              </div>
+            {/* Clean Mode Tabs: OAuth 1-Click vs Manual SMTP */}
+            <div className="grid grid-cols-2 gap-1 bg-[#ECF2EF] p-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  setAddMode('oauth');
+                  setAddFormError(null);
+                }}
+                className={`py-1.5 px-3 rounded-md text-xs font-semibold transition cursor-pointer ${
+                  addMode === 'oauth'
+                    ? 'bg-[#14213D] text-white'
+                    : 'text-[#475D54] hover:text-[#14213D]'
+                }`}
+              >
+                {language === 'es' ? 'OAuth 1-Click' : 'OAuth 1-Click'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddMode('smtp');
+                  setOauthError(null);
+                }}
+                className={`py-1.5 px-3 rounded-md text-xs font-semibold transition cursor-pointer ${
+                  addMode === 'smtp'
+                    ? 'bg-[#14213D] text-white'
+                    : 'text-[#475D54] hover:text-[#14213D]'
+                }`}
+              >
+                {language === 'es' ? 'SMTP Manual' : 'Manual SMTP'}
+              </button>
+            </div>
 
-              <p className="text-[11px] text-[#475D54] leading-relaxed">
-                {language === 'es'
-                  ? 'Conecta tu casilla corporativa al instante sin configurar puertos ni contraseñas manuales.'
-                  : 'Connect your workspace mailbox instantly with automatic SMTP defaults and live DNS verification.'}
-              </p>
+            {addMode === 'oauth' ? (
+              <div className="space-y-3.5">
+                <p className="text-xs text-[#475D54] leading-relaxed">
+                  {language === 'es'
+                    ? 'Conectá tu casilla corporativa con defaults SMTP automáticos y auditoría DNS en vivo.'
+                    : 'Connect your workspace mailbox with automatic SMTP defaults and live DNS verification.'}
+                </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => startOAuthConnection('google')}
-                  disabled={isConnectingOauth}
-                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition disabled:opacity-50 cursor-pointer ${
-                    oauthProvider === 'google'
-                      ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
-                      : 'bg-white hover:bg-[#ECF2EF] border-[#D6E2DC] hover:border-[#6E8279] text-[#14213D]'
-                  }`}
-                >
-                  <span className="w-7 h-7 rounded-lg bg-white border border-[#D6E2DC] flex items-center justify-center shrink-0">
-                    <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                      />
-                    </svg>
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold truncate">
-                      {language === 'es'
-                        ? 'Conectar con Google Workspace'
-                        : 'Connect Google Workspace'}
-                    </div>
-                    <div className="text-[10px] text-[#475D54] font-mono">smtp.gmail.com:587</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => startOAuthConnection('microsoft')}
-                  disabled={isConnectingOauth}
-                  className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition disabled:opacity-50 cursor-pointer ${
-                    oauthProvider === 'microsoft'
-                      ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
-                      : 'bg-white hover:bg-[#ECF2EF] border-[#D6E2DC] hover:border-[#6E8279] text-[#14213D]'
-                  }`}
-                >
-                  <span className="w-7 h-7 rounded-lg bg-white border border-[#D6E2DC] flex items-center justify-center shrink-0">
-                    <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                      <rect x="2" y="2" width="9" height="9" fill="#F25022" />
-                      <rect x="13" y="2" width="9" height="9" fill="#7FBA00" />
-                      <rect x="2" y="13" width="9" height="9" fill="#00A4EF" />
-                      <rect x="13" y="13" width="9" height="9" fill="#FFB900" />
-                    </svg>
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold truncate">
-                      {language === 'es'
-                        ? 'Conectar con Microsoft 365'
-                        : 'Connect Microsoft 365'}
-                    </div>
-                    <div className="text-[10px] text-[#475D54] font-mono">
-                      smtp.office365.com:587
-                    </div>
-                  </div>
-                </button>
-              </div>
-
-              {oauthError && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] flex items-center gap-2">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{oauthError}</span>
-                </div>
-              )}
-
-              {oauthProvider && (
-                <form
-                  onSubmit={confirmOAuthConnect}
-                  className="pt-2 border-t border-[#D6E2DC] space-y-2.5"
-                >
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-[#14213D]">
-                      {oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'} ·{' '}
-                      <span className="font-mono text-[#475D54]">
-                        {oauthSmtpDefaults?.smtpHost}:{oauthSmtpDefaults?.smtpPort}
-                      </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => startOAuthConnection('google')}
+                    disabled={isConnectingOauth}
+                    className={`flex items-center gap-2.5 px-3.5 py-3 rounded-xl border text-left transition disabled:opacity-50 cursor-pointer ${
+                      oauthProvider === 'google'
+                        ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
+                        : 'bg-white hover:bg-[#F5F8F6] border-[#D6E2DC] hover:border-[#6E8279] text-[#14213D]'
+                    }`}
+                  >
+                    <span className="w-8 h-8 rounded-lg bg-[#F5F8F6] border border-[#D6E2DC] flex items-center justify-center shrink-0">
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                        />
+                      </svg>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOauthProvider(null);
-                        setOauthError(null);
-                      }}
-                      className="text-[#475D54] hover:text-[#14213D] text-[10px] cursor-pointer"
-                    >
-                      {t('common.cancel')}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div>
-                      <label className="text-[11px] text-[#475D54] font-medium">
-                        {t('accounts.nicknameLabel')}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={oauthName}
-                        onChange={(e) => setOauthName(e.target.value)}
-                        className="w-full mt-1 bg-white border border-[#D6E2DC] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none focus:border-[#0D9E59]"
-                        placeholder={
-                          oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'
-                        }
-                      />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">Google Workspace</div>
+                      <div className="text-[10px] text-[#475D54] font-mono">
+                        OAuth 2.0 · smtp.gmail.com:587
+                      </div>
                     </div>
-                    <div>
-                      <label className="text-[11px] text-[#475D54] font-medium">
-                        {t('accounts.emailLabel')}
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        autoFocus
-                        value={oauthEmail}
-                        onChange={(e) => setOauthEmail(e.target.value)}
-                        className="w-full mt-1 bg-white border border-[#D6E2DC] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#14213D] focus:outline-none focus:border-[#0D9E59]"
-                        placeholder={
-                          oauthProvider === 'google'
-                            ? 'nombre@empresa.com'
-                            : 'nombre@corporativo.com'
-                        }
-                      />
-                    </div>
-                  </div>
+                  </button>
 
                   <button
-                    type="submit"
+                    type="button"
+                    onClick={() => startOAuthConnection('microsoft')}
                     disabled={isConnectingOauth}
-                    className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold py-2 rounded-lg transition cursor-pointer"
+                    className={`flex items-center gap-2.5 px-3.5 py-3 rounded-xl border text-left transition disabled:opacity-50 cursor-pointer ${
+                      oauthProvider === 'microsoft'
+                        ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
+                        : 'bg-white hover:bg-[#F5F8F6] border-[#D6E2DC] hover:border-[#6E8279] text-[#14213D]'
+                    }`}
                   >
-                    <CheckCircle className="w-3.5 h-3.5 text-[#5EE8A5]" />
-                    <span>
-                      {isConnectingOauth
-                        ? language === 'es'
-                          ? 'Conectando y auditando DNS...'
-                          : 'Connecting & auditing DNS...'
-                        : language === 'es'
-                        ? 'Confirmar Conexión OAuth + Auditar DNS'
-                        : 'Confirm OAuth Connection + Audit DNS'}
+                    <span className="w-8 h-8 rounded-lg bg-[#F5F8F6] border border-[#D6E2DC] flex items-center justify-center shrink-0">
+                      <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="2" y="2" width="9" height="9" fill="#F25022" />
+                        <rect x="13" y="2" width="9" height="9" fill="#7FBA00" />
+                        <rect x="2" y="13" width="9" height="9" fill="#00A4EF" />
+                        <rect x="13" y="13" width="9" height="9" fill="#FFB900" />
+                      </svg>
                     </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">Microsoft 365</div>
+                      <div className="text-[10px] text-[#475D54] font-mono">
+                        OAuth 2.0 · smtp.office365.com:587
+                      </div>
+                    </div>
                   </button>
-                </form>
-              )}
-            </div>
+                </div>
 
-            {/* Divider to Manual SMTP Form */}
-            <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-[#D6E2DC]" />
-              <span className="px-3 text-[10px] font-semibold uppercase tracking-wider text-[#475D54]">
-                {language === 'es'
-                  ? 'Conexión Manual SMTP / App Password'
-                  : 'Manual SMTP / App Password Connection'}
-              </span>
-              <div className="flex-grow border-t border-[#D6E2DC]" />
-            </div>
+                {oauthError && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{oauthError}</span>
+                  </div>
+                )}
 
-            {addFormError && (
-              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>{addFormError}</span>
+                {oauthProvider && (
+                  <form
+                    onSubmit={confirmOAuthConnect}
+                    className="pt-3 border-t border-[#D6E2DC] space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-[#14213D]">
+                        {oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'} ·{' '}
+                        <span className="font-mono text-[#475D54]">
+                          {oauthSmtpDefaults?.smtpHost}:{oauthSmtpDefaults?.smtpPort}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOauthProvider(null);
+                          setOauthError(null);
+                        }}
+                        className="text-[#475D54] hover:text-[#14213D] text-[10px] cursor-pointer"
+                      >
+                        {t('common.cancel')}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[11px] text-[#475D54] font-medium">
+                          {t('accounts.nicknameLabel')}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={oauthName}
+                          onChange={(e) => setOauthName(e.target.value)}
+                          className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none focus:border-[#0D9E59]"
+                          placeholder={
+                            oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-[#475D54] font-medium">
+                          {t('accounts.emailLabel')}
+                        </label>
+                        <input
+                          type="email"
+                          required
+                          autoFocus
+                          value={oauthEmail}
+                          onChange={(e) => setOauthEmail(e.target.value)}
+                          className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#14213D] focus:outline-none focus:border-[#0D9E59]"
+                          placeholder={
+                            oauthProvider === 'google'
+                              ? 'nombre@empresa.com'
+                              : 'nombre@corporativo.com'
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isConnectingOauth}
+                      className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold py-2 rounded-lg transition cursor-pointer"
+                    >
+                      <CheckCircle className="w-3.5 h-3.5 text-[#5EE8A5]" />
+                      <span>
+                        {isConnectingOauth
+                          ? language === 'es'
+                            ? 'Conectando y auditando DNS...'
+                            : 'Connecting & auditing DNS...'
+                          : language === 'es'
+                            ? 'Confirmar Conexión OAuth + Auditar DNS'
+                            : 'Confirm OAuth Connection + Audit DNS'}
+                      </span>
+                    </button>
+                  </form>
+                )}
+
+                <div className="pt-2 border-t border-[#D6E2DC] flex items-center justify-between text-[11px] text-[#475D54]">
+                  <span>
+                    {language === 'es'
+                      ? '¿Usás AWS SES, Resend, Postmark o App Password?'
+                      : 'Using AWS SES, Resend, Postmark, or App Password?'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAddMode('smtp')}
+                    className="font-semibold text-[#14213D] hover:underline cursor-pointer"
+                  >
+                    {language === 'es' ? 'Ir a SMTP Manual →' : 'Switch to Manual SMTP →'}
+                  </button>
+                </div>
               </div>
-            )}
+            ) : (
+              <form onSubmit={handleAddAccount} className="space-y-3">
+                {addFormError && (
+                  <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{addFormError}</span>
+                  </div>
+                )}
 
-            <form onSubmit={handleAddAccount} className="space-y-3">
-              <div>
-                <label className="text-xs text-[#475D54] font-medium">
-                  {t('accounts.nicknameLabel')}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
-                  placeholder={t('accounts.nicknamePlaceholder')}
-                />
-              </div>
-
-              <div>
-                <label className="text-xs text-[#475D54] font-medium">
-                  {t('accounts.emailLabel')}
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={formData.email}
-                  onChange={(e) =>
-                    setFormData({ ...formData, email: e.target.value, smtpUser: e.target.value })
-                  }
-                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono text-[#14213D] focus:outline-none"
-                  placeholder={t('accounts.emailPlaceholder')}
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-2">
+                <div>
                   <label className="text-xs text-[#475D54] font-medium">
-                    {t('accounts.serverLabel')}
+                    {t('accounts.nicknameLabel')}
                   </label>
                   <input
                     type="text"
                     required
-                    value={formData.smtpHost}
-                    onChange={(e) => setFormData({ ...formData, smtpHost: e.target.value })}
+                    value={formData.name}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
-                    placeholder="smtp.gmail.com"
+                    placeholder={t('accounts.nicknamePlaceholder')}
                   />
                 </div>
+
                 <div>
                   <label className="text-xs text-[#475D54] font-medium">
-                    {t('accounts.portLabel')}
+                    {t('accounts.emailLabel')}
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={formData.email}
+                    onChange={(e) => {
+                      const nextEmail = e.target.value;
+                      setFormData((prev) => ({
+                        ...prev,
+                        email: nextEmail,
+                        smtpUser: smtpUserCustom ? prev.smtpUser : nextEmail,
+                      }));
+                    }}
+                    className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono text-[#14213D] focus:outline-none"
+                    placeholder={t('accounts.emailPlaceholder')}
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-2">
+                    <label className="text-xs text-[#475D54] font-medium">
+                      {t('accounts.serverLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formData.smtpHost}
+                      onChange={(e) => setFormData({ ...formData, smtpHost: e.target.value })}
+                      className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                      placeholder="smtp.gmail.com"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#475D54] font-medium">
+                      {t('accounts.portLabel')}
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      value={formData.smtpPort}
+                      onChange={(e) => setFormData({ ...formData, smtpPort: e.target.value })}
+                      className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-[#14213D] focus:outline-none"
+                      placeholder="587"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs text-[#475D54] font-medium">
+                    {language === 'es' ? 'Usuario SMTP (opcional si difiere del email)' : 'SMTP Username (optional if different)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.smtpUser}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSmtpUserCustom(val.trim().length > 0 && val !== formData.email);
+                      setFormData({ ...formData, smtpUser: val });
+                    }}
+                    className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono text-[#14213D] focus:outline-none"
+                    placeholder={
+                      language === 'es'
+                        ? 'Igual al email (o usuario SES / Resend / Postmark)'
+                        : 'Same as email (or SES / Resend / Postmark user)'
+                    }
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs text-[#475D54] font-medium">
+                    {t('accounts.passwordLabel')}
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    value={formData.smtpPass}
+                    onChange={(e) => setFormData({ ...formData, smtpPass: e.target.value })}
+                    className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
+                    placeholder={
+                      language === 'es'
+                        ? 'Contraseña de Aplicación (16 letras)'
+                        : 'App Password (16 characters)'
+                    }
+                  />
+                </div>
+
+                {/* Google App Password Tip */}
+                <div className="bg-[#ECF2EF] border border-[#D6E2DC] rounded-xl p-3 text-[11px] text-[#14213D] space-y-1">
+                  <div className="font-semibold flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <Lightbulb className="w-3.5 h-3.5 text-[#14213D] shrink-0" />
+                      <span>
+                        {language === 'es'
+                          ? '¿Usas Gmail o Google Workspace?'
+                          : 'Using Gmail or Google Workspace?'}
+                      </span>
+                    </span>
+                    <a
+                      href="https://myaccount.google.com/apppasswords"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#14213D] font-semibold hover:underline flex items-center gap-1 text-[10px]"
+                    >
+                      <span>
+                        {language === 'es' ? 'Generar Contraseña de App' : 'Generate App Password'}
+                      </span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                  </div>
+                  <p className="text-[#475D54] leading-relaxed text-[10px]">
+                    {language === 'es'
+                      ? 'Google bloquea las contraseñas habituales en SMTP. Debes generar una Contraseña de Aplicación de 16 letras en Seguridad de tu cuenta de Google.'
+                      : 'Google blocks normal account passwords on SMTP. Generate a 16-character App Password in Google Account Security.'}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-xs text-[#475D54] font-medium">
+                    {t('accounts.limitLabel')}
                   </label>
                   <input
                     type="number"
-                    required
-                    value={formData.smtpPort}
-                    onChange={(e) => setFormData({ ...formData, smtpPort: e.target.value })}
+                    min="1"
+                    max="200"
+                    value={formData.dailyLimit}
+                    onChange={(e) => setFormData({ ...formData, dailyLimit: e.target.value })}
                     className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-[#14213D] focus:outline-none"
-                    placeholder="587"
                   />
                 </div>
-              </div>
 
-              <div>
-                <label className="text-xs text-[#475D54] font-medium">
-                  {t('accounts.passwordLabel')}
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={formData.smtpPass}
-                  onChange={(e) => setFormData({ ...formData, smtpPass: e.target.value })}
-                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] focus:outline-none"
-                  placeholder={
-                    language === 'es'
-                      ? 'Contraseña de Aplicación (16 letras)'
-                      : 'App Password (16 characters)'
-                  }
-                />
-              </div>
-
-              {/* Google App Password Tip */}
-              <div className="bg-[#ECF2EF] border border-[#D6E2DC] rounded-xl p-3 text-[11px] text-[#14213D] space-y-1">
-                <div className="font-semibold flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5">
-                    <Lightbulb className="w-3.5 h-3.5 text-[#14213D] shrink-0" />
-                    <span>
-                      {language === 'es'
-                        ? '¿Usas Gmail o Google Workspace?'
-                        : 'Using Gmail or Google Workspace?'}
-                    </span>
-                  </span>
-                  <a
-                    href="https://myaccount.google.com/apppasswords"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[#14213D] font-semibold hover:underline flex items-center gap-1 text-[10px]"
+                <div className="flex justify-end gap-2 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddModal(false)}
+                    className="px-4 py-2 bg-[#ECF2EF] hover:bg-[#D6E2DC] border border-[#D6E2DC] text-[#14213D] text-xs font-semibold rounded-lg transition cursor-pointer"
                   >
-                    <span>
-                      {language === 'es' ? 'Generar Contraseña de App' : 'Generate App Password'}
-                    </span>
-                    <ExternalLink className="w-2.5 h-2.5" />
-                  </a>
+                    {t('common.cancel')}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSaving}
+                    className="px-4 py-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+                  >
+                    {isSaving
+                      ? language === 'es'
+                        ? 'Guardando...'
+                        : 'Saving...'
+                      : t('accounts.saveAndVerify')}
+                  </button>
                 </div>
-                <p className="text-[#475D54] leading-relaxed text-[10px]">
-                  {language === 'es'
-                    ? 'Google bloquea las contraseñas habituales en SMTP. Debes generar una Contraseña de Aplicación de 16 letras en Seguridad de tu cuenta de Google.'
-                    : 'Google blocks normal account passwords on SMTP. Generate a 16-character App Password in Google Account Security.'}
-                </p>
-              </div>
-
-              <div>
-                <label className="text-xs text-[#475D54] font-medium">
-                  {t('accounts.limitLabel')}
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="200"
-                  value={formData.dailyLimit}
-                  onChange={(e) => setFormData({ ...formData, dailyLimit: e.target.value })}
-                  className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-[#14213D] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 bg-[#ECF2EF] hover:bg-[#D6E2DC] border border-[#D6E2DC] text-[#14213D] text-xs font-semibold rounded-lg transition cursor-pointer"
-                >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="px-4 py-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
-                >
-                  {isSaving
-                    ? language === 'es'
-                      ? 'Guardando...'
-                      : 'Saving...'
-                    : t('accounts.saveAndVerify')}
-                </button>
-              </div>
-            </form>
+              </form>
+            )}
           </div>
         </div>
       )}

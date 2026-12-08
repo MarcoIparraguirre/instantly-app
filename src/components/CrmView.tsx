@@ -241,29 +241,29 @@ function CrmViewContent({
   return (
     <div className="flex-1 flex flex-col h-full min-h-0 overflow-hidden bg-[#F5F8F6] text-[#14213D]">
       {/* Header */}
-      <div className="h-16 px-8 border-b border-[#D6E2DC] flex items-center justify-between bg-white shrink-0">
-        <div>
+      <div className="min-h-16 px-6 py-3 border-b border-[#D6E2DC] flex items-center justify-between gap-3 bg-white shrink-0">
+        <div className="min-w-0">
           <h1 className="text-base font-bold text-[#14213D] flex items-center gap-2.5">
-            <Kanban className="w-5 h-5 text-[#14213D]" />
-            <span>{t('crm.title')}</span>
+            <Kanban className="w-5 h-5 text-[#14213D] shrink-0" />
+            <span className="truncate">{t('crm.title')}</span>
             {isReadOnly && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800 shrink-0">
                 <Eye className="w-3 h-3" />
                 <span>{language === 'es' ? 'Solo Lectura' : 'Read Only'}</span>
               </span>
             )}
           </h1>
-          <p className="text-xs text-[#475D54] mt-0.5">{t('crm.subtitle')}</p>
+          <p className="text-xs text-[#475D54] mt-0.5 truncate">{t('crm.subtitle')}</p>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 bg-[#E6F6EE] border border-[#B3E2CA] text-[#14213D] px-3 py-1.5 rounded-xl text-xs font-bold">
-            <DollarSign className="w-4 h-4 text-[#14213D]" />
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 bg-[#E6F6EE] border border-[#B3E2CA] text-[#14213D] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap">
+            <DollarSign className="w-3.5 h-3.5 text-[#14213D] shrink-0" />
             <span className="font-mono tabular-nums text-[#14213D]">
               ${totalValue.toLocaleString()} USD
             </span>
             <span className="text-[10px] text-[#475D54] font-normal">
-              {language === 'es' ? 'Pipeline Activo' : 'Active Pipeline'}
+              {language === 'es' ? 'Pipeline' : 'Pipeline'}
             </span>
           </div>
 
@@ -271,17 +271,17 @@ function CrmViewContent({
             <button
               type="button"
               onClick={() => setShowAddModal(true)}
-              className="flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1D2F54] text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer shadow-sm"
+              className="flex items-center gap-1.5 bg-[#14213D] hover:bg-[#1D2F54] text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition cursor-pointer shadow-sm whitespace-nowrap shrink-0"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4 shrink-0" />
               <span>{t('crm.addDealBtn')}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Kanban Board Columns with Drag & Drop */}
-      <div className="flex-1 min-h-0 p-6 overflow-x-auto flex gap-4">
+      {/* Kanban Board Columns with Drag & Drop (fluid 5-column desktop grid, horizontal scroll on narrow screens) */}
+      <div className="flex-1 min-h-0 p-5 overflow-x-auto grid grid-flow-col auto-cols-[260px] xl:grid-flow-row xl:grid-cols-5 gap-3">
         {stages.map((stage) => {
           const stageDeals = deals.filter((d) => d.stage === stage.id);
           const stageTotal = stageDeals.reduce((sum, d) => sum + d.value, 0);
@@ -313,7 +313,7 @@ function CrmViewContent({
                   void handleDropDeal(dealId, stage.id);
                 }
               }}
-              className={`w-72 bg-[#ECF2EF] border rounded-xl flex flex-col shrink-0 min-h-0 overflow-hidden transition ${
+              className={`min-w-0 bg-[#ECF2EF] border rounded-xl flex flex-col min-h-0 overflow-hidden transition ${
                 isDragTarget
                   ? 'border-[#14213D] ring-2 ring-[#14213D]/20 bg-[#E6F6EE]/40'
                   : 'border-[#D6E2DC]'
@@ -336,7 +336,7 @@ function CrmViewContent({
               {/* Column Deal Cards */}
               <div className="flex-1 min-h-0 p-3 overflow-y-auto space-y-3">
                 {isLoading ? (
-                  <div className="h-24 rounded-xl bg-white/80 border border-[#D6E2DC] animate-pulse" />
+                  <div className="h-24 rounded-xl bg-white/80 border border-[#D6E2DC]" />
                 ) : stageDeals.length === 0 ? (
                   <div
                     className={`h-28 border border-dashed rounded-xl flex items-center justify-center text-[11px] transition ${

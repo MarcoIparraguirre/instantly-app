@@ -130,11 +130,43 @@ export function buildMarketReviewConfirmOptions(
 export default function MarketReviewNotice({
   countryCodes,
   isEs,
+  compact = false,
 }: {
   countryCodes: string[];
   isEs: boolean;
+  compact?: boolean;
 }) {
   const summary = getMarketReviewSummary(countryCodes, isEs);
+
+  if (compact) {
+    return (
+      <details className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-amber-950">
+        <summary className="flex items-center justify-between gap-2 text-xs font-semibold cursor-pointer list-none select-none">
+          <span className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-700" aria-hidden="true" />
+            <span className="truncate">
+              {isEs ? 'Revisión del mercado pendiente' : 'Market review pending'}
+            </span>
+          </span>
+          <span className="text-[11px] font-medium underline shrink-0">
+            {isEs ? 'Ver detalle' : 'View details'}
+          </span>
+        </summary>
+        <div className="mt-2.5 pt-2.5 border-t border-amber-200/80 space-y-1.5 text-[11px] leading-relaxed">
+          <p className="font-medium">{summary.statusLine}</p>
+          {summary.bullets.length > 0 && (
+            <ul className="list-disc pl-4 space-y-1">
+              {summary.bullets.map((bullet, idx) => (
+                <li key={idx}>{bullet}</li>
+              ))}
+            </ul>
+          )}
+          <p>{summary.consequencesLine}</p>
+          <p className="font-medium">{summary.disclaimerLine}</p>
+        </div>
+      </details>
+    );
+  }
 
   return (
     <aside

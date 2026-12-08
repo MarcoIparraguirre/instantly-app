@@ -10,7 +10,6 @@ import {
   PauseCircle,
   PlayCircle,
   ShieldCheck,
-  Sparkles,
   AlertCircle,
   KeyRound,
   Trash2,
@@ -750,30 +749,30 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
                   {isEs ? 'Plan SaaS' : 'SaaS Plan'}
                 </label>
                 <select
                   value={plan}
                   onChange={(e) => setPlan(e.target.value as WorkspacePlan)}
-                  className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-2 text-xs text-[#14213D] font-mono tabular-nums focus:outline-none cursor-pointer transition"
+                  className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-2 text-xs text-[#14213D] font-mono tabular-nums whitespace-nowrap focus:outline-none cursor-pointer transition"
                 >
-                  <option value="starter">Starter ($39)</option>
-                  <option value="growth">Growth ($79)</option>
-                  <option value="agency">Agency ($149)</option>
+                  <option value="starter">Starter · $39</option>
+                  <option value="growth">Growth · $79</option>
+                  <option value="agency">Agency · $149</option>
                 </select>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-[#475D54] mb-1.5">
                   {isEs ? 'Estado' : 'Status'}
                 </label>
                 <select
                   value={status}
                   onChange={(e) => setStatus(e.target.value as SubscriptionStatus)}
-                  className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-2 text-xs text-[#14213D] focus:outline-none cursor-pointer transition"
+                  className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2.5 py-2 text-xs text-[#14213D] whitespace-nowrap focus:outline-none cursor-pointer transition"
                 >
                   <option value="active">{isEs ? 'Activo' : 'Active'}</option>
                   <option value="trialing">{isEs ? 'Trial 7d' : 'Trial 7d'}</option>
@@ -787,7 +786,6 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
             disabled={submitting}
             className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] text-white font-semibold px-5 py-2.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50 shadow-sm"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#5EE8A5]" />
             <span>
               {submitting
                 ? isEs
@@ -897,13 +895,11 @@ export default function FounderBackofficeView({ onOpenWorkspace }: FounderBackof
               </div>
             </div>
           ) : (
-            <div className="bg-[#F5F8F6] border border-dashed border-[#6E8279] rounded-xl p-6 text-center space-y-2">
-              <p className="text-xs text-[#475D54] leading-relaxed">
-                {isEs
-                  ? 'Al generar una agencia en el formulario, aparecerán aquí las credenciales exactas de acceso (Email + Contraseña inicial) listas para entregar a tu cliente.'
-                  : 'Once you create an agency on the left, its email and initial password will appear here ready to share.'}
-              </p>
-            </div>
+            <p className="pt-3 border-t border-[#D6E2DC] text-xs text-[#475D54] leading-relaxed">
+              {isEs
+                ? 'Al generar una agencia en el formulario, aparecerán aquí las credenciales exactas de acceso (Email + Contraseña inicial) listas para entregar a tu cliente.'
+                : 'Once you create an agency on the left, its email and initial password will appear here ready to share.'}
+            </p>
           )}
         </div>
       </div>

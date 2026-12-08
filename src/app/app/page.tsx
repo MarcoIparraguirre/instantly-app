@@ -200,6 +200,10 @@ function HomeContent() {
     setAllCampaigns(prev => prev.map(c => c.id === updated.id ? updated : c));
   };
 
+  const handleAccountsSynced = useCallback((nextAccounts: SenderAccount[]) => {
+    setAccounts(nextAccounts);
+  }, []);
+
   const handleLeadsUpdated = async () => {
     const targetWsId = currentWorkspace.id;
     if (!targetWsId) return;
@@ -423,8 +427,18 @@ function HomeContent() {
           ) : isOperationalRole && !currentWorkspace.id ? (
             <div className="flex-1 flex items-center justify-center p-8 bg-[#F5F8F6] text-[#14213D]">
               <div className="max-w-md w-full bg-white border border-[#D6E2DC] shadow-sm rounded-2xl p-6 text-center space-y-4">
-                <div className="w-12 h-12 rounded-xl bg-[#E6F6EE] border border-[#B3E2CA] text-[#0D9E59] flex items-center justify-center mx-auto font-bold">
-                  <Plus className="w-6 h-6" />
+                <div
+                  className={`w-12 h-12 rounded-xl flex items-center justify-center mx-auto font-bold ${
+                    rolePerms.canManageWorkspaces
+                      ? 'bg-[#E6F6EE] border border-[#B3E2CA] text-[#0D9E59]'
+                      : 'bg-[#F5F8F6] border border-[#D6E2DC] text-[#475D54]'
+                  }`}
+                >
+                  {rolePerms.canManageWorkspaces ? (
+                    <Plus className="w-6 h-6" />
+                  ) : (
+                    <Eye className="w-5 h-5" />
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <h2 className="text-base font-bold text-[#14213D]">
@@ -514,7 +528,9 @@ function HomeContent() {
               )}
 
               {/* ACCOUNTS: High-density table + DNS & Warmup drawer */}
-              {effectiveTab === 'accounts' && <AccountsView />}
+              {effectiveTab === 'accounts' && (
+                <AccountsView onAccountsUpdated={handleAccountsSynced} />
+              )}
 
               {/* CONTACTS / IMPORTED LISTS */}
               {effectiveTab === 'finder' && (

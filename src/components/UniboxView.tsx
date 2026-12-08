@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Eye,
   Ban,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   EmailThread,
@@ -78,6 +79,7 @@ function UniboxViewContent({
   const [campaignFilter, setCampaignFilter] = useState<string>('all');
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [sentimentFilter, setSentimentFilter] = useState<'all' | AiSentimentTag>('all');
+  const [showFilters, setShowFilters] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [isUnsubscribingThread, setIsUnsubscribingThread] = useState(false);
@@ -618,11 +620,15 @@ function UniboxViewContent({
   };
 
   const unreadTotal = threads.filter((th) => th.unread).length;
+  const activeSecondaryFilterCount =
+    (campaignFilter !== 'all' ? 1 : 0) +
+    (accountFilter !== 'all' ? 1 : 0) +
+    (sentimentFilter !== 'all' ? 1 : 0);
 
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#F5F8F6] text-[#14213D]">
-      {/* PANEL 1 (LEFT): Compact Search, Segmented Tabs, Filters & Thread List */}
-      <div className="w-full lg:w-80 xl:w-[340px] bg-white border-b lg:border-b-0 lg:border-r border-[#D6E2DC] flex flex-col shrink-0 overflow-hidden max-h-[45vh] lg:max-h-none">
+      {/* PANEL 1 (LEFT): Compact Search, Segmented Tabs, Collapsible Filters & Thread List */}
+      <div className="w-full lg:w-[328px] xl:w-[356px] bg-white border-b lg:border-b-0 lg:border-r border-[#D6E2DC] flex flex-col shrink-0 overflow-hidden max-h-[45vh] lg:max-h-none">
         {/* Compact Header */}
         <div className="px-4 py-3 border-b border-[#D6E2DC] space-y-2.5 shrink-0">
           <div className="flex items-center justify-between gap-2">
@@ -692,37 +698,65 @@ function UniboxViewContent({
             </div>
           )}
 
-          {/* Search */}
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#6E8279] absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                language === 'es'
-                  ? 'Buscar contacto, email o texto...'
-                  : 'Search contact, email, or text...'
-              }
-              className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
-            />
+          {/* Search + Collapsible Secondary Filters Toggle */}
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3.5 h-3.5 text-[#6E8279] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  language === 'es'
+                    ? 'Buscar contacto, email o texto...'
+                    : 'Search contact, email, or text...'
+                }
+                className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] focus:bg-white rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#14213D] placeholder-[#475D54]/60 focus:outline-none transition"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowFilters((prev) => !prev)}
+              aria-expanded={showFilters}
+              className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                showFilters || activeSecondaryFilterCount > 0
+                  ? 'bg-[#E6F6EE] border-[#B3E2CA] text-[#143326]'
+                  : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:text-[#14213D]'
+              }`}
+              title={language === 'es' ? 'Filtrar por secuencia, casilla o intención' : 'Filter by sequence, mailbox, or sentiment'}
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>
+                {activeSecondaryFilterCount > 0
+                  ? `${language === 'es' ? 'Filtros' : 'Filters'} (${activeSecondaryFilterCount})`
+                  : language === 'es'
+                    ? 'Filtros'
+                    : 'Filters'}
+              </span>
+            </button>
           </div>
 
           {/* Segmented Tabs */}
           <div className="grid grid-cols-4 gap-1 bg-[#ECF2EF] p-1 rounded-lg">
             {(
               [
-                { id: 'human', label: t('unibox.filterHuman') },
-                { id: 'awaiting_reply', label: t('unibox.filterAwaitingReply') },
-                { id: 'auto_bounce', label: t('unibox.filterAutoBounce') },
-                { id: 'all', label: t('unibox.filterAll') },
+                { id: 'human', label: t('unibox.filterHuman'), title: t('unibox.filterHuman') },
+                { id: 'awaiting_reply', label: t('unibox.filterAwaitingReply'), title: t('unibox.filterAwaitingReply') },
+                {
+                  id: 'auto_bounce',
+                  label: language === 'es' ? 'Auto / Reb.' : 'Auto / Bnc.',
+                  title: t('unibox.filterAutoBounce'),
+                },
+                { id: 'all', label: t('unibox.filterAll'), title: t('unibox.filterAll') },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveFilter(tab.id)}
-                className={`px-1.5 py-1 rounded text-[11px] font-semibold transition cursor-pointer truncate ${
+                title={tab.title}
+                className={`px-1 py-1 rounded text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
                   activeFilter === tab.id
                     ? 'bg-[#14213D] text-white'
                     : 'text-[#475D54] hover:text-[#14213D]'
@@ -733,50 +767,69 @@ function UniboxViewContent({
             ))}
           </div>
 
-          {/* Compact Filters: Sequence, Mailbox & Sentiment */}
-          <div className="grid grid-cols-2 gap-1.5">
-            <select
-              value={campaignFilter}
-              onChange={(e) => setCampaignFilter(e.target.value)}
-              aria-label={language === 'es' ? 'Secuencia' : 'Sequence'}
-              className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-md px-2 py-1 text-[11px] text-[#14213D] focus:outline-none cursor-pointer truncate"
-            >
-              <option value="all">{language === 'es' ? 'Todas secuencias' : 'All sequences'}</option>
-              {campaigns.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+          {/* Collapsible Filters: Sequence, Mailbox & Sentiment */}
+          {showFilters && (
+            <div className="space-y-1.5 pt-1 border-t border-[#D6E2DC]">
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  value={campaignFilter}
+                  onChange={(e) => setCampaignFilter(e.target.value)}
+                  aria-label={language === 'es' ? 'Secuencia' : 'Sequence'}
+                  className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-md px-2 py-1 text-[11px] text-[#14213D] focus:outline-none cursor-pointer truncate"
+                >
+                  <option value="all">{language === 'es' ? 'Todas secuencias' : 'All sequences'}</option>
+                  {campaigns.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
 
-            <select
-              value={accountFilter}
-              onChange={(e) => setAccountFilter(e.target.value)}
-              aria-label={language === 'es' ? 'Casilla' : 'Mailbox'}
-              className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-md px-2 py-1 text-[11px] text-[#14213D] focus:outline-none cursor-pointer truncate"
-            >
-              <option value="all">{t('unibox.allMailboxes')}</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.email}
-                </option>
-              ))}
-            </select>
-          </div>
+                <select
+                  value={accountFilter}
+                  onChange={(e) => setAccountFilter(e.target.value)}
+                  aria-label={language === 'es' ? 'Casilla' : 'Mailbox'}
+                  className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-md px-2 py-1 text-[11px] text-[#14213D] focus:outline-none cursor-pointer truncate"
+                >
+                  <option value="all">{t('unibox.allMailboxes')}</option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.email}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <select
-            value={sentimentFilter}
-            onChange={(e) => setSentimentFilter(e.target.value as 'all' | AiSentimentTag)}
-            aria-label={language === 'es' ? 'Sentimiento' : 'Sentiment'}
-            className="w-full bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-md px-2 py-1 text-[11px] text-[#14213D] focus:outline-none cursor-pointer"
-          >
-            <option value="all">{language === 'es' ? 'Todas las clasificaciones' : 'All classifications'}</option>
-            <option value="interested">{t('unibox.filterInterested')}</option>
-            <option value="meeting-booked">{t('unibox.filterMeeting')}</option>
-            <option value="not-interested">{t('unibox.filterNotInterested')}</option>
-            <option value="out-of-office">{t('unibox.filterOoo')}</option>
-            <option value="wrong-person">{t('unibox.filterWrongPerson')}</option>
-          </select>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={sentimentFilter}
+                  onChange={(e) => setSentimentFilter(e.target.value as 'all' | AiSentimentTag)}
+                  aria-label={language === 'es' ? 'Sentimiento' : 'Sentiment'}
+                  className="flex-1 min-w-0 bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-md px-2 py-1 text-[11px] text-[#14213D] focus:outline-none cursor-pointer"
+                >
+                  <option value="all">{language === 'es' ? 'Todas las clasificaciones' : 'All classifications'}</option>
+                  <option value="interested">{t('unibox.filterInterested')}</option>
+                  <option value="meeting-booked">{t('unibox.filterMeeting')}</option>
+                  <option value="not-interested">{t('unibox.filterNotInterested')}</option>
+                  <option value="out-of-office">{t('unibox.filterOoo')}</option>
+                  <option value="wrong-person">{t('unibox.filterWrongPerson')}</option>
+                </select>
+                {activeSecondaryFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCampaignFilter('all');
+                      setAccountFilter('all');
+                      setSentimentFilter('all');
+                    }}
+                    className="text-[11px] font-semibold text-[#475D54] hover:text-[#14213D] px-1.5 py-1 cursor-pointer shrink-0"
+                  >
+                    {language === 'es' ? 'Limpiar' : 'Clear'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Thread Cards List */}

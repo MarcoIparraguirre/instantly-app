@@ -172,15 +172,15 @@ function AnalyticsViewContent({
   const bounceRate = stats.sent > 0 ? ((stats.bounced / stats.sent) * 100).toFixed(1) : '0.0';
 
   return (
-    <div className="flex-1 min-h-0 p-8 space-y-6 overflow-y-auto bg-[#F5F8F6] text-[#14213D]">
+    <div className="flex-1 min-h-0 p-6 space-y-5 overflow-y-auto bg-[#F5F8F6] text-[#14213D]">
       {/* Header */}
-      <div className="border-b border-[#D6E2DC] pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+      <div className="border-b border-[#D6E2DC] pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-base font-bold text-[#14213D] flex items-center gap-2.5">
-            <BarChart3 className="w-5 h-5 text-[#14213D]" />
-            <span>{t('analytics.title')}</span>
+            <BarChart3 className="w-5 h-5 text-[#14213D] shrink-0" />
+            <span className="truncate">{t('analytics.title')}</span>
           </h1>
-          <p className="text-xs text-[#475D54] mt-0.5">
+          <p className="text-xs text-[#475D54] mt-0.5 truncate">
             {t('analytics.subtitle')}{' '}
             {campaign
               ? `"${campaign.name}"`
@@ -191,13 +191,13 @@ function AnalyticsViewContent({
           </p>
         </div>
 
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5 shrink-0">
           {campaigns.length > 0 && onSelectCampaign && (
             <select
               aria-label={language === 'es' ? 'Filtrar por campaña' : 'Filter by campaign'}
               value={campaign?.id || ''}
               onChange={(e) => onSelectCampaign(e.target.value || null)}
-              className="bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] font-semibold focus:outline-none cursor-pointer"
+              className="bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] font-semibold focus:outline-none cursor-pointer max-w-[200px] truncate"
             >
               <option value="">
                 {language === 'es' ? 'Todas las campañas' : 'All campaigns'}
@@ -213,21 +213,30 @@ function AnalyticsViewContent({
             type="button"
             onClick={handleSyncImapAnalytics}
             disabled={isSyncing}
-            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-lg transition cursor-pointer shadow-sm"
+            title={
+              isReadOnly
+                ? language === 'es'
+                  ? 'Actualizar métricas de la vista'
+                  : 'Refresh analytics metrics'
+                : language === 'es'
+                  ? 'Sincronizar respuestas y rebotes (IMAP)'
+                  : 'Sync replies and bounces (IMAP)'
+            }
+            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition cursor-pointer shadow-sm whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
             <span>
               {isSyncing
                 ? language === 'es'
-                  ? 'Sincronizando con Gmail...'
-                  : 'Syncing with Gmail...'
+                  ? 'Sincronizando...'
+                  : 'Syncing...'
                 : isReadOnly
-                ? language === 'es'
-                  ? 'Actualizar Métricas'
-                  : 'Refresh Metrics'
-                : language === 'es'
-                ? 'Sincronizar Respuestas y Rebotes (IMAP)'
-                : 'Sync Replies & Bounces (IMAP)'}
+                  ? language === 'es'
+                    ? 'Actualizar Métricas'
+                    : 'Refresh Metrics'
+                  : language === 'es'
+                    ? 'Sincronizar IMAP'
+                    : 'Sync IMAP'}
             </span>
           </button>
         </div>
