@@ -98,6 +98,16 @@ function mapRowToWorkspace(row: Record<string, unknown>): Workspace {
     maxAccounts: Number(row.max_accounts ?? row.maxAccounts ?? defaults.maxAccounts),
     maxLeads: Number(row.max_leads ?? row.maxLeads ?? defaults.maxLeads),
     billingProvider: String(row.billing_provider ?? row.billingProvider ?? 'sandbox'),
+    billingCycle:
+      (row.billing_cycle ?? row.billingCycle) === 'annual'
+        ? 'annual'
+        : (row.billing_cycle ?? row.billingCycle) === 'monthly'
+          ? 'monthly'
+          : undefined,
+    currentPeriodEnd:
+      typeof (row.current_period_end ?? row.currentPeriodEnd) === 'string'
+        ? String(row.current_period_end ?? row.currentPeriodEnd)
+        : undefined,
   };
 }
 
@@ -164,6 +174,20 @@ function checkWorkspaceWriteStatus(ws: Workspace): QuotaCheckResult | null {
         subscriptionStatus: status,
         error:
           'Tu prueba gratuita de 7 días finalizó. Activa un plan en Facturación para continuar agregando casillas o leads.',
+      };
+    }
+  }
+
+  if (status === 'active' && ws.currentPeriodEnd) {
+    const periodEndMs = Date.parse(ws.currentPeriodEnd);
+    if (Number.isFinite(periodEndMs) && periodEndMs < Date.now()) {
+      return {
+        allowed: false,
+        status: 402,
+        code: 'SUBSCRIPTION_INACTIVE',
+        subscriptionStatus: 'past_due',
+        error:
+          'Tu período de suscripción venció. Renueva tu plan en Facturación para continuar agregando recursos.',
       };
     }
   }

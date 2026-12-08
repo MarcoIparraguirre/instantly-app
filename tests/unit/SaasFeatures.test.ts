@@ -134,6 +134,7 @@ import { SupabaseCampaignRepository } from '@/core/storage/supabase/SupabaseCamp
 import { GET as getWorkspaces, POST as postWorkspace, PUT as putWorkspace } from '@/app/api/workspaces/route';
 import { GET as getBillingCheckout, POST as postBillingCheckout } from '@/app/api/billing/checkout/route';
 import { POST as postBillingWebhook } from '@/app/api/billing/webhook/route';
+import { POST as postBillingVerify } from '@/app/api/billing/verify/route';
 import { GET as getCronDispatch, POST as postCronDispatch } from '@/app/api/cron/dispatch/route';
 import { GET as getCronWarmup, POST as postCronWarmup } from '@/app/api/cron/warmup/route';
 import { GET as getAccountsOAuth, POST as postAccountsOAuth } from '@/app/api/accounts/oauth/route';
@@ -164,11 +165,17 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
     (globalThis as unknown as { __misenderWorkspacesStore?: unknown }).__misenderWorkspacesStore = undefined;
     (globalThis as unknown as { __misenderTeamStore?: unknown }).__misenderTeamStore = undefined;
     (globalThis as unknown as { __sendipidesUsdArsRateCache?: unknown }).__sendipidesUsdArsRateCache = undefined;
+    (globalThis as unknown as { __sendipidesProcessedBillingEvents?: unknown }).__sendipidesProcessedBillingEvents = undefined;
+    (globalThis as unknown as { __sendipidesPaymentGatewaysStore?: unknown }).__sendipidesPaymentGatewaysStore = undefined;
+    (globalThis as unknown as { __sendipidesGatewayConfigCache?: unknown }).__sendipidesGatewayConfigCache = undefined;
 
     delete process.env.STRIPE_SECRET_KEY;
     delete process.env.STRIPE_WEBHOOK_SECRET;
     delete process.env.BILLING_WEBHOOK_SECRET;
     delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    delete process.env.MERCADOPAGO_WEBHOOK_SECRET;
+    delete process.env.MERCADOPAGO_ENABLE_RECURRING;
+    delete process.env.MERCADOPAGO_USE_SANDBOX_URL;
     delete process.env.MP_USD_TO_ARS_RATE;
     delete process.env.LEMONSQUEEZY_API_KEY;
     delete process.env.LEMONSQUEEZY_STORE_ID;
@@ -176,6 +183,9 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
     delete process.env.LEMONSQUEEZY_VARIANT_STARTER;
     delete process.env.LEMONSQUEEZY_VARIANT_GROWTH;
     delete process.env.LEMONSQUEEZY_VARIANT_AGENCY;
+    delete process.env.LEMONSQUEEZY_VARIANT_STARTER_ANNUAL;
+    delete process.env.LEMONSQUEEZY_VARIANT_GROWTH_ANNUAL;
+    delete process.env.LEMONSQUEEZY_VARIANT_AGENCY_ANNUAL;
     delete process.env.LEMONSQUEEZY_WEBHOOK_SECRET;
     delete process.env.GOOGLE_CLIENT_ID;
     delete process.env.MICROSOFT_CLIENT_ID;
@@ -453,7 +463,10 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
 
       const req = new NextRequest('http://localhost:3000/api/workspaces', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-role': 'super_admin',
+        },
         body: JSON.stringify({
           id: 'ws-upgrade-1',
           name: 'Growth Org',
@@ -507,6 +520,20 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(forbiddenRes.status).toBe(403);
       expect(forbiddenData.code).toBe('FORBIDDEN_BILLING_MUTATION');
 
+      // Missing x-user-role (unauthenticated caller) must also fail closed with 403
+      const unauthBillingReq = new NextRequest('http://localhost:3000/api/workspaces', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'ws-sec-1',
+          plan: 'agency',
+          subscriptionStatus: 'active',
+        }),
+      });
+      const unauthBillingRes = await putWorkspace(unauthBillingReq);
+      expect(unauthBillingRes.status).toBe(403);
+      expect((await unauthBillingRes.json()).code).toBe('FORBIDDEN_BILLING_MUTATION');
+
       const renameReq = new NextRequest('http://localhost:3000/api/workspaces', {
         method: 'PUT',
         headers: {
@@ -527,87 +554,67 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
     });
   });
 
-  describe('/api/billing/checkout plan upgrade calculation', () => {
-    it('calculates monthly and annual (-15%) upgrade pricing and updates workspace entitlements', async () => {
+  describe('/api/billing/checkout hardened payment-only enforcement', () => {
+    it('blocks unconfigured providers with 503 for ALL roles and never mutates workspace state', async () => {
       mockState.workspaces = [
         {
-          id: 'ws-primary',
-          name: 'Espacio Principal',
-          client_name: 'Vectra Systems',
+          id: 'ws-no-free-plan',
+          name: 'Trial Org',
+          client_name: 'Trial',
           plan: 'starter',
           subscription_status: 'trialing',
-          max_accounts: 3,
-          max_leads: 1000,
-          credits: 1000,
+          max_accounts: 2,
+          max_leads: 150,
+          credits: 100,
         },
       ];
 
-      const annualAgencyReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId: 'ws-primary',
-          planId: 'agency',
-          billingCycle: 'annual',
-          provider: 'mercadopago',
-        }),
-      });
+      for (const roleHeader of ['', 'admin', 'super_admin']) {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (roleHeader) headers['x-user-role'] = roleHeader;
 
-      const res = await postBillingCheckout(annualAgencyReq);
-      const data = await res.json();
+        const res = await postBillingCheckout(
+          new NextRequest('http://localhost:3000/api/billing/checkout', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              workspaceId: 'ws-no-free-plan',
+              planId: 'agency',
+              billingCycle: 'monthly',
+              provider: 'mercadopago',
+            }),
+          })
+        );
+        const data = await res.json();
+        expect(res.status).toBe(503);
+        expect(data.code).toBe('BILLING_PROVIDER_UNCONFIGURED');
+      }
 
-      expect(res.status).toBe(200);
-      expect(data.success).toBe(true);
-      expect(data.mode).toBe('sandbox');
-      const expectedFallbackRate = applyExchangeSpread(DEFAULT_BASE_USD_TO_ARS);
-      // $149 * 0.85 = $126.65/mo => $1,519.80/year; fallback rate = DEFAULT_BASE_USD_TO_ARS + 5%
-      expect(data.pricing).toEqual({
-        planId: 'agency',
-        billingCycle: 'annual',
-        monthlyEquivalent: 126.65,
-        totalUsd: 1519.8,
-        totalArs: Math.round(1519.8 * expectedFallbackRate),
-        usdToArsRate: expectedFallbackRate,
-        rateSource: 'fallback',
-        discountPercent: 15,
-        currency: 'USD',
-      });
-      expect(data.workspace.plan).toBe('agency');
-      expect(data.workspace.subscriptionStatus).toBe('active');
-      expect(data.workspace.maxAccounts).toBe(999);
-      expect(data.workspace.maxLeads).toBe(50000);
-      expect(data.workspace.credits).toBe(15000);
-      expect(data.workspace.billingProvider).toBe('mercadopago');
+      // Workspace must still be trialing on starter
+      expect(mockState.workspaces[0].plan).toBe('starter');
+      expect(mockState.workspaces[0].subscription_status).toBe('trialing');
+    });
 
-      const monthlyGrowthReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId: 'ws-primary',
-          planId: 'growth',
-          billingCycle: 'monthly',
-          provider: 'stripe',
-        }),
-      });
-
-      const growthRes = await postBillingCheckout(monthlyGrowthReq);
-      const growthData = await growthRes.json();
-      expect(growthRes.status).toBe(200);
-      expect(growthData.pricing).toEqual({
-        planId: 'growth',
-        billingCycle: 'monthly',
-        monthlyEquivalent: 79,
-        totalUsd: 79,
-        totalArs: Math.round(79 * expectedFallbackRate),
-        usdToArsRate: expectedFallbackRate,
-        rateSource: 'fallback',
-        discountPercent: 0,
-        currency: 'USD',
-      });
-      expect(growthData.workspace.maxAccounts).toBe(SAAS_PLANS.growth.maxAccounts);
-      expect(growthData.workspace.maxLeads).toBe(SAAS_PLANS.growth.maxLeads);
-      expect(SAAS_PLANS.growth.maxAccounts).toBe(15);
-      expect(SAAS_PLANS.growth.maxLeads).toBe(15000);
+    it('enforces billing RBAC (blocks campaign_manager and viewer with 403)', async () => {
+      for (const role of ['campaign_manager', 'viewer']) {
+        const res = await postBillingCheckout(
+          new NextRequest('http://localhost:3000/api/billing/checkout', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-user-role': role,
+            },
+            body: JSON.stringify({
+              workspaceId: 'ws-primary',
+              planId: 'growth',
+              billingCycle: 'monthly',
+              provider: 'mercadopago',
+            }),
+          })
+        );
+        expect(res.status).toBe(403);
+        expect((await res.json()).code).toBe('FORBIDDEN_BILLING_ROLE');
+      }
     });
 
     it('GET returns usdToArsRate (+5% spread), webhookUrl, and gateway flags without exposing upstream provider', async () => {
@@ -621,18 +628,26 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
         usdToArsRate: expectedFallbackRate,
         rateSource: 'fallback',
         mercadopagoConfigured: false,
+        mercadopagoMode: 'test',
+        mercadopagoRecurringEnabled: false,
+        mercadopagoWebhookConfigured: false,
         lemonsqueezyConfigured: false,
+        lemonsqueezyMode: 'test',
         stripeConfigured: false,
+        stripeMode: 'test',
         webhookUrl: 'http://localhost:3000/api/billing/webhook',
       });
 
       process.env.MP_USD_TO_ARS_RATE = '1340';
       process.env.MERCADOPAGO_ACCESS_TOKEN = 'APP_USR-test-token';
+      process.env.MERCADOPAGO_WEBHOOK_SECRET = 'mp-secret';
+      process.env.MERCADOPAGO_ENABLE_RECURRING = 'true';
       process.env.LEMONSQUEEZY_API_KEY = 'ls-api-key';
       process.env.LEMONSQUEEZY_STORE_ID = 'store-42';
+      process.env.LEMONSQUEEZY_VARIANT_STARTER = 'var-starter';
       process.env.STRIPE_SECRET_KEY = 'sk_test_51abc';
 
-      const configuredReq = new NextRequest('https://app.misender.io/api/billing/checkout');
+      const configuredReq = new NextRequest('https://app.sendipides.com/api/billing/checkout');
       const configuredRes = await getBillingCheckout(configuredReq);
       const configuredData = await configuredRes.json();
 
@@ -641,9 +656,14 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
         usdToArsRate: applyExchangeSpread(1340),
         rateSource: 'configured',
         mercadopagoConfigured: true,
+        mercadopagoMode: 'test',
+        mercadopagoRecurringEnabled: true,
+        mercadopagoWebhookConfigured: true,
         lemonsqueezyConfigured: true,
+        lemonsqueezyMode: 'test',
         stripeConfigured: true,
-        webhookUrl: 'https://app.misender.io/api/billing/webhook',
+        stripeMode: 'test',
+        webhookUrl: 'https://app.sendipides.com/api/billing/webhook',
       });
     });
 
@@ -685,7 +705,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       });
     });
 
-    it('POST handles provider mercadopago (Checkout Pro & recurring preapproval) with totalArs = Math.round(totalUsd * usdToArsRate)', async () => {
+    it('POST handles provider mercadopago (Checkout Pro localhost vs HTTPS & recurring preapproval) without premature plan activation', async () => {
       process.env.MP_USD_TO_ARS_RATE = '1275.5';
       const expectedConfiguredRate = applyExchangeSpread(1275.5);
       mockState.workspaces = [
@@ -697,42 +717,27 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
           subscription_status: 'trialing',
           max_accounts: 3,
           max_leads: 1000,
-          credits: 1000,
+          credits: 100,
         },
       ];
 
-      // 1. Sandbox fallback still calculates exact totalArs
-      const sandboxReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId: 'ws-primary',
-          planId: 'starter',
-          billingCycle: 'monthly',
-          provider: 'mercadopago',
-        }),
-      });
-      const sandboxRes = await postBillingCheckout(sandboxReq);
-      const sandboxData = await sandboxRes.json();
-
-      expect(sandboxRes.status).toBe(200);
-      expect(sandboxData.mode).toBe('sandbox');
-      expect(sandboxData.pricing.usdToArsRate).toBe(expectedConfiguredRate);
-      expect(sandboxData.pricing.rateSource).toBe('configured');
-      expect(sandboxData.pricing.totalArs).toBe(
-        Math.round(sandboxData.pricing.totalUsd * expectedConfiguredRate)
-      );
-      expect(sandboxData.workspace.billingProvider).toBe('mercadopago');
-
-      // 2. Live MercadoPago Checkout Pro preference & recurring preapproval
       process.env.MERCADOPAGO_ACCESS_TOKEN = 'APP_USR-live-mp';
       const fetchSpy = vi
         .spyOn(globalThis, 'fetch')
         .mockResolvedValueOnce(
           new Response(
             JSON.stringify({
-              id: 'pref-123',
-              init_point: 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=pref-123',
+              id: 'pref-local-123',
+              init_point: 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=pref-local-123',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              id: 'pref-https-123',
+              init_point: 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=pref-https-123',
             }),
             { status: 200, headers: { 'Content-Type': 'application/json' } }
           )
@@ -747,7 +752,8 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
           )
         );
 
-      const mpPrefReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
+      // 1. Localhost Checkout Pro omits auto_return & localhost notification_url
+      const localMpReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -758,23 +764,42 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
           recurring: false,
         }),
       });
-      const mpPrefRes = await postBillingCheckout(mpPrefReq);
-      const mpPrefData = await mpPrefRes.json();
+      const localMpRes = await postBillingCheckout(localMpReq);
+      const localMpData = await localMpRes.json();
 
-      expect(mpPrefRes.status).toBe(200);
-      expect(mpPrefData.success).toBe(true);
-      expect(mpPrefData.mode).toBe('mercadopago');
-      expect(mpPrefData.recurring).toBe(false);
-      expect(mpPrefData.preferenceId).toBe('pref-123');
-      expect(mpPrefData.pricing.totalArs).toBe(Math.round(79 * expectedConfiguredRate));
+      expect(localMpRes.status).toBe(200);
+      expect(localMpData.success).toBe(true);
+      expect(localMpData.mode).toBe('mercadopago');
+      expect(localMpData.preferenceId).toBe('pref-local-123');
+      expect(localMpData.pricing.totalArs).toBe(Math.round(79 * expectedConfiguredRate));
 
-      const prefCallBody = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
-      expect(fetchSpy.mock.calls[0][0]).toBe('https://api.mercadopago.com/checkout/preferences');
-      expect(prefCallBody.items[0].currency_id).toBe('ARS');
-      expect(prefCallBody.items[0].unit_price).toBe(Math.round(79 * expectedConfiguredRate));
-      expect(prefCallBody.external_reference).toBe('ws-primary:growth:monthly');
+      const localPrefBody = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
+      expect(localPrefBody.auto_return).toBeUndefined();
+      expect(localPrefBody.notification_url).toBeUndefined();
+      expect(localPrefBody.external_reference).toBe('ws-primary:growth:monthly');
 
-      const mpRecReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
+      // 2. Public HTTPS Checkout Pro sets auto_return and notification_url
+      const httpsMpReq = new NextRequest('https://app.sendipides.com/api/billing/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-primary',
+          planId: 'growth',
+          billingCycle: 'monthly',
+          provider: 'mercadopago',
+          recurring: false,
+        }),
+      });
+      const httpsMpRes = await postBillingCheckout(httpsMpReq);
+      expect(httpsMpRes.status).toBe(200);
+      const httpsPrefBody = JSON.parse(String(fetchSpy.mock.calls[1][1]?.body));
+      expect(httpsPrefBody.auto_return).toBe('approved');
+      expect(httpsPrefBody.notification_url).toBe(
+        'https://app.sendipides.com/api/billing/webhook?provider=mercadopago'
+      );
+
+      // 3. Recurring Preapproval passes payer_email and frequency 12 for annual
+      const mpRecReq = new NextRequest('https://app.sendipides.com/api/billing/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -783,6 +808,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
           billingCycle: 'annual',
           provider: 'mercadopago',
           recurring: true,
+          payerEmail: 'buyer@agency.io',
         }),
       });
       const mpRecRes = await postBillingCheckout(mpRecReq);
@@ -794,54 +820,119 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(mpRecData.preapprovalId).toBe('pre-456');
       expect(mpRecData.pricing.totalArs).toBe(Math.round(1519.8 * expectedConfiguredRate));
 
-      const recCallBody = JSON.parse(String(fetchSpy.mock.calls[1][1]?.body));
-      expect(fetchSpy.mock.calls[1][0]).toBe('https://api.mercadopago.com/preapproval');
+      const recCallBody = JSON.parse(String(fetchSpy.mock.calls[2][1]?.body));
+      expect(fetchSpy.mock.calls[2][0]).toBe('https://api.mercadopago.com/preapproval');
+      expect(recCallBody.payer_email).toBe('buyer@agency.io');
       expect(recCallBody.auto_recurring.frequency).toBe(12);
       expect(recCallBody.auto_recurring.transaction_amount).toBe(
         Math.round(1519.8 * expectedConfiguredRate)
       );
       expect(recCallBody.auto_recurring.currency_id).toBe('ARS');
+
+      // Workspace MUST still remain in trialing starter until payment is confirmed!
+      expect(mockState.workspaces[0].plan).toBe('starter');
+      expect(mockState.workspaces[0].subscription_status).toBe('trialing');
     });
 
-    it('POST handles provider lemonsqueezy in both sandbox fallback and live checkout API mode', async () => {
-      mockState.workspaces = [
-        {
-          id: 'ws-primary',
-          name: 'Espacio Principal',
-          client_name: 'Vectra Systems',
-          plan: 'starter',
-          subscription_status: 'trialing',
-          max_accounts: 3,
-          max_leads: 1000,
-          credits: 1000,
-        },
-      ];
+    it('POST sends subscription_data[metadata] on Stripe checkout and rejects duplicate active plans', async () => {
+      process.env.STRIPE_SECRET_KEY = 'sk_test_stripe';
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 'cs_test_123',
+            url: 'https://checkout.stripe.com/c/pay/cs_test_123',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
 
-      // 1. Sandbox fallback when Lemon Squeezy credentials are missing
-      const lsSandboxReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
+      const stripeReq = new NextRequest('https://app.sendipides.com/api/billing/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          workspaceId: 'ws-primary',
+          workspaceId: 'ws-stripe-1',
           planId: 'growth',
-          billingCycle: 'monthly',
-          provider: 'lemonsqueezy',
+          billingCycle: 'annual',
+          provider: 'stripe',
         }),
       });
-      const lsSandboxRes = await postBillingCheckout(lsSandboxReq);
-      const lsSandboxData = await lsSandboxRes.json();
+      const res = await postBillingCheckout(stripeReq);
+      const data = await res.json();
 
-      expect(lsSandboxRes.status).toBe(200);
-      expect(lsSandboxData.success).toBe(true);
-      expect(lsSandboxData.mode).toBe('sandbox');
-      expect(lsSandboxData.workspace.plan).toBe('growth');
-      expect(lsSandboxData.workspace.billingProvider).toBe('lemonsqueezy');
+      expect(res.status).toBe(200);
+      expect(data.mode).toBe('stripe');
+      expect(data.url).toBe('https://checkout.stripe.com/c/pay/cs_test_123');
+      const formBody = new URLSearchParams(String(fetchSpy.mock.calls[0][1]?.body));
+      expect(formBody.get('metadata[workspaceId]')).toBe('ws-stripe-1');
+      expect(formBody.get('subscription_data[metadata][workspaceId]')).toBe('ws-stripe-1');
+      expect(formBody.get('subscription_data[metadata][planId]')).toBe('growth');
+      expect(formBody.get('subscription_data[metadata][billingCycle]')).toBe('annual');
 
-      // 2. Live Lemon Squeezy JSON:API checkout when credentials & variant are set
+      // Active paid Stripe workspace blocks duplicate or parallel plan purchases with 409
+      mockState.workspaces = [
+        {
+          id: 'ws-stripe-active',
+          name: 'Active Stripe',
+          client_name: 'Client',
+          plan: 'growth',
+          subscription_status: 'active',
+          billing_provider: 'stripe',
+          billing_subscription_id: 'sub_active_1',
+        },
+      ];
+      const samePlanRes = await postBillingCheckout(
+        new NextRequest('https://app.sendipides.com/api/billing/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: 'ws-stripe-active',
+            planId: 'growth',
+            billingCycle: 'monthly',
+            provider: 'stripe',
+          }),
+        })
+      );
+      expect(samePlanRes.status).toBe(409);
+      expect((await samePlanRes.json()).code).toBe('ALREADY_ON_PLAN');
+
+      const otherPlanRes = await postBillingCheckout(
+        new NextRequest('https://app.sendipides.com/api/billing/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: 'ws-stripe-active',
+            planId: 'agency',
+            billingCycle: 'monthly',
+            provider: 'stripe',
+          }),
+        })
+      );
+      expect(otherPlanRes.status).toBe(409);
+      expect((await otherPlanRes.json()).code).toBe('ACTIVE_SUBSCRIPTION_EXISTS');
+    });
+
+    it('POST handles provider lemonsqueezy with monthly & annual variants and rejects missing annual variant with 503', async () => {
       process.env.LEMONSQUEEZY_API_KEY = 'ls-secret-key';
       process.env.LEMONSQUEEZY_STORE_ID = '998877';
-      process.env.LEMONSQUEEZY_VARIANT_GROWTH = 'var-growth-1';
+      process.env.LEMONSQUEEZY_VARIANT_GROWTH = 'var-growth-monthly';
 
+      // Missing annual variant must fail closed with 503 (never silently bill monthly)
+      const missingAnnualRes = await postBillingCheckout(
+        new NextRequest('http://localhost:3000/api/billing/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: 'ws-primary',
+            planId: 'growth',
+            billingCycle: 'annual',
+            provider: 'lemonsqueezy',
+          }),
+        })
+      );
+      expect(missingAnnualRes.status).toBe(503);
+      expect((await missingAnnualRes.json()).code).toBe('BILLING_VARIANT_UNCONFIGURED');
+
+      process.env.LEMONSQUEEZY_VARIANT_GROWTH_ANNUAL = 'var-growth-annual';
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -854,17 +945,18 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
         )
       );
 
-      const lsLiveReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId: 'ws-primary',
-          planId: 'growth',
-          billingCycle: 'monthly',
-          provider: 'lemonsqueezy',
-        }),
-      });
-      const lsLiveRes = await postBillingCheckout(lsLiveReq);
+      const lsLiveRes = await postBillingCheckout(
+        new NextRequest('http://localhost:3000/api/billing/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: 'ws-primary',
+            planId: 'growth',
+            billingCycle: 'annual',
+            provider: 'lemonsqueezy',
+          }),
+        })
+      );
       const lsLiveData = await lsLiveRes.json();
 
       expect(lsLiveRes.status).toBe(200);
@@ -878,10 +970,10 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(lsPayload.data.attributes.checkout_data.custom).toEqual({
         workspace_id: 'ws-primary',
         plan_id: 'growth',
-        billing_cycle: 'monthly',
+        billing_cycle: 'annual',
       });
       expect(lsPayload.data.relationships.store.data.id).toBe('998877');
-      expect(lsPayload.data.relationships.variant.data.id).toBe('var-growth-1');
+      expect(lsPayload.data.relationships.variant.data.id).toBe('var-growth-annual');
     });
 
     it('rejects unknown planId with HTTP 400', async () => {
@@ -894,75 +986,10 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       const res = await postBillingCheckout(req);
       expect(res.status).toBe(400);
     });
-
-    it('blocks sandbox auto-activation in VERCEL_ENV=production for non-super_admin and allows super_admin', async () => {
-      mockState.workspaces = [
-        {
-          id: 'ws-prod-sec',
-          name: 'Prod WS',
-          client_name: 'Client',
-          plan: 'starter',
-          subscription_status: 'trialing',
-          max_accounts: 3,
-          max_leads: 1000,
-          credits: 1000,
-        },
-      ];
-
-      const prevVercelEnv = process.env.VERCEL_ENV;
-      const prevAllowSandbox = process.env.ALLOW_BILLING_SANDBOX;
-      process.env.VERCEL_ENV = 'production';
-      delete process.env.ALLOW_BILLING_SANDBOX;
-
-      try {
-        const adminReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-role': 'admin',
-          },
-          body: JSON.stringify({
-            workspaceId: 'ws-prod-sec',
-            planId: 'agency',
-            billingCycle: 'monthly',
-            provider: 'stripe',
-          }),
-        });
-        const adminRes = await postBillingCheckout(adminReq);
-        const adminData = await adminRes.json();
-        expect(adminRes.status).toBe(503);
-        expect(adminData.code).toBe('BILLING_PROVIDER_UNCONFIGURED');
-
-        const superReq = new NextRequest('http://localhost:3000/api/billing/checkout', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-role': 'super_admin',
-          },
-          body: JSON.stringify({
-            workspaceId: 'ws-prod-sec',
-            planId: 'agency',
-            billingCycle: 'monthly',
-            provider: 'stripe',
-          }),
-        });
-        const superRes = await postBillingCheckout(superReq);
-        const superData = await superRes.json();
-        expect(superRes.status).toBe(200);
-        expect(superData.mode).toBe('sandbox');
-        expect(superData.workspace.plan).toBe('agency');
-      } finally {
-        if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
-        else process.env.VERCEL_ENV = prevVercelEnv;
-
-        if (prevAllowSandbox === undefined) delete process.env.ALLOW_BILLING_SANDBOX;
-        else process.env.ALLOW_BILLING_SANDBOX = prevAllowSandbox;
-      }
-    });
   });
 
-  describe('/api/billing/webhook MercadoPago & Lemon Squeezy handlers', () => {
-    it('activates workspace on MercadoPago payment approved notification and ignores pending ones', async () => {
+  describe('/api/billing/webhook & /api/billing/verify security, verification & idempotency', () => {
+    it('rejects forged MercadoPago webhooks, validates x-signature + API fetch, verifies amount, and deduplicates', async () => {
       mockState.workspaces = [
         {
           id: 'ws-primary',
@@ -970,56 +997,281 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
           client_name: 'Vectra Systems',
           plan: 'starter',
           subscription_status: 'trialing',
-          max_accounts: 3,
-          max_leads: 1000,
-          credits: 1000,
+          max_accounts: 2,
+          max_leads: 150,
+          credits: 100,
         },
       ];
 
-      const pendingReq = new NextRequest('http://localhost:3000/api/billing/webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'payment',
-          external_reference: 'ws-primary:agency:monthly',
-          status: 'pending',
-        }),
-      });
-      const pendingRes = await postBillingWebhook(pendingReq);
-      const pendingData = await pendingRes.json();
+      // 1. Fails closed with 503 if MERCADOPAGO_ACCESS_TOKEN is missing
+      const noTokenRes = await postBillingWebhook(
+        new NextRequest('http://localhost:3000/api/billing/webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'payment',
+            external_reference: 'ws-primary:agency:monthly',
+            status: 'approved',
+            data: { id: 'mp-pay-999' },
+          }),
+        })
+      );
+      expect(noTokenRes.status).toBe(503);
 
-      expect(pendingRes.status).toBe(200);
-      expect(pendingData.received).toBe(true);
-      expect(pendingData.handled).toBe(false);
+      process.env.MERCADOPAGO_ACCESS_TOKEN = 'APP_USR-test-mp';
+      process.env.MERCADOPAGO_WEBHOOK_SECRET = 'mp-webhook-secret';
+      const { usdToArsRate } = await getUsdToArsRate();
+      const validAgencyArs = Math.round(SAAS_PLANS.agency.monthlyPriceUsd * usdToArsRate);
 
-      const approvedReq = new NextRequest('http://localhost:3000/api/billing/webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'payment',
-          external_reference: 'ws-primary:agency:monthly',
-          status: 'approved',
-          data: { id: 'mp-pay-999' },
-        }),
-      });
-      const approvedRes = await postBillingWebhook(approvedReq);
+      // 2. Rejects bad x-signature with 401
+      const badMpSigRes = await postBillingWebhook(
+        new NextRequest('http://localhost:3000/api/billing/webhook?data.id=mp-pay-999', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-signature': 'ts=1700000000,v1=deadbeef',
+            'x-request-id': 'req-1',
+          },
+          body: JSON.stringify({
+            type: 'payment',
+            data: { id: 'mp-pay-999' },
+          }),
+        })
+      );
+      expect(badMpSigRes.status).toBe(401);
+
+      const signMp = (id: string, reqId: string, ts: string) => {
+        const manifest = `id:${id.toLowerCase()};request-id:${reqId};ts:${ts};`;
+        const v1 = crypto
+          .createHmac('sha256', 'mp-webhook-secret')
+          .update(manifest)
+          .digest('hex');
+        return `ts=${ts},v1=${v1}`;
+      };
+
+      // 3. Even if body lies with status:'approved', server trusts MP API status:'pending'
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              id: 'mp-pay-pending',
+              external_reference: 'ws-primary:agency:monthly',
+              status: 'pending',
+              transaction_amount: validAgencyArs,
+              currency_id: 'ARS',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              id: 'mp-pay-underpaid',
+              external_reference: 'ws-primary:agency:monthly',
+              status: 'approved',
+              transaction_amount: 100,
+              currency_id: 'ARS',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              id: 'mp-pay-999',
+              external_reference: 'ws-primary:agency:monthly',
+              status: 'approved',
+              transaction_amount: validAgencyArs,
+              currency_id: 'ARS',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              id: 'mp-pay-999',
+              external_reference: 'ws-primary:agency:monthly',
+              status: 'approved',
+              transaction_amount: validAgencyArs,
+              currency_id: 'ARS',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        );
+
+      const spoofedBodyRes = await postBillingWebhook(
+        new NextRequest('http://localhost:3000/api/billing/webhook?data.id=mp-pay-pending', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-signature': signMp('mp-pay-pending', 'req-1', '1700000001'),
+            'x-request-id': 'req-1',
+          },
+          body: JSON.stringify({
+            type: 'payment',
+            external_reference: 'ws-primary:agency:monthly',
+            status: 'approved',
+            data: { id: 'mp-pay-pending' },
+          }),
+        })
+      );
+      const spoofedBodyData = await spoofedBodyRes.json();
+      expect(spoofedBodyRes.status).toBe(200);
+      expect(spoofedBodyData.handled).toBe(false);
+      expect(mockState.workspaces[0].subscription_status).toBe('trialing');
+
+      // 4. Rejects tampered underpaid transaction_amount
+      const underpaidRes = await postBillingWebhook(
+        new NextRequest('http://localhost:3000/api/billing/webhook?data.id=mp-pay-underpaid', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-signature': signMp('mp-pay-underpaid', 'req-2', '1700000002'),
+            'x-request-id': 'req-2',
+          },
+          body: JSON.stringify({
+            type: 'payment',
+            data: { id: 'mp-pay-underpaid' },
+          }),
+        })
+      );
+      expect(underpaidRes.status).toBe(400);
+      expect(mockState.workspaces[0].subscription_status).toBe('trialing');
+
+      // 5. Activates workspace when MP API confirms valid approved payment
+      const approvedRes = await postBillingWebhook(
+        new NextRequest('http://localhost:3000/api/billing/webhook?data.id=mp-pay-999', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-signature': signMp('mp-pay-999', 'req-3', '1700000003'),
+            'x-request-id': 'req-3',
+          },
+          body: JSON.stringify({
+            type: 'payment',
+            data: { id: 'mp-pay-999' },
+          }),
+        })
+      );
       const approvedData = await approvedRes.json();
 
       expect(approvedRes.status).toBe(200);
       expect(approvedData.received).toBe(true);
       expect(approvedData.handled).toBe(true);
-      expect(approvedData.eventType).toBe('payment');
       expect(approvedData.workspaceId).toBe('ws-primary');
       expect(approvedData.workspace.plan).toBe('agency');
       expect(approvedData.workspace.subscriptionStatus).toBe('active');
       expect(approvedData.workspace.billingProvider).toBe('mercadopago');
       expect(approvedData.workspace.billingSubscriptionId).toBe('mp-pay-999');
+      expect(approvedData.workspace.billingCycle).toBe('monthly');
+      expect(Date.parse(approvedData.workspace.currentPeriodEnd)).toBeGreaterThan(Date.now());
       expect(approvedData.workspace.maxAccounts).toBe(SAAS_PLANS.agency.maxAccounts);
       expect(approvedData.workspace.maxLeads).toBe(SAAS_PLANS.agency.maxLeads);
       expect(approvedData.workspace.credits).toBe(SAAS_PLANS.agency.credits);
+
+      // 6. Replayed webhook for same payment ID is deduplicated cleanly
+      const duplicateRes = await postBillingWebhook(
+        new NextRequest('http://localhost:3000/api/billing/webhook?data.id=mp-pay-999', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-signature': signMp('mp-pay-999', 'req-4', '1700000004'),
+            'x-request-id': 'req-4',
+          },
+          body: JSON.stringify({
+            type: 'payment',
+            data: { id: 'mp-pay-999' },
+          }),
+        })
+      );
+      const duplicateData = await duplicateRes.json();
+      expect(duplicateRes.status).toBe(200);
+      expect(duplicateData.duplicate).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
     });
 
-    it('activates workspace on Lemon Squeezy subscription_created webhook and verifies HMAC when secret is set', async () => {
+    it('POST /api/billing/verify verifies payment directly with MercadoPago and enforces workspace ownership', async () => {
+      process.env.MERCADOPAGO_ACCESS_TOKEN = 'APP_USR-test-mp';
+      const { usdToArsRate } = await getUsdToArsRate();
+      const validGrowthArs = Math.round(SAAS_PLANS.growth.monthlyPriceUsd * usdToArsRate);
+
+      mockState.workspaces = [
+        {
+          id: 'ws-verify-1',
+          name: 'Verify WS',
+          client_name: 'Client',
+          plan: 'starter',
+          subscription_status: 'trialing',
+          max_accounts: 2,
+          max_leads: 150,
+          credits: 100,
+        },
+      ];
+
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              id: 'pay-other-ws',
+              external_reference: 'ws-other:agency:monthly',
+              status: 'approved',
+              transaction_amount: validGrowthArs * 2,
+              currency_id: 'ARS',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              id: 'pay-verify-ok',
+              external_reference: 'ws-verify-1:growth:monthly',
+              status: 'approved',
+              transaction_amount: validGrowthArs,
+              currency_id: 'ARS',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        );
+
+      // Mismatched external_reference workspace must be rejected with 403
+      const mismatchRes = await postBillingVerify(
+        new NextRequest('http://localhost:3000/api/billing/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            provider: 'mercadopago',
+            paymentId: 'pay-other-ws',
+            workspaceId: 'ws-verify-1',
+          }),
+        })
+      );
+      expect(mismatchRes.status).toBe(403);
+      expect((await mismatchRes.json()).code).toBe('FORBIDDEN_PAYMENT_WORKSPACE');
+
+      // Matching approved payment activates workspace
+      const okRes = await postBillingVerify(
+        new NextRequest('http://localhost:3000/api/billing/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            provider: 'mercadopago',
+            paymentId: 'pay-verify-ok',
+            workspaceId: 'ws-verify-1',
+          }),
+        })
+      );
+      const okData = await okRes.json();
+      expect(okRes.status).toBe(200);
+      expect(okData.verified).toBe(true);
+      expect(okData.handled).toBe(true);
+      expect(okData.workspace.plan).toBe('growth');
+      expect(okData.workspace.subscriptionStatus).toBe('active');
+    });
+
+    it('fails closed when Lemon Squeezy webhook secret is missing, verifies HMAC when set, and activates workspace', async () => {
       mockState.workspaces = [
         {
           id: 'ws-primary',
@@ -1039,6 +1291,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
           custom_data: {
             workspace_id: 'ws-primary',
             plan_id: 'growth',
+            billing_cycle: 'annual',
           },
         },
         data: {
@@ -1048,6 +1301,15 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
           },
         },
       });
+
+      const missingSecretRes = await postBillingWebhook(
+        new NextRequest('http://localhost:3000/api/billing/webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: lsBody,
+        })
+      );
+      expect(missingSecretRes.status).toBe(503);
 
       process.env.LEMONSQUEEZY_WEBHOOK_SECRET = 'ls-webhook-secret';
 
@@ -1087,12 +1349,13 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(validData.workspace.subscriptionStatus).toBe('active');
       expect(validData.workspace.billingProvider).toBe('lemonsqueezy');
       expect(validData.workspace.billingSubscriptionId).toBe('ls-sub-555');
+      expect(validData.workspace.billingCycle).toBe('annual');
       expect(validData.workspace.maxAccounts).toBe(SAAS_PLANS.growth.maxAccounts);
       expect(validData.workspace.maxLeads).toBe(SAAS_PLANS.growth.maxLeads);
       expect(validData.workspace.credits).toBe(SAAS_PLANS.growth.credits);
     });
 
-    it('refills monthly credits on subscription renewal webhooks and syncs agency sibling workspaces', async () => {
+    it('fails closed without Stripe secret, validates signature, refills credits on invoice.paid, and syncs agency siblings', async () => {
       mockState.workspaces = [
         {
           id: 'ws-ag-main',
@@ -1118,21 +1381,46 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
         },
       ];
 
-      const renewalReq = new NextRequest('http://localhost:3000/api/billing/webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'invoice.paid',
-          data: {
-            object: {
-              subscription: 'sub_renew_1',
+      const stripeBody = JSON.stringify({
+        id: 'evt_renew_1',
+        type: 'invoice.paid',
+        data: {
+          object: {
+            subscription: 'sub_renew_1',
+            subscription_details: {
               metadata: {
                 workspaceId: 'ws-ag-main',
                 planId: 'growth',
+                billingCycle: 'monthly',
               },
             },
           },
-        }),
+        },
+      });
+
+      const noSecretRes = await postBillingWebhook(
+        new NextRequest('http://localhost:3000/api/billing/webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: stripeBody,
+        })
+      );
+      expect(noSecretRes.status).toBe(503);
+
+      process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_stripe';
+      const ts = String(Math.floor(Date.now() / 1000));
+      const stripeSig = crypto
+        .createHmac('sha256', 'whsec_test_stripe')
+        .update(`${ts}.${stripeBody}`)
+        .digest('hex');
+
+      const renewalReq = new NextRequest('http://localhost:3000/api/billing/webhook', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'stripe-signature': `t=${ts},v1=${stripeSig}`,
+        },
+        body: stripeBody,
       });
 
       const renewalRes = await postBillingWebhook(renewalReq);

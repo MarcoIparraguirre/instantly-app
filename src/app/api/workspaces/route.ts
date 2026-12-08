@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '@/core/supabase/client';
 import { Workspace, SAAS_PLANS, TRIAL_QUOTA_CAPS, normalizePlan, SubscriptionStatus } from '@/types';
 import { checkWorkspaceCreationQuota } from '@/core/services/WorkspaceQuotaService';
+import { SESSION_COOKIE_NAME, verifySessionToken } from '@/core/security/session';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -82,6 +83,20 @@ function mapDbRowToWorkspace(row: Record<string, unknown>): Workspace {
       typeof (row.billing_subscription_id ?? row.billingSubscriptionId) === 'string'
         ? String(row.billing_subscription_id ?? row.billingSubscriptionId)
         : undefined,
+    billingCycle:
+      (row.billing_cycle ?? row.billingCycle) === 'annual'
+        ? 'annual'
+        : (row.billing_cycle ?? row.billingCycle) === 'monthly'
+          ? 'monthly'
+          : undefined,
+    currentPeriodEnd:
+      typeof (row.current_period_end ?? row.currentPeriodEnd) === 'string'
+        ? String(row.current_period_end ?? row.currentPeriodEnd)
+        : undefined,
+    billingCustomerId:
+      typeof (row.billing_customer_id ?? row.billingCustomerId) === 'string'
+        ? String(row.billing_customer_id ?? row.billingCustomerId)
+        : undefined,
     createdAt: typeof (row.created_at ?? row.createdAt) === 'string' ? String(row.created_at ?? row.createdAt) : undefined,
     updatedAt: typeof (row.updated_at ?? row.updatedAt) === 'string' ? String(row.updated_at ?? row.updatedAt) : undefined,
   };
@@ -109,18 +124,38 @@ function mapWorkspaceToDbRow(ws: Workspace): Record<string, unknown> {
   if (ws.agencyId !== undefined) {
     row.agency_id = ws.agencyId || null;
   }
+  if (ws.billingCycle) {
+    row.billing_cycle = ws.billingCycle;
+  }
+  if (ws.currentPeriodEnd) {
+    row.current_period_end = ws.currentPeriodEnd;
+  }
+  if (ws.billingCustomerId) {
+    row.billing_customer_id = ws.billingCustomerId;
+  }
   return row;
 }
 
 async function upsertWorkspaceToSupabase(ws: Workspace): Promise<{ error?: { message?: string } | null }> {
-  const dbRow = mapWorkspaceToDbRow(ws);
-  const { error } = await supabase.from('workspaces').upsert(dbRow, { onConflict: 'id' });
-  if (error && (error.message || '').toLowerCase().includes('agency_id')) {
+  let dbRow = mapWorkspaceToDbRow(ws);
+  let res = await supabase.from('workspaces').upsert(dbRow, { onConflict: 'id' });
+  const msg = (res.error?.message || '').toLowerCase();
+  if (
+    res.error &&
+    (msg.includes('agency_id') ||
+      msg.includes('billing_cycle') ||
+      msg.includes('current_period_end') ||
+      msg.includes('billing_customer_id'))
+  ) {
     const legacyRow = { ...dbRow };
-    delete legacyRow.agency_id;
-    return await supabase.from('workspaces').upsert(legacyRow, { onConflict: 'id' });
+    if (msg.includes('agency_id')) delete legacyRow.agency_id;
+    delete legacyRow.billing_cycle;
+    delete legacyRow.current_period_end;
+    delete legacyRow.billing_customer_id;
+    dbRow = legacyRow;
+    res = await supabase.from('workspaces').upsert(dbRow, { onConflict: 'id' });
   }
-  return { error };
+  return { error: res.error };
 }
 
 async function fetchWorkspacesFromDb(): Promise<{ rows: Workspace[]; error: { message?: string } | null }> {
@@ -281,9 +316,11 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: 'Workspace id is required' }, { status: 400 });
     }
 
+    const sessionCookie = req.cookies?.get?.(SESSION_COOKIE_NAME)?.value;
+    const session = verifySessionToken(sessionCookie);
     const callerRole = req.headers.get('x-user-role')?.trim() || '';
-    const isRestrictedCaller = Boolean(callerRole && callerRole !== 'super_admin');
-    if (isRestrictedCaller) {
+    const effectiveRole = session?.role || callerRole;
+    if (effectiveRole !== 'super_admin') {
       const privilegedFields = [
         'plan',
         'subscriptionStatus',
@@ -293,6 +330,9 @@ export async function PUT(req: NextRequest) {
         'credits',
         'billingProvider',
         'billingSubscriptionId',
+        'billingCycle',
+        'currentPeriodEnd',
+        'billingCustomerId',
         'ownerId',
         'ownerEmail',
       ] as const;
@@ -371,6 +411,9 @@ export async function PUT(req: NextRequest) {
       billingProvider: body.billingProvider !== undefined ? body.billingProvider : base.billingProvider,
       billingSubscriptionId:
         body.billingSubscriptionId !== undefined ? body.billingSubscriptionId : base.billingSubscriptionId,
+      billingCycle: body.billingCycle !== undefined ? body.billingCycle : base.billingCycle,
+      currentPeriodEnd: body.currentPeriodEnd !== undefined ? body.currentPeriodEnd : base.currentPeriodEnd,
+      billingCustomerId: body.billingCustomerId !== undefined ? body.billingCustomerId : base.billingCustomerId,
       updatedAt: new Date().toISOString(),
     };
 
