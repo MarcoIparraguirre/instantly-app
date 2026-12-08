@@ -135,9 +135,12 @@ function HomeContent() {
     const timer = setTimeout(() => {
       try {
         const params = new URLSearchParams(window.location.search);
-        if (params.get('billing') === 'success') {
+        const billingStatus = params.get('billing');
+        if (billingStatus === 'success' || billingStatus === 'pending' || billingStatus === 'canceled') {
           setCurrentTab('billing');
-          void refreshWorkspaces();
+          if (billingStatus === 'success') {
+            void refreshWorkspaces();
+          }
         }
       } catch {}
     }, 0);
