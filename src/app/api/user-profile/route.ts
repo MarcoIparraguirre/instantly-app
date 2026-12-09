@@ -4,6 +4,7 @@ import {
   NO_STORE_HEADERS,
   resolveCallerIdentity,
 } from '@/core/security/session';
+import { validateServerSession } from '@/core/security/sessionStore';
 import { ROLE_PERMISSIONS, normalizeRole } from '@/types';
 
 interface ProfileRow {
@@ -23,6 +24,15 @@ export async function GET(req: NextRequest) {
         { error: 'Unauthorized: Valid session required', code: 'UNAUTHORIZED' },
         { status: 401, headers: NO_STORE_HEADERS }
       );
+    }
+    if (caller.sid) {
+      const validation = await validateServerSession(caller.sid, { touch: true });
+      if (!validation.valid) {
+        return NextResponse.json(
+          { error: 'Session revoked or expired', code: 'SESSION_REVOKED' },
+          { status: 401, headers: NO_STORE_HEADERS }
+        );
+      }
     }
 
     const targetId =
@@ -107,6 +117,15 @@ export async function PUT(req: NextRequest) {
         { error: 'Unauthorized: Valid session required', code: 'UNAUTHORIZED' },
         { status: 401, headers: NO_STORE_HEADERS }
       );
+    }
+    if (caller.sid) {
+      const validation = await validateServerSession(caller.sid, { touch: true });
+      if (!validation.valid) {
+        return NextResponse.json(
+          { error: 'Session revoked or expired', code: 'SESSION_REVOKED' },
+          { status: 401, headers: NO_STORE_HEADERS }
+        );
+      }
     }
 
     if (caller.role === 'viewer') {

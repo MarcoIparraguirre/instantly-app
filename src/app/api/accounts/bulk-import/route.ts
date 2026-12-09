@@ -5,6 +5,7 @@ import { encryptCredential, maskCredential } from '@/core/security/crypto';
 import { DnsCheckerService } from '@/core/services/DnsCheckerService';
 import { checkAccountQuota } from '@/core/services/WorkspaceQuotaService';
 import { DnsAuditResult, DnsCheckItem, SenderAccount } from '@/types';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 export type BulkImportProvider =
   | 'google_workspace'
@@ -386,10 +387,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
     }
 
-    const workspaceId =
-      typeof body.workspaceId === 'string' && body.workspaceId.trim()
-        ? body.workspaceId.trim()
-        : 'ws-primary';
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId || 'ws-primary';
 
     let topLevelPreset: BulkImportPreset | null = null;
     if (body.provider !== undefined && body.provider !== null && body.provider !== '') {

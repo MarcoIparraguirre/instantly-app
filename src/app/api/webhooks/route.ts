@@ -4,21 +4,29 @@ import { v4 as uuidv4 } from 'uuid';
 import { WebhookItem } from '@/types';
 import { validateWebhookUrl } from '@/core/security/ssrfValidator';
 import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
+import {
+  authorizeWorkspaceRequest,
+  isResourceWorkspaceAuthorized,
+} from '@/core/security/workspaceAuth';
 
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const workspaceId =
-      searchParams.get('workspaceId')?.trim() ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      undefined;
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId;
     const access = await checkFeatureAccess(workspaceId, 'webhooks');
     if (!access.allowed) {
       return NextResponse.json(access, { status: access.status });
     }
 
     const list = await container.webhookRepo.getWebhooks();
-    return NextResponse.json(list);
+    const scoped = workspaceId
+      ? list.filter((wh) => (wh.workspaceId || 'ws-primary') === workspaceId)
+      : list;
+    return NextResponse.json(scoped);
   } catch (err: unknown) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Error fetching webhooks' }, { status: 500 });
   }
@@ -27,10 +35,13 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const workspaceId =
-      (typeof body?.workspaceId === 'string' && body.workspaceId.trim()) ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      'ws-primary';
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId || 'ws-primary';
     const access = await checkFeatureAccess(workspaceId, 'webhooks');
     if (!access.allowed) {
       return NextResponse.json(access, { status: access.status });
@@ -66,11 +77,31 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
     if (!id) {
       return NextResponse.json({ error: 'Missing webhook id' }, { status: 400 });
     }
+
+    if (auth.caller && auth.caller.role !== 'super_admin') {
+      const list = await container.webhookRepo.getWebhooks();
+      const target = list.find((wh) => wh.id === id);
+      if (!target) {
+        return NextResponse.json({ error: 'Webhook not found' }, { status: 404 });
+      }
+      if (!isResourceWorkspaceAuthorized(auth.caller, target.workspaceId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Webhook belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403 }
+        );
+      }
+    }
+
     await container.webhookRepo.deleteWebhook(id);
     return NextResponse.json({ success: true, deletedId: id });
   } catch (err: unknown) {

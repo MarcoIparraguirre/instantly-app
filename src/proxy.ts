@@ -61,6 +61,7 @@ export function proxy(req: NextRequest) {
 
   // 2. Multi-tenant & verified identity header preparation (strip client-spoofed identity headers)
   const reqHeaders = new Headers(req.headers);
+  reqHeaders.delete('x-session-id');
   reqHeaders.delete('x-user-id');
   reqHeaders.delete('x-user-email');
   reqHeaders.delete('x-user-role');
@@ -117,7 +118,11 @@ export function proxy(req: NextRequest) {
     }
 
     // 3b. Centralized RBAC enforcement
-    if (validSession.role === 'viewer' && isMutating) {
+    if (
+      validSession.role === 'viewer' &&
+      isMutating &&
+      !matchesRoute(pathname, '/api/auth/sessions')
+    ) {
       return NextResponse.json(
         {
           error: 'Forbidden: Read-only viewer role cannot perform write operations',
@@ -180,6 +185,9 @@ export function proxy(req: NextRequest) {
       }
     }
 
+    if (validSession.sid) {
+      reqHeaders.set('x-session-id', validSession.sid);
+    }
     reqHeaders.set('x-user-id', validSession.userId);
     reqHeaders.set('x-user-email', validSession.email);
     reqHeaders.set('x-user-role', validSession.role);

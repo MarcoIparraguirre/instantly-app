@@ -7,7 +7,7 @@ import {
   normalizePlan,
 } from '@/types';
 import { getUsdToArsRate } from '@/core/billing/exchangeRate';
-import { SESSION_COOKIE_NAME, verifySessionToken } from '@/core/security/session';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import {
   getBillingErrorMessage,
   resolveWorkspaceContext,
@@ -110,10 +110,20 @@ export async function POST(req: NextRequest) {
       payerEmail?: string;
     };
 
-    const workspaceId: string =
-      typeof body?.workspaceId === 'string' && body.workspaceId.trim()
-        ? body.workspaceId.trim()
-        : 'ws-primary';
+    // 1. Authentication, Session Revocation, RBAC & Workspace Ownership Enforcement
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+      allowedRoles: ['super_admin', 'admin'],
+      allowViewerWrite: true,
+      roleErrorCode: 'FORBIDDEN_BILLING_ROLE',
+      roleErrorMessage:
+        'Solo los administradores del workspace pueden gestionar suscripciones y pagos.',
+    });
+    if (!auth.ok) {
+      return auth.response;
+    }
+    const workspaceId = auth.workspaceId || 'ws-primary';
     const rawPlanId = body?.planId;
     const billingCycle: BillingCycle = body?.billingCycle === 'annual' ? 'annual' : 'monthly';
     const provider: BillingProvider =
@@ -125,45 +135,6 @@ export async function POST(req: NextRequest) {
             ? 'sandbox'
             : 'stripe';
     const recurring = Boolean(body?.recurring);
-
-    // 1. Authentication, RBAC & Workspace Ownership Enforcement
-    const sessionCookie = req.cookies?.get?.(SESSION_COOKIE_NAME)?.value;
-    const session = verifySessionToken(sessionCookie);
-    const headerRole = req.headers.get('x-user-role')?.trim() || '';
-    const effectiveRole = session?.role || headerRole;
-
-    if (process.env.ENFORCE_SESSION_AUTH === 'true' && !session && !headerRole) {
-      return NextResponse.json(
-        { error: 'Unauthorized: Valid session required for billing checkout' },
-        { status: 401 }
-      );
-    }
-
-    if (effectiveRole && effectiveRole !== 'admin' && effectiveRole !== 'super_admin') {
-      return NextResponse.json(
-        {
-          error: 'Solo los administradores del workspace pueden gestionar suscripciones y pagos.',
-          code: 'FORBIDDEN_BILLING_ROLE',
-        },
-        { status: 403 }
-      );
-    }
-
-    if (session && session.role !== 'super_admin') {
-      const allowed = new Set(session.allowedWorkspaceIds || []);
-      if (session.workspaceId) {
-        allowed.add(session.workspaceId);
-      }
-      if (!allowed.has(workspaceId)) {
-        return NextResponse.json(
-          {
-            error: 'No tienes permiso para gestionar la facturación de este workspace.',
-            code: 'FORBIDDEN_WORKSPACE_ACCESS',
-          },
-          { status: 403 }
-        );
-      }
-    }
 
     if (!rawPlanId || !(rawPlanId in SAAS_PLANS)) {
       return NextResponse.json(
@@ -303,7 +274,7 @@ export async function POST(req: NextRequest) {
         const payerEmail =
           (typeof body?.payerEmail === 'string' && body.payerEmail.trim()) ||
           req.headers.get('x-user-email')?.trim() ||
-          session?.email ||
+          auth.caller?.email ||
           undefined;
 
         const preapprovalBody: Record<string, unknown> = {

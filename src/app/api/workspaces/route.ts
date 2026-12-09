@@ -10,6 +10,7 @@ import {
   readSessionCookieFromRequest,
   resolveCallerIdentity,
 } from '@/core/security/session';
+import { validateServerSession } from '@/core/security/sessionStore';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -218,6 +219,21 @@ function scopeWorkspacesForCaller(list: Workspace[], caller: CallerIdentity | nu
   return list.filter((ws) => isWorkspaceOwnedOrAllowed(ws, caller));
 }
 
+async function checkActiveSession(caller: CallerIdentity | null): Promise<NextResponse | null> {
+  if (!caller?.sid) return null;
+  const validation = await validateServerSession(caller.sid, { touch: true });
+  if (!validation.valid) {
+    return NextResponse.json(
+      {
+        error: 'Session revoked or expired',
+        code: validation.reason === 'idle_expired' ? 'SESSION_IDLE_EXPIRED' : 'SESSION_REVOKED',
+      },
+      { status: 401, headers: NO_STORE_HEADERS }
+    );
+  }
+  return null;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const caller = resolveCallerIdentity(req);
@@ -227,6 +243,8 @@ export async function GET(req: NextRequest) {
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
+    const revokedRes = await checkActiveSession(caller);
+    if (revokedRes) return revokedRes;
     if (!caller && isSessionAuthEnforced()) {
       return NextResponse.json(
         { error: 'Unauthorized: Authentication required', code: 'UNAUTHORIZED' },
@@ -280,6 +298,8 @@ export async function POST(req: NextRequest) {
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
+    const revokedRes = await checkActiveSession(caller);
+    if (revokedRes) return revokedRes;
     if (!caller && isSessionAuthEnforced()) {
       return NextResponse.json(
         { error: 'Unauthorized: Authentication required', code: 'UNAUTHORIZED' },
@@ -416,6 +436,8 @@ export async function PUT(req: NextRequest) {
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
+    const revokedRes = await checkActiveSession(caller);
+    if (revokedRes) return revokedRes;
 
     const body = (await req.json()) as Partial<Workspace> & { workspaceId?: string };
     const id = body?.id || body?.workspaceId;
@@ -593,6 +615,8 @@ export async function DELETE(req: NextRequest) {
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
+    const revokedRes = await checkActiveSession(caller);
+    if (revokedRes) return revokedRes;
 
     if (caller.role !== 'super_admin' && caller.role !== 'admin') {
       return NextResponse.json(

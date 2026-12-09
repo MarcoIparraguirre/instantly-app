@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/core/supabase/client';
 import {
@@ -13,6 +14,12 @@ import {
   verifyAccessCodeAsync,
   verifySessionToken,
 } from '@/core/security/session';
+import {
+  createServerSession,
+  revokeAllSessionsForUser,
+  revokeSessionById,
+  validateServerSession,
+} from '@/core/security/sessionStore';
 import { checkDistributedRateLimit } from '@/core/security/rateLimiter';
 import { recordAuditLog } from '@/core/security/auditLog';
 import {
@@ -229,9 +236,82 @@ function buildRateLimitedResponse(resetAt: number): NextResponse {
 export async function GET(req: NextRequest) {
   const token = readSessionCookieFromRequest(req);
   const session = verifySessionToken(token);
+
+  if (!session) {
+    const res = NextResponse.json(
+      {
+        authenticated: false,
+        session: null,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
+    if (token) {
+      res.cookies.set(SESSION_COOKIE_NAME, '', {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 0,
+      });
+    }
+    return res;
+  }
+
+  if (session.sid) {
+    const validation = await validateServerSession(session.sid, { touch: true });
+    if (!validation.valid) {
+      const res = NextResponse.json(
+        {
+          authenticated: false,
+          session: null,
+          reason: validation.reason || 'revoked',
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+      res.cookies.set(SESSION_COOKIE_NAME, '', {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 0,
+      });
+      return res;
+    }
+
+    // Sliding idle window refresh: rotate lastSeenAt in the signed cookie while keeping original exp
+    if (validation.needsCookieRefresh) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const refreshedPayload: SessionPayload = {
+        ...session,
+        lastSeenAt: nowSec,
+      };
+      try {
+        const refreshedToken = createSessionToken(refreshedPayload);
+        const remainingMaxAge = Math.max(60, session.exp - nowSec);
+        const res = NextResponse.json(
+          {
+            authenticated: true,
+            session: refreshedPayload,
+          },
+          { headers: NO_STORE_HEADERS }
+        );
+        res.cookies.set(SESSION_COOKIE_NAME, refreshedToken, {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: process.env.NODE_ENV === 'production',
+          path: '/',
+          maxAge: remainingMaxAge,
+        });
+        return res;
+      } catch {
+        // Fall through and return existing valid session if signing fails unexpectedly
+      }
+    }
+  }
+
   return NextResponse.json(
     {
-      authenticated: Boolean(session),
+      authenticated: true,
       session,
     },
     { headers: NO_STORE_HEADERS }
@@ -274,19 +354,36 @@ async function issueSessionResponse(
 
   const allowedWorkspaceIds = Array.from(mergedAllowed);
   const primaryWorkspaceId = baseWorkspaceId || allowedWorkspaceIds[0] || '';
-  const exp = Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = nowSec + SESSION_MAX_AGE_SECONDS;
+  const sid = crypto.randomUUID();
 
   const sessionPayload: SessionPayload = {
+    sid,
     userId: verifiedMember.id,
     email: verifiedMember.email,
     role: effectiveRole,
     ...(verifiedMember.agencyId ? { agencyId: verifiedMember.agencyId } : {}),
     workspaceId: primaryWorkspaceId,
     allowedWorkspaceIds,
+    iat: nowSec,
+    lastSeenAt: nowSec,
     exp,
   };
 
   const token = createSessionToken(sessionPayload);
+
+  await createServerSession({
+    id: sid,
+    userId: verifiedMember.id,
+    email: verifiedMember.email,
+    role: effectiveRole,
+    agencyId: verifiedMember.agencyId,
+    workspaceId: primaryWorkspaceId,
+    expiresAt: new Date(exp * 1000).toISOString(),
+    ipAddress: getClientIp(req),
+    userAgent: req.headers.get('user-agent') || undefined,
+  });
 
   await recordAuditLog({
     workspaceId: primaryWorkspaceId || 'ws-unassigned',
@@ -544,15 +641,26 @@ export async function DELETE(req: NextRequest) {
 
   const token = readSessionCookieFromRequest(req);
   const existing = verifySessionToken(token);
+  const revokeAll = req.nextUrl?.searchParams?.get('all') === 'true';
 
   if (existing) {
+    if (revokeAll) {
+      await revokeAllSessionsForUser({
+        userId: existing.userId,
+        email: existing.email,
+        reason: 'user_logout_all',
+      }).catch(() => {});
+    } else if (existing.sid) {
+      await revokeSessionById(existing.sid, 'user_logout').catch(() => {});
+    }
+
     await recordAuditLog({
       workspaceId: existing.workspaceId || 'ws-unassigned',
       actorId: existing.userId,
       actorEmail: existing.email,
-      action: 'auth.logout',
+      action: revokeAll ? 'auth.logout_all' : 'auth.logout',
       resourceType: 'session',
-      resourceId: existing.userId,
+      resourceId: existing.sid || existing.userId,
       ipAddress: getClientIp(req),
       userAgent: req.headers.get('user-agent') || undefined,
     }).catch(() => {});

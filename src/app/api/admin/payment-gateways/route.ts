@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getAdminClientIp,
   NO_STORE_HEADERS,
-  requireSuperAdminRequest,
+  requireActiveSuperAdminRequest,
 } from '@/core/billing/adminGatewayAuth';
 import {
   deleteGatewayConfig,
@@ -57,7 +57,7 @@ function handleError(err: unknown): NextResponse {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = requireSuperAdminRequest(req);
+  const auth = await requireActiveSuperAdminRequest(req);
   if (!auth.ok) return auth.response;
 
   try {
@@ -75,7 +75,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const auth = requireSuperAdminRequest(req);
+  const auth = await requireActiveSuperAdminRequest(req);
   if (!auth.ok) return auth.response;
 
   try {
@@ -175,7 +175,7 @@ export async function PUT(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const auth = requireSuperAdminRequest(req);
+  const auth = await requireActiveSuperAdminRequest(req);
   if (!auth.ok) return auth.response;
 
   try {

@@ -6,11 +6,21 @@ import {
   getEligibleLeadsForDispatch,
   getMissingMarketReviewCountries
 } from '@/core/services/MarketReviewGuard';
+import {
+  authorizeWorkspaceRequest,
+  isResourceWorkspaceAuthorized,
+} from '@/core/security/workspaceAuth';
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body.workspaceId,
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     const simulationOnly = Boolean(body.simulationOnly ?? false);
     const batchSize = typeof body.batchSize === 'number' ? body.batchSize : undefined;
     const respectSchedule = Boolean(body.respectSchedule ?? false);
@@ -27,6 +37,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const campaign = await container.campaignRepo.getCampaignById(id);
     if (!campaign) {
       return NextResponse.json({ error: `Campaign ${id} not found` }, { status: 404 });
+    }
+
+    if (!isResourceWorkspaceAuthorized(auth.caller, campaign.workspaceId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Campaign belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+        { status: 403 }
+      );
     }
 
     if (requestedWs && campaign.workspaceId && campaign.workspaceId !== requestedWs) {

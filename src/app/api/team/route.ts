@@ -11,6 +11,10 @@ import {
   readSessionCookieFromRequest,
   resolveCallerIdentity,
 } from '@/core/security/session';
+import {
+  revokeAllSessionsForUser,
+  validateServerSession,
+} from '@/core/security/sessionStore';
 import { TeamMember, UserRole, Workspace, ROLE_PERMISSIONS, normalizeRole } from '@/types';
 import { checkFeatureAccess, checkTeamSeatQuota } from '@/core/services/WorkspaceQuotaService';
 
@@ -365,6 +369,21 @@ async function findAllMembers(): Promise<TeamMember[]> {
   return getFallbackStore();
 }
 
+async function checkActiveSession(caller: CallerIdentity | null): Promise<NextResponse | null> {
+  if (!caller?.sid) return null;
+  const validation = await validateServerSession(caller.sid, { touch: true });
+  if (!validation.valid) {
+    return NextResponse.json(
+      {
+        error: 'Session revoked or expired',
+        code: validation.reason === 'idle_expired' ? 'SESSION_IDLE_EXPIRED' : 'SESSION_REVOKED',
+      },
+      { status: 401, headers: NO_STORE_HEADERS }
+    );
+  }
+  return null;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const caller = resolveCallerIdentity(req);
@@ -374,6 +393,8 @@ export async function GET(req: NextRequest) {
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
+    const revokedRes = await checkActiveSession(caller);
+    if (revokedRes) return revokedRes;
     if (!caller && isSessionAuthEnforced()) {
       return NextResponse.json(
         { error: 'Unauthorized: Authentication required', code: 'UNAUTHORIZED' },
@@ -465,6 +486,8 @@ export async function POST(req: NextRequest) {
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
+    const revokedRes = await checkActiveSession(caller);
+    if (revokedRes) return revokedRes;
 
     if (caller.role !== 'super_admin' && caller.role !== 'admin') {
       return NextResponse.json(
@@ -662,6 +685,8 @@ export async function PUT(req: NextRequest) {
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
+    const revokedRes = await checkActiveSession(caller);
+    if (revokedRes) return revokedRes;
 
     if (caller.role !== 'super_admin' && caller.role !== 'admin') {
       return NextResponse.json(
@@ -792,6 +817,26 @@ export async function PUT(req: NextRequest) {
       }
     }
 
+    // Revoke target member's active sessions immediately on security-sensitive changes
+    const prevAllowed = new Set(
+      normalizeAllowedWorkspaceIds(existing.allowedWorkspaceIds, existing.workspaceId)
+    );
+    const nextAllowedSet = new Set(nextAllowedWorkspaceIds);
+    const workspaceAccessShrank = Array.from(prevAllowed).some((wsId) => !nextAllowedSet.has(wsId));
+    const securityChanged =
+      nextRole !== existing.roleId ||
+      body.accessCode !== undefined ||
+      nextWorkspaceId !== existing.workspaceId ||
+      workspaceAccessShrank;
+
+    if (securityChanged) {
+      await revokeAllSessionsForUser({
+        userId: existing.id,
+        email: existing.email,
+        reason: 'member_security_change',
+      }).catch(() => {});
+    }
+
     return NextResponse.json(sanitizeTeamMember(updatedMember), { headers: NO_STORE_HEADERS });
   } catch (err: unknown) {
     return NextResponse.json(
@@ -810,6 +855,8 @@ export async function DELETE(req: NextRequest) {
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
+    const revokedRes = await checkActiveSession(caller);
+    if (revokedRes) return revokedRes;
 
     if (caller.role !== 'super_admin' && caller.role !== 'admin') {
       return NextResponse.json(
@@ -838,9 +885,10 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
+    const existingAll = await findAllMembers();
+    const target = existingAll.find((m) => m.id === id);
+
     if (caller.role !== 'super_admin') {
-      const existingAll = await findAllMembers();
-      const target = existingAll.find((m) => m.id === id);
       if (!target) {
         return NextResponse.json({ error: 'Team member not found' }, { status: 404, headers: NO_STORE_HEADERS });
       }
@@ -873,6 +921,12 @@ export async function DELETE(req: NextRequest) {
         }
       }
     }
+
+    await revokeAllSessionsForUser({
+      userId: id,
+      email: target?.email,
+      reason: 'member_deleted',
+    }).catch(() => {});
 
     return NextResponse.json({ success: true, id }, { headers: NO_STORE_HEADERS });
   } catch (err: unknown) {

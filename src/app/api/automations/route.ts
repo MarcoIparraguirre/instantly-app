@@ -7,6 +7,10 @@ import {
   isValidAutomationTrigger
 } from '@/core/services/AutomationEngineService';
 import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
+import {
+  authorizeWorkspaceRequest,
+  isResourceWorkspaceAuthorized,
+} from '@/core/security/workspaceAuth';
 
 function resolveWorkspaceId(req: NextRequest, bodyWorkspaceId?: unknown): string {
   const { searchParams } = new URL(req.url);
@@ -35,11 +39,12 @@ function normalizeActions(raw: unknown): AutomationAction[] | null {
 
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const workspaceId =
-      searchParams.get('workspaceId')?.trim() ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      undefined;
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId;
 
     const access = await checkFeatureAccess(workspaceId, 'automations');
     if (!access.allowed) {
@@ -67,7 +72,13 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const workspaceId = resolveWorkspaceId(req, body?.workspaceId);
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId || resolveWorkspaceId(req, body?.workspaceId);
 
     const access = await checkFeatureAccess(workspaceId, 'automations');
     if (!access.allowed) {
@@ -163,20 +174,34 @@ export async function POST(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const workspaceId = resolveWorkspaceId(req, body?.workspaceId);
-    const access = await checkFeatureAccess(
-      typeof body.workspaceId === 'string' && body.workspaceId.trim()
-        ? body.workspaceId.trim()
-        : req.headers.get('x-workspace-id')?.trim() || new URL(req.url).searchParams.get('workspaceId')?.trim() || undefined,
-      'automations'
-    );
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId;
+    const access = await checkFeatureAccess(workspaceId, 'automations');
     if (!access.allowed) {
       return NextResponse.json(access, { status: access.status });
     }
-    void workspaceId;
     const id = typeof body?.id === 'string' ? body.id.trim() : '';
     if (!id) {
       return NextResponse.json({ error: 'Automation rule id is required' }, { status: 400 });
+    }
+
+    if (auth.caller && auth.caller.role !== 'super_admin') {
+      const allRules = await AutomationEngineService.getRules();
+      const target = allRules.find((r) => r.id === id);
+      if (!target) {
+        return NextResponse.json({ error: 'Automation rule not found' }, { status: 404 });
+      }
+      if (!isResourceWorkspaceAuthorized(auth.caller, target.workspaceId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Automation rule belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403 }
+        );
+      }
     }
 
     const rawTrigger = body.triggerEvent ?? body.trigger;
@@ -229,11 +254,13 @@ export async function PUT(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
-    const explicitWs =
-      searchParams.get('workspaceId')?.trim() ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      undefined;
+    const explicitWs = auth.workspaceId;
     if (explicitWs) {
       const access = await checkFeatureAccess(explicitWs, 'automations');
       if (!access.allowed) {
@@ -252,6 +279,20 @@ export async function DELETE(req: NextRequest) {
 
     if (!id) {
       return NextResponse.json({ error: 'Missing automation rule id' }, { status: 400 });
+    }
+
+    if (auth.caller && auth.caller.role !== 'super_admin') {
+      const allRules = await AutomationEngineService.getRules();
+      const target = allRules.find((r) => r.id === id);
+      if (!target) {
+        return NextResponse.json({ error: 'Automation rule not found' }, { status: 404 });
+      }
+      if (!isResourceWorkspaceAuthorized(auth.caller, target.workspaceId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Automation rule belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403 }
+        );
+      }
     }
 
     await AutomationEngineService.deleteRule(id);

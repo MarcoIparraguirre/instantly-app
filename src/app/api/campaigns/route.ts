@@ -2,20 +2,30 @@ import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { v4 as uuidv4 } from 'uuid';
 import { Campaign } from '@/types';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const workspaceId = searchParams.get('workspaceId') || undefined;
-  const campaigns = await container.campaignRepo.getCampaigns(workspaceId);
+  const auth = await authorizeWorkspaceRequest(req, {
+    allowUnscopedForSuperAdmin: true,
+  });
+  if (!auth.ok) return auth.response;
+
+  const campaigns = await container.campaignRepo.getCampaigns(auth.workspaceId);
   return NextResponse.json(campaigns);
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
     const newCampaign: Campaign = {
       id: uuidv4(),
-      workspaceId: body.workspaceId || 'ws-primary',
+      workspaceId: auth.workspaceId || 'ws-primary',
       name: body.name || 'New Outbound Campaign',
       status: 'draft',
       steps: body.steps || [
@@ -50,7 +60,10 @@ export async function POST(req: NextRequest) {
 
     await container.campaignRepo.saveCampaign(newCampaign);
     return NextResponse.json(newCampaign, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Failed to create campaign' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to create campaign' },
+      { status: 500 }
+    );
   }
 }

@@ -2,12 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { ImapInboxService } from '@/core/services/ImapInboxService';
 import { EmailThread } from '@/types';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const workspaceId = searchParams.get('workspaceId') || undefined;
-    const threads = await container.threadRepo.getThreads(workspaceId);
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
+    const threads = await container.threadRepo.getThreads(auth.workspaceId);
     return NextResponse.json({ success: true, threads });
   } catch (err: unknown) {
     return NextResponse.json(
@@ -19,7 +23,6 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
     let bodyWorkspaceId: string | undefined;
     try {
       const body = await req.json();
@@ -29,7 +32,13 @@ export async function POST(req: NextRequest) {
     } catch {
       // Empty or non-JSON request body is allowed
     }
-    const workspaceId = searchParams.get('workspaceId') || bodyWorkspaceId || undefined;
+
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId,
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId;
 
     const [accounts, leads, campaigns] = await Promise.all([
       container.accountRepo.getAccounts(workspaceId),

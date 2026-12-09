@@ -4,6 +4,7 @@ import { container } from '@/core/container';
 import { DnsAuditResult, DnsCheckItem, SenderAccount } from '@/types';
 import { maskCredential } from '@/core/security/crypto';
 import { checkAccountQuota } from '@/core/services/WorkspaceQuotaService';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 type OAuthProvider = 'google' | 'microsoft';
 
@@ -224,6 +225,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
     }
 
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
     const provider = parseProvider(body.provider);
     if (!provider) {
       return NextResponse.json(
@@ -277,10 +284,7 @@ export async function POST(req: NextRequest) {
 
     const { dnsChecks, healthScore } = buildDnsChecks(audit, defaults);
 
-    const workspaceId =
-      typeof body.workspaceId === 'string' && body.workspaceId.trim()
-        ? body.workspaceId.trim()
-        : undefined;
+    const workspaceId = auth.workspaceId || 'ws-primary';
 
     let existingId: string | undefined;
     if (typeof container.accountRepo?.getAccounts === 'function') {

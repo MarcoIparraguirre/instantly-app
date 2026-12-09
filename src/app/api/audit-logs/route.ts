@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { listAuditLogs, recordAuditLog } from '@/core/security/auditLog';
+import { NO_STORE_HEADERS } from '@/core/security/session';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 function getClientIp(req: NextRequest): string | undefined {
   const forwarded = req.headers.get('x-forwarded-for');
@@ -13,11 +15,13 @@ function getClientIp(req: NextRequest): string | undefined {
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
-    const workspaceId =
-      searchParams.get('workspaceId')?.trim() ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      undefined;
+    const workspaceId = auth.workspaceId;
     const action = searchParams.get('action')?.trim() || undefined;
     const rawLimit = searchParams.get('limit');
     const limit = rawLimit ? Number(rawLimit) : 100;
@@ -28,22 +32,24 @@ export async function GET(req: NextRequest) {
       limit: Number.isFinite(limit) && limit > 0 ? limit : 100,
     });
 
-    return NextResponse.json({
-      logs,
-      count: logs.length,
-      workspaceId: workspaceId || null,
-    });
+    return NextResponse.json(
+      {
+        logs,
+        count: logs.length,
+        workspaceId: workspaceId || null,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to fetch audit logs' },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
     let body: Record<string, unknown>;
     try {
       const parsed = await req.json();
@@ -55,22 +61,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
     }
 
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
     const action = typeof body.action === 'string' ? body.action.trim() : '';
     if (!action) {
       return NextResponse.json({ error: 'action is required' }, { status: 400 });
     }
 
-    const workspaceId =
-      (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
-      searchParams.get('workspaceId')?.trim() ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      'ws-primary';
+    const workspaceId = auth.workspaceId || 'ws-primary';
 
+    // Prefer authenticated session identity so callers cannot forge another actor in audit logs
     const actorId =
+      auth.caller?.userId ||
       (typeof body.actorId === 'string' && body.actorId.trim()) ||
       req.headers.get('x-user-id')?.trim() ||
       undefined;
     const actorEmail =
+      auth.caller?.email ||
       (typeof body.actorEmail === 'string' && body.actorEmail.trim()) ||
       req.headers.get('x-user-email')?.trim() ||
       undefined;

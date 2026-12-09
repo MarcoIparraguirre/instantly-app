@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getAdminClientIp,
   NO_STORE_HEADERS,
-  requireSuperAdminRequest,
+  requireActiveSuperAdminRequest,
 } from '@/core/billing/adminGatewayAuth';
 import {
   GatewayConfigError,
@@ -13,7 +13,7 @@ import {
 import { recordAuditLog } from '@/core/security/auditLog';
 
 export async function POST(req: NextRequest) {
-  const auth = requireSuperAdminRequest(req);
+  const auth = await requireActiveSuperAdminRequest(req);
   if (!auth.ok) return auth.response;
 
   try {

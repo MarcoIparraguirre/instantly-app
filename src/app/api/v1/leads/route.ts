@@ -5,6 +5,7 @@ import { Lead } from '@/types';
 import { checkFeatureAccess, checkLeadQuota } from '@/core/services/WorkspaceQuotaService';
 import { buildBlocklistMatcher } from '@/core/security/suppression';
 import { parseProcessingContext } from '@/core/services/LeadContextValidator';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 const EMAIL_REGEX =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -27,8 +28,13 @@ function resolveWorkspaceId(req: NextRequest, body?: unknown): string {
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
-    const workspaceId = resolveWorkspaceId(req);
+    const workspaceId = auth.workspaceId || resolveWorkspaceId(req);
     const access = await checkFeatureAccess(workspaceId, 'publicApi');
     if (!access.allowed) {
       return NextResponse.json(access, { status: access.status });
@@ -65,7 +71,27 @@ export async function POST(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const body = (await req.json()) as unknown;
-    const workspaceId = resolveWorkspaceId(req, body);
+    const bodyObjForAuth =
+      body && !Array.isArray(body) && typeof body === 'object'
+        ? (body as Record<string, unknown>)
+        : null;
+    const batchItems = Array.isArray(body)
+      ? body
+      : bodyObjForAuth && Array.isArray(bodyObjForAuth.leads)
+        ? bodyObjForAuth.leads
+        : [];
+    const extraWs = batchItems
+      .map((i) => (i && typeof i === 'object' ? (i as Record<string, unknown>).workspaceId : undefined))
+      .filter(Boolean);
+
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: bodyObjForAuth?.workspaceId,
+      additionalWorkspaceIds: extraWs,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId || resolveWorkspaceId(req, body);
 
     const access = await checkFeatureAccess(workspaceId, 'publicApi');
     if (!access.allowed) {

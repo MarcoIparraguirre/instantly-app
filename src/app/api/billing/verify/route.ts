@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { SESSION_COOKIE_NAME, verifySessionToken } from '@/core/security/session';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import {
   applyVerifiedMercadoPagoPayment,
   getBillingErrorMessage,
@@ -29,45 +29,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Enforce authentication, billing role, and workspace access
-    const sessionCookie = req.cookies?.get?.(SESSION_COOKIE_NAME)?.value;
-    const session = verifySessionToken(sessionCookie);
-    const headerRole = req.headers.get('x-user-role')?.trim() || '';
-    const effectiveRole = session?.role || headerRole;
-
-    if (process.env.ENFORCE_SESSION_AUTH === 'true' && !session && !headerRole) {
-      return NextResponse.json(
-        { verified: false, error: 'Unauthorized: Valid session required' },
-        { status: 401 }
-      );
-    }
-
-    if (effectiveRole && effectiveRole !== 'admin' && effectiveRole !== 'super_admin') {
-      return NextResponse.json(
-        {
-          verified: false,
-          error: 'Solo los administradores pueden confirmar pagos del workspace.',
-          code: 'FORBIDDEN_BILLING_ROLE',
-        },
-        { status: 403 }
-      );
-    }
-
-    if (session && session.role !== 'super_admin') {
-      const allowed = new Set(session.allowedWorkspaceIds || []);
-      if (session.workspaceId) {
-        allowed.add(session.workspaceId);
-      }
-      if (!allowed.has(workspaceId)) {
-        return NextResponse.json(
-          {
-            verified: false,
-            error: 'No tienes permiso para verificar pagos de este workspace.',
-            code: 'FORBIDDEN_WORKSPACE_ACCESS',
-          },
-          { status: 403 }
-        );
-      }
+    // Enforce authentication, session revocation, billing role, and workspace access
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: workspaceId,
+      allowedRoles: ['super_admin', 'admin'],
+      allowViewerWrite: true,
+      roleErrorCode: 'FORBIDDEN_BILLING_ROLE',
+      roleErrorMessage: 'Solo los administradores pueden confirmar pagos del workspace.',
+    });
+    if (!auth.ok) {
+      return auth.response;
     }
 
     const verified = await verifyAndFetchMercadoPagoResource(paymentId, 'payment');

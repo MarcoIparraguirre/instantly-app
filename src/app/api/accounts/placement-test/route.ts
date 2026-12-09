@@ -5,6 +5,10 @@ import {
   PlacementTestService,
   sanitizeSeedMailbox
 } from '@/core/services/PlacementTestService';
+import {
+  authorizeWorkspaceRequest,
+  isResourceWorkspaceAuthorized,
+} from '@/core/security/workspaceAuth';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -21,7 +25,12 @@ function resolveWorkspaceId(req: NextRequest, bodyWorkspaceId?: unknown): string
 
 export async function GET(req: NextRequest) {
   try {
-    const workspaceId = resolveWorkspaceId(req);
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId;
     const tester = container.placementTester;
     const seeds =
       typeof tester?.getSeedMailboxes === 'function'
@@ -44,7 +53,12 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const workspaceId = resolveWorkspaceId(req, body?.workspaceId);
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId || resolveWorkspaceId(req, body?.workspaceId);
 
     if (body?.action === 'add_seed') {
       const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -125,6 +139,11 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
     let id = searchParams.get('id')?.trim() || '';
 
@@ -142,6 +161,20 @@ export async function DELETE(req: NextRequest) {
     }
 
     const tester = container.placementTester;
+    if (auth.caller && auth.caller.role !== 'super_admin') {
+      const seeds =
+        typeof tester?.getSeedMailboxes === 'function'
+          ? await tester.getSeedMailboxes()
+          : await PlacementTestService.getSeedMailboxes();
+      const target = seeds.find((s) => s.id === id);
+      if (target && !isResourceWorkspaceAuthorized(auth.caller, target.workspaceId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Seed mailbox belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403 }
+        );
+      }
+    }
+
     const removed =
       typeof tester?.removeSeedMailbox === 'function'
         ? await tester.removeSeedMailbox(id)

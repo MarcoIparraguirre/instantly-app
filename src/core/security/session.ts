@@ -2,7 +2,9 @@ import crypto from 'crypto';
 import { UserRole, normalizeRole } from '@/types';
 
 export const SESSION_COOKIE_NAME = 'misender_session';
-export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days absolute lifetime
+export const SESSION_IDLE_TIMEOUT_SECONDS = 60 * 60 * 24; // 24 hours inactivity timeout
+export const SESSION_SLIDING_REFRESH_SECONDS = 60 * 15; // refresh sliding timestamp every 15 minutes
 
 const SCRYPT_PREFIX = 'scrypt:v1:';
 const SCRYPT_SALT_BYTES = 16;
@@ -19,6 +21,7 @@ export const NO_STORE_HEADERS = {
 const VALID_USER_ROLES = new Set<UserRole>(['super_admin', 'admin', 'campaign_manager', 'viewer']);
 
 export interface CallerIdentity {
+  sid?: string;
   userId?: string;
   email?: string;
   role: UserRole;
@@ -30,22 +33,28 @@ export interface CallerIdentity {
 }
 
 export interface SessionPayload {
+  sid?: string;
   userId: string;
   email: string;
   role: UserRole;
   agencyId?: string;
   workspaceId: string;
   allowedWorkspaceIds: string[];
+  iat?: number;
+  lastSeenAt?: number;
   exp: number;
 }
 
 export interface CreateSessionTokenInput {
+  sid?: string;
   userId: string;
   email: string;
   role: UserRole | string;
   agencyId?: string;
   workspaceId: string;
   allowedWorkspaceIds: string[];
+  iat?: number;
+  lastSeenAt?: number;
   exp?: number;
 }
 
@@ -211,12 +220,17 @@ export function createSessionToken(input: CreateSessionTokenInput): string {
       : Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS;
 
   const payload: SessionPayload = {
+    ...(typeof input.sid === 'string' && input.sid.trim() ? { sid: input.sid.trim() } : {}),
     userId: String(input.userId),
     email: String(input.email).trim().toLowerCase(),
     role: normalizeRole(input.role),
     ...(input.agencyId ? { agencyId: String(input.agencyId) } : {}),
     workspaceId,
     allowedWorkspaceIds: Array.from(allowedSet),
+    ...(typeof input.iat === 'number' && Number.isFinite(input.iat) ? { iat: input.iat } : {}),
+    ...(typeof input.lastSeenAt === 'number' && Number.isFinite(input.lastSeenAt)
+      ? { lastSeenAt: input.lastSeenAt }
+      : {}),
     exp,
   };
 
@@ -276,12 +290,23 @@ export function verifySessionToken(token?: string | null): SessionPayload | null
     }
 
     // Support both Unix epoch seconds (standard) and milliseconds if passed
-    const now = parsed.exp > 1e11 ? Date.now() : Math.floor(Date.now() / 1000);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const now = parsed.exp > 1e11 ? Date.now() : nowSec;
     if (now >= parsed.exp) {
       return null;
     }
 
+    // Enforce sliding idle timeout when lastSeenAt is present in the token
+    if (typeof parsed.lastSeenAt === 'number' && Number.isFinite(parsed.lastSeenAt)) {
+      const lastSeenSec =
+        parsed.lastSeenAt > 1e11 ? Math.floor(parsed.lastSeenAt / 1000) : parsed.lastSeenAt;
+      if (nowSec - lastSeenSec > SESSION_IDLE_TIMEOUT_SECONDS) {
+        return null;
+      }
+    }
+
     return {
+      ...(typeof parsed.sid === 'string' && parsed.sid.trim() ? { sid: parsed.sid.trim() } : {}),
       userId: parsed.userId,
       email: parsed.email.trim().toLowerCase(),
       role: normalizeRole(parsed.role),
@@ -290,6 +315,10 @@ export function verifySessionToken(token?: string | null): SessionPayload | null
       allowedWorkspaceIds: parsed.allowedWorkspaceIds.filter(
         (id): id is string => typeof id === 'string' && id.trim().length > 0
       ),
+      ...(typeof parsed.iat === 'number' && Number.isFinite(parsed.iat) ? { iat: parsed.iat } : {}),
+      ...(typeof parsed.lastSeenAt === 'number' && Number.isFinite(parsed.lastSeenAt)
+        ? { lastSeenAt: parsed.lastSeenAt }
+        : {}),
       exp: parsed.exp,
     };
   } catch {
@@ -358,6 +387,7 @@ export function resolveCallerIdentity(req: RequestLike): CallerIdentity | null {
     }
 
     return {
+      ...(session.sid ? { sid: session.sid } : {}),
       userId: session.userId,
       email: session.email,
       role: session.role,
@@ -375,6 +405,7 @@ export function resolveCallerIdentity(req: RequestLike): CallerIdentity | null {
   }
 
   const role = rawRole as UserRole;
+  const sid = req.headers.get('x-session-id')?.trim() || undefined;
   const userId = req.headers.get('x-user-id')?.trim() || undefined;
   const rawEmail = req.headers.get('x-user-email')?.trim().toLowerCase() || undefined;
   const agencyId = req.headers.get('x-agency-id')?.trim() || undefined;
@@ -397,6 +428,7 @@ export function resolveCallerIdentity(req: RequestLike): CallerIdentity | null {
   );
 
   return {
+    ...(sid ? { sid } : {}),
     ...(userId ? { userId } : {}),
     ...(rawEmail ? { email: rawEmail } : {}),
     role,
