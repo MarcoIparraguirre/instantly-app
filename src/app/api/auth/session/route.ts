@@ -1,3 +1,4 @@
+import { FOUNDER_EMAIL, isFounderEmail } from '@/core/security/founder';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/core/supabase/client';
 import {
@@ -31,12 +32,12 @@ interface UserProfilesTableLike {
   } & Promise<QueryResult>;
 }
 
-const DEFAULT_FOUNDER_EMAIL = 'marcos@vectrasystems.com.ar';
-const FOUNDER_EMAILS = ['marcos@vectrasystems.com.ar', 'iparraguirre.marcos@gmail.com'];
+
 
 interface SupabaseAuthUserLike {
   id: string;
   email?: string | null;
+  email_confirmed_at?: string | null;
   user_metadata?: Record<string, unknown> | null;
 }
 
@@ -129,7 +130,7 @@ async function findMembersByEmail(cleanEmail: string): Promise<TeamMember[]> {
     return fallbackMatches;
   }
 
-  if (cleanEmail === DEFAULT_FOUNDER_EMAIL) {
+  if (cleanEmail === FOUNDER_EMAIL) {
     return createDefaultTeamMembers();
   }
 
@@ -179,12 +180,17 @@ async function issueSessionResponse(
   candidates: TeamMember[],
   authMethod: 'access_code' | 'supabase_jwt'
 ) {
-  const isFounder = FOUNDER_EMAILS.includes(verifiedMember.email.trim().toLowerCase());
+  const isFounder = isFounderEmail(verifiedMember.email);
+  if ((verifiedMember.roleId === 'super_admin' && !isFounder) ||
+      (isFounder && authMethod === 'access_code' &&
+        (process.env.NODE_ENV === 'production' || verifiedMember.id !== 'admin-default'))) {
+    return NextResponse.json({ error: 'Rol no autorizado' }, { status: 403 });
+  }
   const effectiveRole: UserRole = isFounder ? 'super_admin' : normalizeRole(verifiedMember.roleId);
   const primaryWorkspaceId =
-    verifiedMember.workspaceId || (isFounder ? 'ws-founder' : 'ws-primary');
+    verifiedMember.workspaceId || (isFounder ? 'ws-founder' : '');
   const mergedAllowed = new Set<string>(
-    normalizeAllowedWorkspaceIds(verifiedMember.allowedWorkspaceIds, primaryWorkspaceId)
+    primaryWorkspaceId ? normalizeAllowedWorkspaceIds(verifiedMember.allowedWorkspaceIds, primaryWorkspaceId) : []
   );
   for (const candidate of candidates) {
     for (const wsId of normalizeAllowedWorkspaceIds(
@@ -294,7 +300,10 @@ export async function POST(req: NextRequest) {
       const verifiedEmail = sbUser.email.trim().toLowerCase();
       const candidates = await findMembersByEmail(verifiedEmail);
       const meta = (sbUser.user_metadata || {}) as Record<string, unknown>;
-      const isFounder = FOUNDER_EMAILS.includes(verifiedEmail);
+      const isFounder = isFounderEmail(verifiedEmail);
+      if (isFounder && process.env.NODE_ENV === 'production' && !sbUser.email_confirmed_at) {
+        return NextResponse.json({ error: 'Correo sin confirmar' }, { status: 401 });
+      }
       const metaFullName =
         typeof meta.full_name === 'string'
           ? meta.full_name
@@ -302,7 +311,12 @@ export async function POST(req: NextRequest) {
             ? meta.name
             : '';
       const metaCompany = typeof meta.company === 'string' ? meta.company : '';
-      const metaAgencyId = typeof meta.agencyId === 'string' ? meta.agencyId : undefined;
+      let owned: { id: string; agency_id: string | null }[] = [];
+      if (!isFounder && !candidates.length) {
+        const { data, error } = await supabase.from('workspaces').select('id,agency_id').eq('owner_id', sbUser.id).order('id');
+        if (error) return NextResponse.json({ error: 'No se pudo verificar la agencia' }, { status: 503 });
+        owned = data || [];
+      }
 
       const verifiedMember: TeamMember = isFounder
         ? {
@@ -319,9 +333,9 @@ export async function POST(req: NextRequest) {
           }
         : candidates[0] || {
             id: sbUser.id,
-            workspaceId: 'ws-primary',
-            allowedWorkspaceIds: ['ws-primary'],
-            agencyId: metaAgencyId,
+            workspaceId: owned[0]?.id || '',
+            allowedWorkspaceIds: owned.map((ws) => ws.id),
+            agencyId: owned[0]?.agency_id || undefined,
             fullName: metaFullName || verifiedEmail.split('@')[0] || 'Usuario',
             email: verifiedEmail,
             company: metaCompany,

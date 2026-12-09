@@ -1,3 +1,5 @@
+import { agencyForbidden, agencySession } from '@/core/security/agencyScope';
+import { isFounderEmail } from '@/core/security/founder';
 import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '@/core/supabase/client';
@@ -246,6 +248,14 @@ export async function GET(req: NextRequest) {
     const workspaceId = searchParams.get('workspaceId');
     const email = searchParams.get('email');
     const agencyId = searchParams.get('agencyId');
+    const scope = agencySession(req);
+    if (scope) {
+      const { rows, error } = await fetchTeamFromDb();
+      if (error) return NextResponse.json({ error: 'No se pudo consultar el equipo' }, { status: 503 });
+      const visible = rows.filter((m) => m.roleId !== 'super_admin' && m.id !== 'admin-default' &&
+        scope.allowedWorkspaceIds.includes(m.workspaceId));
+      return NextResponse.json(filterMembers(visible, workspaceId, email, agencyId).map(sanitizeTeamMember));
+    }
 
     if (!shouldUseSupabase()) {
       const store = getFallbackStore();
@@ -280,6 +290,7 @@ export async function GET(req: NextRequest) {
       filterMembers(rows, workspaceId, email, agencyId).map(sanitizeTeamMember)
     );
   } catch (err: unknown) {
+    if (agencySession(req)) return NextResponse.json({ error: 'No se pudo consultar el equipo' }, { status: 503 });
     console.warn('GET /api/team unexpected error, using fallback:', getErrorMessage(err));
     const { searchParams } = new URL(req.url);
     return NextResponse.json(
@@ -307,11 +318,29 @@ export async function POST(req: NextRequest) {
     }
 
     const roleId = normalizeRole(body.roleId || 'campaign_manager');
+    if ((roleId === 'super_admin' && !isFounderEmail(email)) ||
+        ((isFounderEmail(email) || body.id === 'admin-default') && req.headers.get('x-user-role') !== 'super_admin')) {
+      return NextResponse.json({ error: 'La cuenta de fundador está reservada' }, { status: 403 });
+    }
+    const scope = agencySession(req);
     const nowIso = new Date().toISOString();
     const workspaceId =
       typeof body.workspaceId === 'string' && body.workspaceId.trim()
         ? body.workspaceId.trim()
-        : 'ws-founder';
+        : scope?.workspaceId || 'ws-founder';
+    if (scope) {
+      if (!scope.allowedWorkspaceIds.includes(workspaceId) ||
+          normalizeAllowedWorkspaceIds(body.allowedWorkspaceIds, workspaceId).some((id) => !scope.allowedWorkspaceIds.includes(id))) {
+        return agencyForbidden();
+      }
+      body.agencyId = scope.agencyId;
+      if (body.id) {
+        const { rows, error } = await fetchTeamFromDb();
+        if (error) return NextResponse.json({ error: 'No se pudo verificar el equipo' }, { status: 503 });
+        const prior = rows.find((m) => m.id === body.id);
+        if (!prior || !scope.allowedWorkspaceIds.includes(prior.workspaceId) || prior.roleId === 'super_admin') return agencyForbidden();
+      }
+    }
 
     const callerRole = req.headers.get('x-user-role')?.trim() || '';
     const seatQuota = await checkTeamSeatQuota(workspaceId, email, callerRole);
@@ -429,12 +458,23 @@ export async function PUT(req: NextRequest) {
     }
 
     const nextRole = body.roleId !== undefined ? normalizeRole(body.roleId) : existing.roleId;
+    const nextEmail = typeof body.email === 'string' ? body.email : existing.email;
+    if ((nextRole === 'super_admin' && !isFounderEmail(nextEmail)) ||
+        ((id === 'admin-default' || isFounderEmail(nextEmail) || isFounderEmail(existing.email)) &&
+          req.headers.get('x-user-role') !== 'super_admin')) {
+      return NextResponse.json({ error: 'La cuenta de fundador está reservada' }, { status: 403 });
+    }
     const nextWorkspaceId =
       body.workspaceId !== undefined ? String(body.workspaceId).trim() || existing.workspaceId : existing.workspaceId;
     const nextAllowedWorkspaceIds =
       body.allowedWorkspaceIds !== undefined
         ? normalizeAllowedWorkspaceIds(body.allowedWorkspaceIds, nextWorkspaceId)
         : normalizeAllowedWorkspaceIds(existing.allowedWorkspaceIds, nextWorkspaceId);
+
+    const scope = agencySession(req);
+    if (scope && (existing.roleId === 'super_admin' || !scope.allowedWorkspaceIds.includes(existing.workspaceId) ||
+        !scope.allowedWorkspaceIds.includes(nextWorkspaceId) || nextAllowedWorkspaceIds.some((id) => !scope.allowedWorkspaceIds.includes(id)) ||
+        (body.agencyId !== undefined && body.agencyId !== scope.agencyId))) return agencyForbidden();
 
     let nextAccessCode = existing.accessCode;
     if (body.accessCode !== undefined) {
@@ -498,6 +538,13 @@ export async function DELETE(req: NextRequest) {
     }
 
     const store = getFallbackStore();
+    const scope = agencySession(req);
+    if (scope) {
+      const { rows, error } = await fetchTeamFromDb();
+      if (error) return NextResponse.json({ error: 'No se pudo verificar el equipo' }, { status: 503 });
+      const target = rows.find((m) => m.id === id);
+      if (!target || target.roleId === 'super_admin' || !scope.allowedWorkspaceIds.includes(target.workspaceId)) return agencyForbidden();
+    }
     setFallbackStore(store.filter((m) => m.id !== id));
 
     if (shouldUseSupabase()) {

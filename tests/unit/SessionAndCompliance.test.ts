@@ -59,6 +59,13 @@ const { mockState, mockSupabase, mockContainer } = vi.hoisted(() => {
       };
     }
 
+    if (tableName === 'workspaces') {
+      return { select: () => ({ eq: (column: string, owner: string) => ({ order: async () => ({
+        data: column === 'owner_id' && owner === 'agency-owner' ? [{ id: 'ws-agency', agency_id: 'ag-qa' }] : [],
+        error: null,
+      }) }) }) };
+    }
+
     if (tableName === 'audit_logs') {
       return {
         select: vi.fn(() => {
@@ -490,7 +497,7 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
         data: {
           user: {
             id: 'sb-founder-1',
-            email: 'iparraguirre.marcos@gmail.com',
+            email: 'marcos@vectrasystems.com.ar',
             user_metadata: { full_name: 'Marco Iparraguirre' },
           },
         },
@@ -507,6 +514,26 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
       const founderJwtData = await founderJwtRes.json();
       expect(founderJwtData.authenticated).toBe(true);
       expect(founderJwtData.user.role).toBe('super_admin');
+      mockSupabase.auth.getUser.mockResolvedValueOnce({
+        data: { user: { id: 'agency-owner', email: 'iparraguirre.marcos@gmail.com', app_metadata: { role: 'superadmin' } } },
+        error: null,
+      });
+      const ownerRes = await postSession(new NextRequest('http://localhost:3000/api/auth/session', {
+        method: 'POST', body: JSON.stringify({ supabaseAccessToken: 'owner-jwt' }),
+      }));
+      expect(ownerRes.status).toBe(200);
+      expect((await ownerRes.json()).user).toMatchObject({
+        role: 'admin', workspaceId: 'ws-agency', allowedWorkspaceIds: ['ws-agency'],
+      });
+      const ownerCookie = ownerRes.cookies.get(SESSION_COOKIE_NAME)!.value;
+      const { DELETE: deleteWorkspace } = await import('@/app/api/workspaces/route');
+      expect((await deleteWorkspace(new NextRequest('http://localhost/api/workspaces?id=ws-agency', {
+        method: 'DELETE', headers: { cookie: `${SESSION_COOKIE_NAME}=${ownerCookie}` },
+      }))).status).toBe(403);
+      expect(verifySessionToken(createSessionToken({
+        userId: 'agency-owner', role: 'super_admin', email: 'iparraguirre.marcos@gmail.com',
+        workspaceId: 'ws-founder', allowedWorkspaceIds: ['ws-founder'],
+      }))).toBeNull();
       expect(founderJwtRes.cookies.get(SESSION_COOKIE_NAME)?.value).toMatch(/^v1\./);
 
       // Valid team member Supabase JWT -> resolves profile role & workspace scope
