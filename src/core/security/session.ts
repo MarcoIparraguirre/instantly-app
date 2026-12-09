@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { isFounderEmail } from './founder';
 import { UserRole, normalizeRole } from '@/types';
 
 export const SESSION_COOKIE_NAME = 'misender_session';
@@ -105,9 +106,9 @@ export function createSessionToken(input: CreateSessionTokenInput): string {
   const workspaceId =
     typeof input.workspaceId === 'string' && input.workspaceId.trim()
       ? input.workspaceId.trim()
-      : 'ws-founder';
+      : '';
 
-  const allowedSet = new Set<string>([workspaceId]);
+  const allowedSet = new Set<string>(workspaceId ? [workspaceId] : []);
   if (Array.isArray(input.allowedWorkspaceIds)) {
     for (const id of input.allowedWorkspaceIds) {
       if (typeof id === 'string' && id.trim()) {
@@ -174,6 +175,7 @@ export function verifySessionToken(token?: string | null): SessionPayload | null
       !parsed.userId ||
       typeof parsed.email !== 'string' ||
       !parsed.email ||
+      (parsed.role === 'super_admin' && !isFounderEmail(parsed.email)) ||
       typeof parsed.workspaceId !== 'string' ||
       !Array.isArray(parsed.allowedWorkspaceIds) ||
       typeof parsed.exp !== 'number' ||

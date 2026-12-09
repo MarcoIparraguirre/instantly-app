@@ -1,7 +1,15 @@
+import { isFounderEmail } from '@/core/security/founder';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/core/supabase/client';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const email = req.headers.get('x-user-email');
+  const role = req.headers.get('x-user-role');
+  if (!email || !role) return NextResponse.json({ error: 'Iniciá sesión' }, { status: 401 });
+  if (role !== 'super_admin' || !isFounderEmail(email)) {
+    return NextResponse.json({ id: req.headers.get('x-user-id'), email, fullName: email.split('@')[0],
+      roleId: role, roleName: role, company: '' }, { headers: { 'Cache-Control': 'no-store' } });
+  }
   try {
     const { data, error } = await supabase
       .from('user_profiles')
@@ -37,6 +45,10 @@ export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
     const { fullName, email, company, roleId } = body;
+    if (req.headers.get('x-user-role') !== 'super_admin' || !isFounderEmail(req.headers.get('x-user-email')) ||
+        typeof email !== 'string' || !isFounderEmail(email) || roleId !== 'super_admin') {
+      return NextResponse.json({ error: 'Acceso reservado al fundador' }, { status: 403 });
+    }
 
     const { data, error } = await supabase
       .from('user_profiles')

@@ -1,0 +1,12 @@
+REVOKE ALL ON SCHEMA misender FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON ALL TABLES IN SCHEMA misender FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA misender FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON ALL ROUTINES IN SCHEMA misender FROM PUBLIC, anon, authenticated;
+GRANT USAGE ON SCHEMA misender TO service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA misender TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA misender TO service_role;
+GRANT EXECUTE ON ALL ROUTINES IN SCHEMA misender TO service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA misender REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA misender REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA misender REVOKE ALL ON ROUTINES FROM PUBLIC, anon, authenticated;
+NOTIFY pgrst, 'reload schema';

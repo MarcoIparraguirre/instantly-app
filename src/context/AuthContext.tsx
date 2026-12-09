@@ -1,5 +1,7 @@
 'use client';
 
+import { FOUNDER_EMAIL, isFounderEmail } from '@/core/security/founder';
+export { isFounderEmail } from '@/core/security/founder';
 import React, {
   createContext,
   useContext,
@@ -107,12 +109,6 @@ const CURRENT_WORKSPACE_STORAGE_KEY = 'misender_current_workspace_id';
 const FOUNDER_SESSION_STORAGE_KEY = 'misender_founder_session';
 const CLEAN_BOOT_STORAGE_KEY = 'misender_clean_boot_v3';
 
-const FOUNDER_EMAILS = ['marcos@vectrasystems.com.ar', 'iparraguirre.marcos@gmail.com'];
-
-export function isFounderEmail(email?: string | null): boolean {
-  const clean = (email || '').trim().toLowerCase();
-  return FOUNDER_EMAILS.includes(clean);
-}
 
 function dispatchSessionReady(): void {
   if (typeof window !== 'undefined') {
@@ -147,9 +143,9 @@ function readStoredFounderSession(): StoredFounderSession | null {
   try {
     const raw = sessionStorage.getItem(FOUNDER_SESSION_STORAGE_KEY);
     if (!raw) return null;
-    if (raw === 'true') {
+    if (raw === 'true' && process.env.NODE_ENV !== 'production') {
       return {
-        email: FOUNDER_EMAILS[0],
+        email: FOUNDER_EMAIL,
         fullName: 'Marco Iparraguirre',
         company: 'Vectra Systems',
         id: 'admin-default',
@@ -279,8 +275,7 @@ function mapSupabaseUser(sbUser: SupabaseUser, teamMatch?: TeamMember | null): A
   const roleOverride = getSavedRoleOverride();
   const role = normalizeRole(
     (isFounderEmail(email) ? roleOverride || 'super_admin' : undefined) ||
-      teamMatch?.roleId ||
-      roleOverride ||
+      (teamMatch?.roleId === 'super_admin' ? undefined : teamMatch?.roleId) ||
       (typeof meta.role === 'string' ? meta.role : undefined) ||
       inferDefaultRoleFromEmail(email)
   );
@@ -635,7 +630,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const fullName = teamMatch?.fullName || s.email.split('@')[0] || 'Usuario';
           const role = isFounderEmail(s.email)
             ? getSavedRoleOverride() || 'super_admin'
-            : normalizeRole(teamMatch?.roleId || s.role);
+            : normalizeRole(s.role);
           const sessionUser: AuthUser = {
             id: teamMatch?.id || s.userId,
             email: s.email,
@@ -669,7 +664,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const hydrateStoredDemoUser = async () => {
         const serverAuthed = await hydrateFromServerSession();
-        if (serverAuthed || !active) return;
+        if (serverAuthed || !active || process.env.NODE_ENV === 'production') return;
 
         try {
           const demoRaw = localStorage.getItem(DEMO_USER_STORAGE_KEY);
@@ -947,6 +942,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const switchRole = useCallback((role: UserRole) => {
+    if (role === 'super_admin' && !isFounderEmail(userRef.current?.email)) return;
     const normalized = normalizeRole(role);
     try {
       localStorage.setItem(ROLE_OVERRIDE_STORAGE_KEY, normalized);
@@ -966,6 +962,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInAsRole = useCallback(
     async (role: UserRole, customUser?: Partial<AuthUser>) => {
       const activeUser = userRef.current;
+      if (role === 'super_admin' && !isFounderEmail(activeUser?.email)) return;
       if (activeUser && isFounderEmail(activeUser.email) && !readStoredFounderSession()) {
         persistFounderSession({
           email: activeUser.email,
@@ -1425,6 +1422,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {}
     }
 
+    if (process.env.NODE_ENV === 'production') {
+      clearFounderSession();
+      return;
+    }
     const restored = activateDemoUser(
       targetEmail,
       targetName,
@@ -1443,7 +1444,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isDemo: true,
     });
     await refreshWorkspaces();
-  }, [activateDemoUser, persistFounderSession, refreshWorkspaces]);
+  }, [activateDemoUser, clearFounderSession, persistFounderSession, refreshWorkspaces]);
 
   const signOut = useCallback(async () => {
     try {

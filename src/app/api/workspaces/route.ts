@@ -1,3 +1,4 @@
+import { agencyForbidden, agencySession } from '@/core/security/agencyScope';
 import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '@/core/supabase/client';
@@ -153,6 +154,13 @@ function filterWorkspaces(list: Workspace[], ownerId: string | null, agencyId: s
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
+    const scope = agencySession(req);
+    if (scope) {
+      const { rows, error } = await fetchWorkspacesFromDb();
+      if (error) return NextResponse.json({ error: 'No se pudo consultar la agencia' }, { status: 503 });
+      return NextResponse.json(filterWorkspaces(rows.filter((w) => scope.allowedWorkspaceIds.includes(w.id)),
+        searchParams.get('ownerId'), searchParams.get('agencyId')));
+    }
     const ownerId = searchParams.get('ownerId');
     const agencyId = searchParams.get('agencyId');
 
@@ -168,6 +176,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(filterWorkspaces(rows, ownerId, agencyId));
   } catch (err: unknown) {
+    if (agencySession(req)) return NextResponse.json({ error: 'No se pudo consultar la agencia' }, { status: 503 });
     console.warn('GET /api/workspaces unexpected error, using fallback:', getErrorMessage(err));
     return NextResponse.json(getFallbackStore());
   }
@@ -177,6 +186,13 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Partial<Workspace>;
 
+    const scope = agencySession(req);
+    if (scope) {
+      body.ownerId = scope.userId;
+      body.ownerEmail = scope.email;
+      body.agencyId = scope.agencyId;
+      delete body.id;
+    }
     if (typeof body?.name === 'string' && body.name.trim() === '') {
       return NextResponse.json({ error: 'Workspace name cannot be empty' }, { status: 400 });
     }
@@ -282,6 +298,8 @@ export async function PUT(req: NextRequest) {
     }
 
     const callerRole = req.headers.get('x-user-role')?.trim() || '';
+    const scope = agencySession(req);
+    if (scope && (!scope.allowedWorkspaceIds.includes(id) || body.agencyId !== undefined)) return agencyForbidden();
     const isRestrictedCaller = Boolean(callerRole && callerRole !== 'super_admin');
     if (isRestrictedCaller) {
       const privilegedFields = [
@@ -402,6 +420,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const store = getFallbackStore();
+    if (agencySession(req)) return agencyForbidden();
     setFallbackStore(store.filter((w) => w.id !== id));
 
     if (shouldUseSupabase()) {

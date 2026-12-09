@@ -76,6 +76,10 @@ export function proxy(req: NextRequest) {
   const sessionCookie = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   let validSession: ReturnType<typeof verifySessionToken> = null;
 
+  const managementRoute = ['/api/team', '/api/workspaces', '/api/user-profile'].includes(pathname);
+  if (managementRoute && !sessionCookie) {
+    return NextResponse.json({ error: 'Iniciá sesión' }, { status: 401 });
+  }
   if (sessionCookie) {
     validSession = verifySessionToken(sessionCookie);
     if (!validSession) {
@@ -86,6 +90,9 @@ export function proxy(req: NextRequest) {
     }
 
     if (validSession.role !== 'super_admin') {
+      if (managementRoute && req.method !== 'GET' && validSession.role !== 'admin') {
+        return NextResponse.json({ error: 'Acceso reservado al administrador' }, { status: 403 });
+      }
       const allowed = new Set(validSession.allowedWorkspaceIds || []);
       if (validSession.workspaceId) {
         allowed.add(validSession.workspaceId);
