@@ -9,11 +9,10 @@ import {
 } from '@/types';
 import {
   applyVerifiedMercadoPagoPayment,
-  applyWorkspaceUpdate,
+  applyBillingEvent,
   computePeriodEndIso,
   getBillingErrorMessage,
   isEventAlreadyProcessed,
-  markEventProcessed,
   resolveWorkspaceContext,
   verifyAndFetchMercadoPagoResource,
 } from '@/core/billing/billingActivation';
@@ -292,8 +291,8 @@ export async function POST(req: NextRequest) {
         lsEventName
       );
 
-      const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex').slice(0, 16);
-      const eventKey = `lemonsqueezy:${lsEventName}:${subscriptionId || bodyHash}:${nextStatus}`;
+      const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex');
+      const eventKey = `lemonsqueezy:${lsEventName}:${bodyHash}`;
       if (await isEventAlreadyProcessed(eventKey)) {
         const { existing } = await resolveWorkspaceContext(workspaceId);
         return NextResponse.json({
@@ -335,15 +334,14 @@ export async function POST(req: NextRequest) {
         };
       }
 
-      const updatedWorkspace = await applyWorkspaceUpdate(workspaceId, patch, nowIso);
-      await markEventProcessed({
+      const updatedWorkspace = await applyBillingEvent({
         id: eventKey,
         provider: 'lemonsqueezy',
         eventType: lsEventName,
         workspaceId,
         plan: resolvedPlan,
         status: nextStatus,
-      });
+      }, patch, nowIso);
       await recordAuditLog({
         workspaceId,
         action: `billing.lemonsqueezy.${lsEventName}`,
@@ -477,7 +475,7 @@ export async function POST(req: NextRequest) {
     const stripeEventId =
       event?.id !== undefined
         ? String(event.id)
-        : `${eventType}:${subscriptionId || dataObj?.id || crypto.createHash('sha256').update(rawBody).digest('hex').slice(0, 16)}`;
+        : `${eventType}:${subscriptionId || dataObj?.id || crypto.createHash('sha256').update(rawBody).digest('hex')}`;
     const eventKey = `stripe:${stripeEventId}`;
 
     if (await isEventAlreadyProcessed(eventKey)) {
@@ -560,15 +558,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const updatedWorkspace = await applyWorkspaceUpdate(workspaceId, patch, nowIso);
-    await markEventProcessed({
+    const updatedWorkspace = await applyBillingEvent({
       id: eventKey,
       provider: 'stripe',
       eventType,
       workspaceId,
       plan: resolvedPlan,
-      status: updatedWorkspace.subscriptionStatus,
-    });
+      status: patch.subscriptionStatus,
+    }, patch, nowIso);
     await recordAuditLog({
       workspaceId,
       action: `billing.stripe.${eventType}`,

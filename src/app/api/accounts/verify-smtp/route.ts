@@ -1,3 +1,4 @@
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { SmtpMailer } from '@/core/mailers/SmtpMailer';
@@ -14,14 +15,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { searchParams } = new URL(req.url);
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const accountId = typeof body.accountId === 'string' ? body.accountId.trim() : '';
-    const requestedWorkspaceId =
-      (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
-      searchParams.get('workspaceId')?.trim() ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      undefined;
+    const auth = await authorizeWorkspaceRequest(req, { bodyWorkspaceId: body.workspaceId, fallbackWorkspaceId: 'ws-primary' });
+    if (!auth.ok) return auth.response;
+    const requestedWorkspaceId = auth.workspaceId;
 
     if (!accountId) {
       return NextResponse.json({ error: 'accountId is required' }, { status: 400 });
@@ -58,6 +56,9 @@ export async function POST(req: NextRequest) {
       fromList.smtpPass === 'demo-pass' ||
       fromList.smtpPass === 'demo-app-pass';
 
+    if (isMockAccount && process.env.NODE_ENV === 'production') {
+      return NextResponse.json({ success:false, error:'Reconnect this mailbox with real credentials' }, { status:409 });
+    }
     if (isMockAccount) {
       return NextResponse.json({
         success: true,

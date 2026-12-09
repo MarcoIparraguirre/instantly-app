@@ -104,6 +104,7 @@ export function createDefaultTeamMembers(): TeamMember[] {
 }
 
 function getFallbackStore(): TeamMember[] {
+  if (process.env.NODE_ENV === 'production') return [];
   const g = globalThis as unknown as { __misenderTeamStore?: TeamMember[] };
   if (!g.__misenderTeamStore || g.__misenderTeamStore.length === 0) {
     g.__misenderTeamStore = createDefaultTeamMembers();
@@ -112,11 +113,13 @@ function getFallbackStore(): TeamMember[] {
 }
 
 function setFallbackStore(next: TeamMember[]): void {
+  if (process.env.NODE_ENV === 'production') return;
   const g = globalThis as unknown as { __misenderTeamStore?: TeamMember[] };
   g.__misenderTeamStore = next;
 }
 
 function shouldUseSupabase(): boolean {
+  if (process.env.NODE_ENV === 'production') return true;
   const hasEnv = Boolean(
     (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL) &&
       (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
@@ -272,11 +275,9 @@ async function isWorkspaceOwnedByCaller(
     const id = String(row.id ?? '').trim();
     if (id !== targetWorkspaceId) return false;
     const ownerId = String(row.owner_id ?? row.ownerId ?? '').trim();
-    const ownerEmail = String(row.owner_email ?? row.ownerEmail ?? '').trim().toLowerCase();
     const agencyId = String(row.agency_id ?? row.agencyId ?? '').trim();
 
     if (caller.userId && ownerId && ownerId === caller.userId) return true;
-    if (caller.email && ownerEmail && ownerEmail === caller.email) return true;
     if (caller.role === 'admin' && caller.agencyId && agencyId && agencyId === caller.agencyId) {
       return true;
     }
@@ -346,11 +347,10 @@ function scopeMembersForCaller(
   }
 
   if (cleanRequestedEmail && caller.email && cleanRequestedEmail === caller.email) {
-    return nonSuperMembers.filter((m) => m.email.trim().toLowerCase() === caller.email);
+    return nonSuperMembers.filter((m) => m.id === caller.userId);
   }
 
   return nonSuperMembers.filter((m) => {
-    if (caller.email && m.email.trim().toLowerCase() === caller.email) return true;
     if (caller.userId && m.id === caller.userId) return true;
     if (callerAllowed.has(m.workspaceId)) return true;
     if (m.allowedWorkspaceIds?.some((wsId) => callerAllowed.has(wsId))) return true;
@@ -436,11 +436,12 @@ export async function GET(req: NextRequest) {
 
     const { rows, error } = await fetchTeamFromDb();
     if (error) {
+      if (process.env.NODE_ENV === 'production') throw error;
       console.warn('GET /api/team Supabase error, using fallback:', error.message || error);
       return buildResponse(getFallbackStore());
     }
 
-    if (rows.length === 0) {
+    if (rows.length === 0 && process.env.NODE_ENV !== 'production') {
       const defaults = createDefaultTeamMembers();
       const table = supabase.from('user_profiles') as unknown as UserProfilesTableLike;
       if (typeof table.upsert === 'function') {
@@ -454,6 +455,7 @@ export async function GET(req: NextRequest) {
 
     return buildResponse(rows);
   } catch (err: unknown) {
+    if (process.env.NODE_ENV === 'production') return NextResponse.json({ error: 'Database unavailable' }, { status: 503, headers: NO_STORE_HEADERS });
     console.warn('GET /api/team unexpected error, using fallback:', getErrorMessage(err));
     const caller = resolveCallerIdentity(req);
     if (!caller && isSessionAuthEnforced()) {
@@ -598,7 +600,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const agencyId = caller.role === 'super_admin' ? requestedAgencyId : caller.agencyId || requestedAgencyId;
+    const agencyId = caller.role === 'super_admin' ? requestedAgencyId : caller.agencyId;
     const rawAccessCode =
       typeof body.accessCode === 'string' && body.accessCode.trim()
         ? body.accessCode.trim()
@@ -654,6 +656,7 @@ export async function POST(req: NextRequest) {
       if (typeof table.upsert === 'function') {
         const { error } = await upsertMemberToSupabase(table, persistedMember);
         if (error) {
+          if (process.env.NODE_ENV === 'production') throw error;
           console.warn('POST /api/team Supabase error, kept in fallback:', error.message);
         }
       }
@@ -812,6 +815,7 @@ export async function PUT(req: NextRequest) {
       if (typeof table.upsert === 'function') {
         const { error } = await upsertMemberToSupabase(table, updatedMember);
         if (error) {
+          if (process.env.NODE_ENV === 'production') throw error;
           console.warn('PUT /api/team Supabase error:', error.message);
         }
       }

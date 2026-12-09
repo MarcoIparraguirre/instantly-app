@@ -16,9 +16,11 @@ export async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const workspaceId = auth.workspaceId;
-    const access = await checkFeatureAccess(workspaceId, 'crm');
-    if (!access.allowed) {
-      return NextResponse.json(access, { status: access.status });
+    if (workspaceId || auth.caller?.role !== 'super_admin') {
+      const access = await checkFeatureAccess(workspaceId, 'crm');
+      if (!access.allowed) {
+        return NextResponse.json(access, { status: access.status });
+      }
     }
     const deals = await container.dealRepo.getDeals(workspaceId);
     return NextResponse.json(deals);
@@ -42,7 +44,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(access, { status: access.status });
     }
     const deal: Deal = {
-      id: body.id || `deal-${uuidv4()}`,
+      id: `deal-${uuidv4()}`,
       workspaceId,
       leadId: body.leadId || '',
       contactName: body.contactName,

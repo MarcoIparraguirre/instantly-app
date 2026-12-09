@@ -113,6 +113,11 @@ function mapRowToWorkspace(row: Record<string, unknown>): Workspace {
 
 export async function resolveWorkspaceById(workspaceId: string): Promise<Workspace | null> {
   if (!workspaceId) return null;
+  if (process.env.NODE_ENV === 'production') {
+    const { data, error } = await supabase.from('workspaces').select('*').eq('id', workspaceId).maybeSingle();
+    if (error) throw new Error('Workspace lookup unavailable');
+    return data ? mapRowToWorkspace(data) : null;
+  }
 
   if (shouldUseSupabase()) {
     try {
@@ -151,7 +156,7 @@ export async function resolveWorkspaceById(workspaceId: string): Promise<Workspa
 
 function checkWorkspaceWriteStatus(ws: Workspace): QuotaCheckResult | null {
   const status = ws.subscriptionStatus || 'trialing';
-  if (status === 'canceled' || status === 'past_due') {
+  if (status !== 'active' && status !== 'trialing') {
     return {
       allowed: false,
       status: 402,
@@ -164,9 +169,9 @@ function checkWorkspaceWriteStatus(ws: Workspace): QuotaCheckResult | null {
     };
   }
 
-  if (status === 'trialing' && ws.trialEndsAt) {
-    const endsAtMs = Date.parse(ws.trialEndsAt);
-    if (Number.isFinite(endsAtMs) && endsAtMs < Date.now()) {
+  if (status === 'trialing' && (ws.trialEndsAt || process.env.NODE_ENV === 'production')) {
+    const endsAtMs = Date.parse(ws.trialEndsAt || '');
+    if (!Number.isFinite(endsAtMs) || endsAtMs <= Date.now()) {
       return {
         allowed: false,
         status: 402,
@@ -180,7 +185,7 @@ function checkWorkspaceWriteStatus(ws: Workspace): QuotaCheckResult | null {
 
   if (status === 'active' && ws.currentPeriodEnd) {
     const periodEndMs = Date.parse(ws.currentPeriodEnd);
-    if (Number.isFinite(periodEndMs) && periodEndMs < Date.now()) {
+    if (!Number.isFinite(periodEndMs) || periodEndMs <= Date.now()) {
       return {
         allowed: false,
         status: 402,
@@ -195,16 +200,26 @@ function checkWorkspaceWriteStatus(ws: Workspace): QuotaCheckResult | null {
   return null;
 }
 
+async function countWorkspaceRows(table: 'sender_accounts' | 'leads', workspaceId: string): Promise<number> {
+  const { count, error } = await supabase.from(table).select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
+  if (error || count === null) throw new Error('Workspace usage unavailable');
+  return count;
+}
+
 export async function checkAccountQuota(
   workspaceId: string,
   incomingNewAccounts: number
 ): Promise<QuotaCheckResult> {
+  if (!workspaceId && process.env.NODE_ENV === 'production') {
+    return { allowed: false, status: 403, code: 'SUBSCRIPTION_INACTIVE', error: 'Workspace required' };
+  }
   if (!workspaceId || incomingNewAccounts <= 0) {
     return { allowed: true };
   }
 
   const ws = await resolveWorkspaceById(workspaceId);
   if (!ws) {
+    if (process.env.NODE_ENV === 'production') return { allowed: false, status: 403, code: 'SUBSCRIPTION_INACTIVE', error: 'Unknown workspace' };
     return { allowed: true };
   }
 
@@ -216,8 +231,9 @@ export async function checkAccountQuota(
     return { allowed: true, workspace: ws, limits };
   }
 
-  const existing = await container.accountRepo.getAccounts(workspaceId);
-  const current = existing.length;
+  const current = process.env.NODE_ENV === 'production'
+    ? await countWorkspaceRows('sender_accounts', workspaceId)
+    : (await container.accountRepo.getAccounts(workspaceId)).length;
   if (current + incomingNewAccounts > limits.maxAccounts) {
     const scopeLabel = limits.isTrial ? 'la prueba gratuita' : `tu plan ${SAAS_PLANS[normalizePlan(ws.plan)].name}`;
     return {
@@ -240,12 +256,16 @@ export async function checkLeadQuota(
   workspaceId: string,
   incomingNewLeads: number
 ): Promise<QuotaCheckResult> {
+  if (!workspaceId && process.env.NODE_ENV === 'production') {
+    return { allowed: false, status: 403, code: 'SUBSCRIPTION_INACTIVE', error: 'Workspace required' };
+  }
   if (!workspaceId || incomingNewLeads <= 0) {
     return { allowed: true };
   }
 
   const ws = await resolveWorkspaceById(workspaceId);
   if (!ws) {
+    if (process.env.NODE_ENV === 'production') return { allowed: false, status: 403, code: 'SUBSCRIPTION_INACTIVE', error: 'Unknown workspace' };
     return { allowed: true };
   }
 
@@ -253,8 +273,9 @@ export async function checkLeadQuota(
   if (statusBlock) return statusBlock;
 
   const limits = getEffectiveWorkspaceLimits(ws);
-  const existing = await container.leadRepo.getLeads(undefined, workspaceId);
-  const current = existing.length;
+  const current = process.env.NODE_ENV === 'production'
+    ? await countWorkspaceRows('leads', workspaceId)
+    : (await container.leadRepo.getLeads(undefined, workspaceId)).length;
 
   if (current + incomingNewLeads > limits.maxLeads) {
     const scopeLabel = limits.isTrial ? 'la prueba gratuita' : `tu plan ${SAAS_PLANS[normalizePlan(ws.plan)].name}`;
@@ -278,12 +299,16 @@ export async function checkAndConsumeVerificationCredits(
   workspaceId: string | undefined,
   creditsNeeded: number
 ): Promise<QuotaCheckResult> {
+  if (!workspaceId && process.env.NODE_ENV === 'production') {
+    return { allowed: false, status: 403, code: 'SUBSCRIPTION_INACTIVE', error: 'Workspace required' };
+  }
   if (!workspaceId || creditsNeeded <= 0) {
     return { allowed: true };
   }
 
   const ws = await resolveWorkspaceById(workspaceId);
   if (!ws) {
+    if (process.env.NODE_ENV === 'production') return { allowed: false, status: 403, code: 'SUBSCRIPTION_INACTIVE', error: 'Unknown workspace' };
     return { allowed: true };
   }
 
@@ -305,6 +330,12 @@ export async function checkAndConsumeVerificationCredits(
     };
   }
 
+  if (process.env.NODE_ENV === 'production') {
+    const { data, error } = await supabase.rpc('consume_credits', { p_workspace: workspaceId, p_amount: creditsNeeded, p_cap: limits.credits });
+    if (error) throw new Error('Credit accounting unavailable');
+    if (typeof data !== 'number') return { allowed: false, status: 403, code: 'QUOTA_EXCEEDED', resource: 'credits', error: 'Insufficient verification credits' };
+    return { allowed: true, workspace: { ...ws, credits: data }, limits: { ...limits, credits: data } };
+  }
   const nextCredits = Math.max(0, limits.credits - creditsNeeded);
   const fallback = getFallbackWorkspaces();
   const idx = fallback.findIndex((w) => w.id === workspaceId);
@@ -339,6 +370,14 @@ export async function checkAndConsumeVerificationCredits(
 }
 
 async function listAllWorkspaces(): Promise<Workspace[]> {
+  if (process.env.NODE_ENV === 'production') {
+    const { readPages } = await import('../storage/supabase/readPages');
+    return readPages(async (offset, size) => {
+      const { data, error } = await supabase.from('workspaces').select('*').order('id').range(offset, offset + size - 1);
+      if (error) throw error;
+      return (data || []).map(mapRowToWorkspace);
+    });
+  }
   if (shouldUseSupabase()) {
     try {
       const table = supabase.from('workspaces') as unknown as {
@@ -401,12 +440,16 @@ export async function checkFeatureAccess(
   workspaceId: string | undefined,
   feature: PlanFeatureKey
 ): Promise<QuotaCheckResult> {
+  if (!workspaceId && process.env.NODE_ENV === 'production') {
+    return { allowed: false, status: 403, code: 'SUBSCRIPTION_INACTIVE', error: 'Workspace required' };
+  }
   if (!workspaceId) {
     return { allowed: true };
   }
 
   const ws = await resolveWorkspaceById(workspaceId);
   if (!ws) {
+    if (process.env.NODE_ENV === 'production') return { allowed: false, status: 403, code: 'SUBSCRIPTION_INACTIVE', error: 'Unknown workspace' };
     return { allowed: true };
   }
 
@@ -448,10 +491,8 @@ export async function checkWorkspaceCreationQuota(params: {
 
   const cleanAgencyId = typeof params.agencyId === 'string' ? params.agencyId.trim() : '';
   const cleanOwnerId = typeof params.ownerId === 'string' ? params.ownerId.trim() : '';
-  const cleanOwnerEmail =
-    typeof params.ownerEmail === 'string' ? params.ownerEmail.trim().toLowerCase() : '';
 
-  if (!cleanAgencyId && !cleanOwnerId && !cleanOwnerEmail) {
+  if (!cleanAgencyId && !cleanOwnerId) {
     return { allowed: true };
   }
 
@@ -459,9 +500,7 @@ export async function checkWorkspaceCreationQuota(params: {
   const siblings = allWorkspaces.filter((w) => {
     if (cleanAgencyId && w.agencyId === cleanAgencyId) return true;
     if (cleanOwnerId && w.ownerId === cleanOwnerId) return true;
-    if (cleanOwnerEmail && (w.ownerEmail || '').trim().toLowerCase() === cleanOwnerEmail) {
-      return true;
-    }
+
     return false;
   });
 
@@ -566,6 +605,7 @@ export async function checkTeamSeatQuota(
 
   const ws = await resolveWorkspaceById(workspaceId);
   if (!ws) {
+    if (process.env.NODE_ENV === 'production') return { allowed: false, status: 403, code: 'SUBSCRIPTION_INACTIVE', error: 'Unknown workspace' };
     return { allowed: true };
   }
 

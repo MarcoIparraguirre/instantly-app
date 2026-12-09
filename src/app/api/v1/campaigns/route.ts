@@ -4,9 +4,9 @@ import { container } from '@/core/container';
 import { Campaign } from '@/types';
 import {
   applyMarketReviewAckToOptions,
-  getEligibleLeadsForDispatch,
-  getMissingMarketReviewCountries
+  missingReviewCountries
 } from '@/core/services/MarketReviewGuard';
+import { campaignAudience } from '@/core/services/campaignAudience';
 import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
 import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
@@ -110,16 +110,12 @@ export async function POST(req: NextRequest) {
       const marketReviewAcknowledged = body.marketReviewAcknowledged === true;
 
       if (action === 'activate' || (action === 'dispatch' && !simulationOnly)) {
-        const leads =
-          typeof container.leadRepo?.getLeads === 'function'
-            ? await container.leadRepo.getLeads(campaign.id, campaignWs)
-            : [];
-        const eligibleLeads = getEligibleLeadsForDispatch(campaign, leads);
-        const missingCountries = getMissingMarketReviewCountries(campaign, eligibleLeads);
+        const audience = await campaignAudience(campaign, container.leadRepo);
+        const missingCountries = missingReviewCountries(campaign, audience.countries);
 
         if (missingCountries.length > 0) {
           if (marketReviewAcknowledged) {
-            const actorEmail = req.headers.get('x-user-email')?.trim() || undefined;
+            const actorEmail = auth.caller?.email || undefined;
             campaign.options = applyMarketReviewAckToOptions(campaign, missingCountries, actorEmail);
             await container.campaignRepo.saveCampaign(campaign);
           } else {

@@ -7,8 +7,9 @@ export class WebhookRepository implements IWebhookRepository {
 
   constructor(private driver: IJsonStorageDriver) {}
 
-  async getWebhooks(): Promise<WebhookItem[]> {
-    return this.driver.read<WebhookItem[]>(this.key, []);
+  async getWebhooks(workspaceId?: string): Promise<WebhookItem[]> {
+    const hooks = this.driver.read<WebhookItem[]>(this.key, []);
+    return workspaceId ? hooks.filter(w => (w.workspaceId || 'ws-primary') === workspaceId) : hooks;
   }
 
   async saveWebhook(webhook: WebhookItem): Promise<void> {

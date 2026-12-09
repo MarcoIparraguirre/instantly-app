@@ -11,6 +11,10 @@ const { mockState, mockSupabase } = vi.hoisted(() => {
   };
 
   const fromMock = vi.fn((tableName: string) => {
+    if (tableName === 'user_sessions') return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: {
+      id: 'fixture-session', user_id: 'admin-default', email: 'marcos@vectrasystems.com.ar', role: 'super_admin',
+      workspace_id: 'ws-founder', last_seen_at: new Date().toISOString(), expires_at: new Date(Date.now()+60000).toISOString(),
+    }, error: null }) }) }) };
     if (tableName === 'payment_gateways') {
       return {
         select: vi.fn(async () => {
@@ -177,6 +181,7 @@ describe('Super Admin Payment Gateways (Encrypted-at-Rest & Fail-Closed)', () =>
 
   function makeSuperAdminCookie(): string {
     return createSessionToken({
+      sid: 'fixture-session',
       userId: 'admin-default',
       email: 'marcos@vectrasystems.com.ar',
       role: 'super_admin',

@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import {
   SESSION_COOKIE_NAME,
   isSessionAuthEnforced,
+  isStrictProductionSessionMode,
   isValidMutationOrigin,
   verifySessionToken,
 } from '@/core/security/session';
@@ -36,10 +37,32 @@ function safeSecretEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-export function proxy(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const method = req.method.toUpperCase();
   const isMutating = MUTATING_METHODS.has(method);
+
+  if (Number(req.headers.get('content-length')) > 2 * 1024 * 1024) {
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  }
+
+  if (isMutating && req.body) {
+    const reader = req.clone().body?.getReader();
+    let bytes = 0;
+    if (reader) {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          bytes += value.byteLength;
+          if (bytes > 2 * 1024 * 1024) {
+            void reader.cancel();
+            return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+          }
+        }
+      } finally { reader.releaseLock(); }
+    }
+  }
 
   // 1. Allow public endpoints (tracking telemetry, auth session, billing webhooks, health)
   if (isPublicApiRoute(pathname)) {
@@ -102,6 +125,10 @@ export function proxy(req: NextRequest) {
 
   if (sessionCookie) {
     validSession = verifySessionToken(sessionCookie);
+    if (validSession && isStrictProductionSessionMode()) {
+      const { validateServerSession } = await import('@/core/security/sessionStore');
+      if (!(await validateServerSession(validSession.sid, { touch: false })).valid) validSession = null;
+    }
     if (!validSession) {
       return NextResponse.json(
         { error: 'Unauthorized: Invalid or expired session' },
@@ -208,8 +235,11 @@ export function proxy(req: NextRequest) {
   const providedKey =
     req.headers.get('x-api-key') ||
     req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+  if (!sessionCookie && providedKey && pathname.startsWith('/api/v1/')) {
+    return NextResponse.next({ request: { headers: reqHeaders } });
+  }
   const hasValidApiKey = Boolean(
-    requiredApiKey &&
+    !isStrictProductionSessionMode() && requiredApiKey &&
       providedKey &&
       safeSecretEqual(providedKey.trim(), requiredApiKey.trim())
   );

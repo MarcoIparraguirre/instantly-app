@@ -1,3 +1,4 @@
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { container } from '@/core/container';
@@ -82,29 +83,6 @@ function selectPersistableContacts(
   return verified;
 }
 
-async function resolveWorkspaceId(
-  req: NextRequest,
-  bodyWorkspaceId: unknown,
-  campaignId?: string
-): Promise<string> {
-  const { searchParams } = new URL(req.url);
-  const explicit =
-    asOptionalString(bodyWorkspaceId) ||
-    searchParams.get('workspaceId')?.trim() ||
-    req.headers.get('x-workspace-id')?.trim();
-
-  if (explicit) return explicit;
-
-  if (campaignId && typeof container.campaignRepo?.getCampaignById === 'function') {
-    const campaign = await container.campaignRepo.getCampaignById(campaignId);
-    if (campaign?.workspaceId) {
-      return campaign.workspaceId;
-    }
-  }
-
-  return 'ws-primary';
-}
-
 export async function POST(req: NextRequest) {
   try {
     let body: Record<string, unknown>;
@@ -119,7 +97,13 @@ export async function POST(req: NextRequest) {
     }
 
     const campaignId = asOptionalString(body.campaignId) || 'campaign-1';
-    const workspaceId = await resolveWorkspaceId(req, body.workspaceId, campaignId);
+    const auth = await authorizeWorkspaceRequest(req, { bodyWorkspaceId: body?.workspaceId, fallbackWorkspaceId: 'ws-primary' });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId || 'ws-primary';
+    if (body.saveToCampaign === true && campaignId) {
+      const campaign = await container.campaignRepo.getCampaignById(campaignId);
+      if (!campaign || (campaign.workspaceId || 'ws-primary') !== workspaceId) return NextResponse.json({error:'Campaign not found'}, {status:404});
+    }
     const saveToCampaign = body.saveToCampaign === true;
 
     const sharedDefaults = {

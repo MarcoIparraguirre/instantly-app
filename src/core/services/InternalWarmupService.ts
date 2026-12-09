@@ -1,3 +1,5 @@
+import { mailboxToken, imapLogin, imapOAuthResponse } from '../mailers/mailboxOAuth';
+import { publicMailAddress } from '../security/ssrfValidator';
 import tls from 'tls';
 import { v4 as uuidv4 } from 'uuid';
 import { SenderAccount } from '@/types';
@@ -344,7 +346,7 @@ export class InternalWarmupService {
     }
 
     // 4. Pool partner fallback for single-mailbox workspaces
-    if (allowPoolFallback) {
+    if (allowPoolFallback && process.env.NODE_ENV !== 'production') {
       const fallbacks = getPoolFallbackPartners().filter(
         (p) => p.email.toLowerCase().trim() !== senderEmail
       );
@@ -381,9 +383,7 @@ export class InternalWarmupService {
       this.accountRepo.getAccounts(options?.workspaceId)
     )) as WarmupSenderAccount[];
 
-    const allGlobalAccounts = options?.workspaceId
-      ? ((await Promise.resolve(this.accountRepo.getAccounts())) as WarmupSenderAccount[])
-      : scopedAccounts;
+    const allGlobalAccounts = scopedAccounts;
 
     const activeWarmupAccounts = scopedAccounts.filter(
       (a) => (a.status === 'active' || !a.status) && a.warmupEnabled !== false
@@ -510,6 +510,7 @@ export class InternalWarmupService {
           : 'error';
 
         await this.warmupRepo.logWarmup({
+          workspaceId: sender.workspaceId || 'ws-primary',
           fromAccountId: sender.id,
           toAccountId: partner.id,
           subject,
@@ -570,6 +571,7 @@ export class InternalWarmupService {
             : 'error';
 
           await this.warmupRepo.logWarmup({
+            workspaceId: sender.workspaceId || 'ws-primary',
             fromAccountId: partner.id,
             toAccountId: sender.id,
             subject: replySubject,
@@ -582,6 +584,7 @@ export class InternalWarmupService {
         } catch {
           replyStatus = 'error';
           await this.warmupRepo.logWarmup({
+            workspaceId: sender.workspaceId || 'ws-primary',
             fromAccountId: partner.id,
             toAccountId: sender.id,
             subject: replySubject,
@@ -614,6 +617,7 @@ export class InternalWarmupService {
         });
         await Promise.resolve(this.accountRepo.saveAccount(failedSender));
         await this.warmupRepo.logWarmup({
+          workspaceId: sender.workspaceId || 'ws-primary',
           fromAccountId: sender.id,
           toAccountId: partner.id,
           subject,
@@ -692,7 +696,7 @@ export class InternalWarmupService {
       } else if (!isAccountMockOrDemo(account) && !process.env.VITEST) {
         const imapHost = resolveImapHost(account.smtpHost);
         const imapUser = account.smtpUser || account.email;
-        const imapRes = await this.scanAndRescueImapSpam(imapHost, imapUser, account.smtpPass);
+        const imapRes = await this.scanAndRescueImapSpam(imapHost, imapUser, account.smtpPass, await mailboxToken(account, imapHost, 'imap'));
         result.foldersScanned = imapRes.foldersScanned;
         result.scanned = imapRes.scanned;
         result.foundInSpam = imapRes.foundInSpam;
@@ -720,7 +724,8 @@ export class InternalWarmupService {
   private async scanAndRescueImapSpam(
     host: string,
     user: string,
-    pass: string
+    pass: string,
+    accessToken?: string
   ): Promise<Omit<WarmupSpamRescueResult, 'accountId' | 'email'>> {
     const foldersToTry = ['[Gmail]/Spam', 'Junk', 'Spam'];
     const foldersScanned: string[] = [];
@@ -732,7 +737,7 @@ export class InternalWarmupService {
 
     for (const folder of foldersToTry) {
       try {
-        const folderRes = await this.rescueSingleImapFolder(host, user, pass, folder);
+        const folderRes = await this.rescueSingleImapFolder(host, user, pass, folder, accessToken);
         if (folderRes.selected) {
           foldersScanned.push(folder);
           scanned += folderRes.scanned;
@@ -748,11 +753,12 @@ export class InternalWarmupService {
     return { foldersScanned, scanned, foundInSpam, rescued, rescuedSubjects, errors };
   }
 
-  private rescueSingleImapFolder(
+  private async rescueSingleImapFolder(
     host: string,
     user: string,
     pass: string,
-    folder: string
+    folder: string,
+    accessToken?: string
   ): Promise<{
     selected: boolean;
     scanned: number;
@@ -760,6 +766,7 @@ export class InternalWarmupService {
     rescued: number;
     rescuedSubjects: string[];
   }> {
+    const address = await publicMailAddress(host);
     return new Promise((resolve, reject) => {
       let buffer = '';
       let step: 'greeting' | 'login' | 'select' | 'fetch' | 'copy' | 'store' | 'expunge' | 'done' =
@@ -771,10 +778,10 @@ export class InternalWarmupService {
 
       const socket = tls.connect(
         {
-          host,
+          host: address,
           port: 993,
           servername: host,
-          rejectUnauthorized: process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0',
+          rejectUnauthorized: true,
           minVersion: 'TLSv1.2'
         },
         () => {}
@@ -810,17 +817,20 @@ export class InternalWarmupService {
         reject(err);
       });
 
+      let sentOAuthResponse = false;
       socket.on('data', (chunk: string) => {
         buffer += chunk;
 
         if (step === 'greeting' && buffer.includes('* OK')) {
           step = 'login';
           buffer = '';
-          const safeUser = user.replace(/[\r\n"]/g, '').trim();
-          const safePass = pass.replace(/[\r\n]/g, '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-          socket.write(`A1 LOGIN "${safeUser}" "${safePass}"\r\n`);
+          socket.write(imapLogin(user, pass, accessToken));
         } else if (step === 'login') {
-          if (buffer.includes('A1 OK')) {
+          if (accessToken && /^\+[^\r\n]*\r\n/.test(buffer)) {
+            buffer = '';
+            socket.write(sentOAuthResponse ? '\r\n' : imapOAuthResponse(user, accessToken));
+            sentOAuthResponse = true;
+          } else if (buffer.includes('A1 OK')) {
             step = 'select';
             buffer = '';
             const safeFolder = folder.replace(/[\r\n"]/g, '');

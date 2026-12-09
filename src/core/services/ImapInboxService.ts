@@ -1,3 +1,5 @@
+import { mailboxToken, imapLogin, imapOAuthResponse } from '../mailers/mailboxOAuth';
+import { publicMailAddress } from '../security/ssrfValidator';
 import tls from 'tls';
 import { Lead, SenderAccount, EmailThread, Campaign } from '@/types';
 
@@ -124,8 +126,12 @@ export class ImapInboxService {
   async syncAccountInbox(
     account: SenderAccount,
     leads: Lead[],
-    campaigns: Campaign[]
+    campaigns: Campaign[],
+    loadMatchedLeads = false
   ): Promise<{
+    hasMore?: boolean;
+    matchedLeads?: Lead[];
+    acknowledge?: () => Promise<void>;
     threads: EmailThread[];
     bouncedEmails: { email: string; reason: string; timestamp: string }[];
     repliedEmails: string[];
@@ -138,27 +144,68 @@ export class ImapInboxService {
       return { threads: [], bouncedEmails: [], repliedEmails: [] };
     }
 
-    const rawFetchOutput = await this.fetchRecentImapMessages(imapHost, user, pass, 35);
-    return this.parseImapFetchResponse(rawFetchOutput, account, leads, campaigns);
+    const database = process.env.NODE_ENV === 'production' ? (await import('../supabase/client')).supabase : null;
+    const workspaceId = account.workspaceId || 'ws-primary';
+    let previous: { validity: string; last_uid: number } | null = null;
+    if (database) {
+      const { data, error } = await database.from('inbox_cursors').select('validity,last_uid')
+        .eq('workspace_id', workspaceId).eq('account_id', account.id).order('updated_at', { ascending: false }).limit(1).maybeSingle();
+      if (error) throw error;
+      previous = data;
+    }
+    const batch = await this.fetchRecentImapMessages(imapHost, user, pass, previous, await mailboxToken(account, imapHost, 'imap'));
+    let campaignNames: Pick<Campaign,'id'|'name'>[] = campaigns;
+    if (loadMatchedLeads && database) {
+      const {leadFromRow} = await import('../storage/supabase/SupabaseLeadRepository');
+      const addresses = [...new Set((batch.raw.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map(s=>s.toLowerCase()))];
+      leads = [];
+      for (let start=0; start<addresses.length; start+=100) {
+        const {readPages} = await import('../storage/supabase/readPages');
+        const matches = await readPages<Lead>(async (offset,size) => {
+          const {data,error} = await database.rpc('inbox_matches',{p_workspace:workspaceId,p_emails:addresses.slice(start,start+100)})
+            .order('id').range(offset,offset+size-1);
+          if (error) throw error;
+          return (data || []).map(leadFromRow);
+        });
+        leads.push(...matches);
+      }
+      const ids = [...new Set(leads.map(lead => lead.campaignId))];
+      campaignNames = [];
+      for (let start = 0; start < ids.length; start += 100) {
+        const {data,error} = await database.from('campaigns').select('id,name').eq('workspace_id',workspaceId).in('id',ids.slice(start,start+100));
+        if (error) throw error;
+        campaignNames.push(...(data || []));
+      }
+    }
+    const result = this.parseImapFetchResponse(batch.raw, account, leads, campaignNames, batch.validity);
+    const acknowledge = database && batch.lastUid ? async () => {
+      const { error } = await database.rpc('advance_inbox_cursor', { p_workspace: workspaceId, p_account: account.id, p_validity: batch.validity, p_uid: batch.lastUid });
+      if (error) throw error;
+    } : undefined;
+    return { ...result, acknowledge, hasMore: batch.hasMore, ...(loadMatchedLeads ? { matchedLeads:leads } : {}) };
   }
 
-  private fetchRecentImapMessages(
+  private async fetchRecentImapMessages(
     host: string,
     user: string,
     pass: string,
-    limit: number = 35
-  ): Promise<string> {
+    previous: { validity: string; last_uid: number } | null,
+    accessToken?: string
+  ): Promise<{ raw: string; validity: string; lastUid: number; hasMore: boolean }> {
+    const address = await publicMailAddress(host);
     return new Promise((resolve, reject) => {
       let buffer = '';
       let step: 'greeting' | 'login' | 'select' | 'fetch' | 'done' = 'greeting';
-      let existsCount = 0;
+      let validity = '';
+      let lastUid = 0;
+      let hasMore = false;
 
       const socket = tls.connect(
         {
-          host,
+          host: address,
           port: 993,
           servername: host,
-          rejectUnauthorized: process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0',
+          rejectUnauthorized: true,
           minVersion: 'TLSv1.2'
         },
         () => {}
@@ -169,8 +216,8 @@ export class ImapInboxService {
         try {
           socket.destroy();
         } catch {}
-        resolve(buffer);
-      }, 9500);
+        reject(new Error('IMAP fetch timed out'));
+      }, 15000);
 
       const finish = (result: string) => {
         clearTimeout(timeout);
@@ -178,7 +225,7 @@ export class ImapInboxService {
           socket.write('A4 LOGOUT\r\n');
           socket.end();
         } catch {}
-        resolve(result);
+        resolve({ raw: result, validity, lastUid, hasMore });
       };
 
       socket.on('error', (err) => {
@@ -186,17 +233,21 @@ export class ImapInboxService {
         reject(err);
       });
 
+      let sentOAuthResponse = false;
       socket.on('data', (chunk: string) => {
         buffer += chunk;
+        if (buffer.length > 2 * 1024 * 1024) { socket.destroy(new Error('IMAP response too large')); return; }
 
         if (step === 'greeting' && buffer.includes('* OK')) {
           step = 'login';
           buffer = '';
-          const safeUser = user.replace(/[\r\n"]/g, '').trim();
-          const safePass = pass.replace(/[\r\n]/g, '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-          socket.write(`A1 LOGIN "${safeUser}" "${safePass}"\r\n`);
+          socket.write(imapLogin(user, pass, accessToken));
         } else if (step === 'login') {
-          if (buffer.includes('A1 OK')) {
+          if (accessToken && /^\+[^\r\n]*\r\n/.test(buffer)) {
+            buffer = '';
+            socket.write(sentOAuthResponse ? '\r\n' : imapOAuthResponse(user, accessToken));
+            sentOAuthResponse = true;
+          } else if (buffer.includes('A1 OK')) {
             step = 'select';
             buffer = '';
             socket.write('A2 SELECT INBOX\r\n');
@@ -206,28 +257,23 @@ export class ImapInboxService {
             reject(new Error('Autenticación IMAP rechazada'));
           }
         } else if (step === 'select') {
-          const existsMatch = buffer.match(/\*\s+(\d+)\s+EXISTS/);
-          if (existsMatch) {
-            existsCount = parseInt(existsMatch[1], 10);
-          }
-          if (buffer.includes('A2 OK')) {
-            if (existsCount === 0) {
-              step = 'done';
-              finish('');
-              return;
+          if (/^A2 OK\b/im.test(buffer)) {
+            validity = buffer.match(/\[UIDVALIDITY (\d+)\]/i)?.[1] || '';
+            const nextUid = Number(buffer.match(/\[UIDNEXT (\d+)\]/i)?.[1]);
+            if (!validity || !Number.isSafeInteger(nextUid) || nextUid < 1) {
+              socket.destroy(new Error('Mailbox UID metadata unavailable')); return;
             }
+            const first = previous?.validity === validity ? Number(previous.last_uid) + 1 : 1;
+            lastUid = Math.min(nextUid - 1, first + 99);
+            hasMore = lastUid < nextUid - 1;
+            if (first > lastUid) { step = 'done'; finish(''); return; }
             step = 'fetch';
             buffer = '';
-            const startSeq = Math.max(1, existsCount - limit + 1);
-            socket.write(
-              `A3 FETCH ${startSeq}:${existsCount} (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)] BODY.PEEK[TEXT]<0.2048>)\r\n`
-            );
-          } else if (buffer.includes('A2 NO') || buffer.includes('A2 BAD')) {
-            step = 'done';
-            finish('');
-          }
+            socket.write(`A3 UID FETCH ${first}:${lastUid} (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)] BODY.PEEK[TEXT]<0.2048>)\r\n`);
+          } else if (/^A2 (NO|BAD)\b/im.test(buffer)) socket.destroy(new Error('Mailbox selection failed'));
         } else if (step === 'fetch') {
-          if (buffer.includes('A3 OK') || buffer.includes('A3 NO') || buffer.includes('A3 BAD')) {
+          if (/^A3 (NO|BAD)\b/im.test(buffer)) socket.destroy(new Error('Mailbox fetch failed'));
+          if (/^A3 OK\b/im.test(buffer)) {
             step = 'done';
             finish(buffer);
           }
@@ -240,7 +286,8 @@ export class ImapInboxService {
     raw: string,
     account: SenderAccount,
     leads: Lead[],
-    campaigns: Campaign[]
+    campaigns: Pick<Campaign,'id'|'name'>[],
+    validity = 'legacy'
   ): {
     threads: EmailThread[];
     bouncedEmails: { email: string; reason: string; timestamp: string }[];
@@ -255,7 +302,7 @@ export class ImapInboxService {
       }
     }
 
-    const campaignById = new Map<string, Campaign>();
+    const campaignById = new Map<string, Pick<Campaign,'id'|'name'>>();
     for (const c of campaigns) {
       campaignById.set(c.id, c);
     }
@@ -270,7 +317,8 @@ export class ImapInboxService {
     for (let i = 0; i < blocks.length; i++) {
       const block = blocks[i];
       const uidMatch = block.match(/UID\s+(\d+)/i);
-      const uid = uidMatch ? uidMatch[1] : `${Date.now()}-${i}`;
+      if (!uidMatch) continue;
+      const uid = `${account.id}-${validity}-${uidMatch[1]}`;
 
       const fromMatch = block.match(/^From:\s*(.+)$/im);
       const subjectMatch = block.match(/^Subject:\s*(.+)$/im);

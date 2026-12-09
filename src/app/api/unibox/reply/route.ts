@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
 
     if (
       typeof container.blocklistRepo?.isBlocked === 'function' &&
-      (await container.blocklistRepo.isBlocked(thread.leadEmail))
+      (await container.blocklistRepo.isBlocked(thread.leadEmail, thread.workspaceId))
     ) {
       return NextResponse.json(
         {

@@ -49,8 +49,8 @@ import {
   PUT as putAutomations,
   DELETE as deleteAutomations
 } from '@/app/api/automations/route';
-import { GET as getCronUniboxSync, POST as postCronUniboxSync } from '@/app/api/cron/unibox-sync/route';
-import { GET as getCronDispatch } from '@/app/api/cron/dispatch/route';
+import { POST as postCronUniboxSync } from '@/app/api/cron/unibox-sync/route';
+import { POST as postCronDispatch } from '@/app/api/cron/dispatch/route';
 import { GET as getV1Leads, POST as postV1Leads } from '@/app/api/v1/leads/route';
 import { GET as getV1Campaigns, POST as postV1Campaigns } from '@/app/api/v1/campaigns/route';
 
@@ -249,10 +249,10 @@ describe('Automations Engine, Crons & Public API v1', () => {
         'ws-alpha'
       );
 
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
       const urls = fetchSpy.mock.calls.map(c => c[0]);
       expect(urls).toContain('https://hooks.example.com/alpha');
-      expect(urls).toContain('https://hooks.example.com/global');
+      expect(urls).not.toContain('https://hooks.example.com/global');
       expect(urls).not.toContain('https://hooks.example.com/beta');
 
       const alphaCall = fetchSpy.mock.calls.find(
@@ -265,7 +265,7 @@ describe('Automations Engine, Crons & Public API v1', () => {
         'sha256=' + crypto.createHmac('sha256', 'top-secret-alpha').update(bodyStr).digest('hex');
 
       expect(headers['X-MiSender-Signature']).toBe(expectedSig);
-      expect(headers['X-MiSender-Secret']).toBe('top-secret-alpha');
+      expect(headers['X-MiSender-Secret']).toBeUndefined();
       expect(headers['X-MiSender-Timestamp']).toBeTruthy();
       expect(headers['X-MiSender-Event']).toBe('lead.interested');
 
@@ -438,7 +438,7 @@ describe('Automations Engine, Crons & Public API v1', () => {
       });
       expect(bounceRuns).toHaveLength(1);
       expect(bounceRuns[0].actionResults[0].status).toBe('success');
-      expect(await blocklistRepo.isBlocked('hardbounce@dead.io')).toBe(true);
+      expect(await blocklistRepo.isBlocked('hardbounce@dead.io', 'ws-1')).toBe(true);
 
       // Toggle rule off via PUT, then test via POST action==='test' (inactive rule won't run), then delete via DELETE
       const putRes = await putAutomations(
@@ -594,24 +594,20 @@ describe('Automations Engine, Crons & Public API v1', () => {
   });
 
   describe('Continuous Crons (/api/cron/unibox-sync, /api/cron/dispatch) & vercel.json', () => {
-    it('vercel.json uses Hobby-compatible daily crons and GitHub Actions schedules 15m dispatch/unibox/warmup', () => {
+    it('schedules dispatch and inbox every fifteen minutes and warmup separately', () => {
       const raw = fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8');
       const parsed = JSON.parse(raw) as { crons: Array<{ path: string; schedule: string }> };
 
-      expect(parsed.crons).toEqual(
-        expect.arrayContaining([
-          { path: '/api/cron/dispatch', schedule: '0 13 * * *' },
-          { path: '/api/cron/warmup', schedule: '0 14 * * *' }
-        ])
-      );
+      expect(parsed.crons).toBeUndefined();
 
       const workflowRaw = fs.readFileSync(
         path.resolve(process.cwd(), '.github/workflows/cron-jobs.yml'),
         'utf8'
       );
       expect(workflowRaw).toContain("cron: '*/15 * * * *'");
-      expect(workflowRaw).toContain('/api/cron/dispatch');
-      expect(workflowRaw).toContain('/api/cron/unibox-sync');
+      expect(workflowRaw).toContain('task: [dispatch, unibox-sync]');
+      expect(workflowRaw).toContain('/api/cron/$TASK');
+      expect(workflowRaw).toContain("cron: '7 */2 * * *'");
       expect(workflowRaw).toContain('/api/cron/warmup');
     });
 
@@ -647,11 +643,11 @@ describe('Automations Engine, Crons & Public API v1', () => {
         headers: { Authorization: 'Bearer cron-lock-secret' }
       });
 
-      const firstPromise = getCronDispatch(req1);
+      const firstPromise = postCronDispatch(req1);
       // Allow req1 to reach dispatchStep and hold the lock
       await new Promise(resolve => setTimeout(resolve, 10));
 
-      const secondRes = await getCronDispatch(req2);
+      const secondRes = await postCronDispatch(req2);
       const secondData = await secondRes.json();
       expect(secondRes.status).toBe(200);
       expect(secondData.skipped).toBe(true);
@@ -667,7 +663,7 @@ describe('Automations Engine, Crons & Public API v1', () => {
     it('unibox-sync enforces CRON_SECRET, applies OOO guard, updates bounced/replied leads, auto-creates deals, and runs automations', async () => {
       process.env.CRON_SECRET = 'unibox-cron-secret';
 
-      const unauthRes = await getCronUniboxSync(
+      const unauthRes = await postCronUniboxSync(
         new NextRequest('http://localhost:3000/api/cron/unibox-sync')
       );
       expect(unauthRes.status).toBe(401);
@@ -792,7 +788,7 @@ describe('Automations Engine, Crons & Public API v1', () => {
 
       // Automation rules executed (Slack called + bounced added to blocklist)
       expect(fetchSpy).toHaveBeenCalledTimes(1);
-      expect(await blocklistRepo.isBlocked(bouncedLead.email)).toBe(true);
+      expect(await blocklistRepo.isBlocked(bouncedLead.email, bouncedLead.workspaceId)).toBe(true);
     });
   });
 

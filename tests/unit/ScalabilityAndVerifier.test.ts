@@ -54,6 +54,16 @@ const { mockRateLimitTable, mockSupabase } = vi.hoisted(() => {
     mockRateLimitTable: tableState,
     mockSupabase: {
       supabaseUrl: 'https://mock-project.supabase.co',
+      rpc: (_name: string, input: { p_key: string; p_bucket: string; p_window_ms: number }) => ({
+        single: async () => {
+          if (tableState.shouldError) return { error: new Error('Unavailable') };
+          const previous = tableState.rows.get(input.p_key);
+          const count = (previous?.count || 0) + 1;
+          const reset_at = previous?.reset_at || new Date(Date.now()+input.p_window_ms).toISOString();
+          tableState.rows.set(input.p_key, {key: input.p_key, bucket: input.p_bucket, count, reset_at});
+          return { data: { hits: count, until_at: reset_at } };
+        },
+      }),
       from: fromMock,
     },
   };
@@ -455,6 +465,13 @@ describe('Scalability, Deliverability Guard, Verifier & Health Suite', () => {
   // 4. GoogleSheetsService Pagination & GID Tab Resolution
   // =========================================================================
   describe('GoogleSheetsService (Pagination & GID Resolution)', () => {
+    it('rejects an oversized public sheet before parsing the CSV', async () => {
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('a'.repeat(2 * 1024 * 1024 + 1)));
+      try {
+        await expect(new GoogleSheetsService().fetchSheetRows('abcdefghijklmnopqrst', undefined, 1000)).rejects.toThrow('2 MiB');
+      } finally { fetchMock.mockRestore(); }
+    });
+
     it('paginates in 5,000-row chunks and prepends resolved tab title when gid is present', async () => {
       const service = new GoogleSheetsService();
       const chunk1Rows = [
@@ -760,7 +777,7 @@ describe('Scalability, Deliverability Guard, Verifier & Health Suite', () => {
       delete process.env.LEMONSQUEEZY_API_KEY;
 
       const res = await getHealth(new NextRequest('http://localhost:3000/api/health'));
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(503);
       const body = await res.json();
 
       expect(body.status).toBe('degraded');
@@ -787,9 +804,9 @@ describe('Scalability, Deliverability Guard, Verifier & Health Suite', () => {
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-secret-val';
       process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret-val';
       process.env.ENCRYPTION_KEY = 'prod-strong-encryption-key-32-chars';
-      process.env.TRACKING_SECRET = 'prod-tracking-secret-val';
+      process.env.TRACKING_SECRET = 'prod-tracking-secret-val'.padEnd(40, 'x');
       process.env.CRON_SECRET = 'prod-cron-secret-val';
-      process.env.SESSION_SECRET = 'prod-session-secret-val';
+      process.env.SESSION_SECRET = 'prod-session-secret-val'.padEnd(40, 'x');
       process.env.OPENAI_API_KEY = 'sk-test-secret-openai';
       process.env.UPSTASH_REDIS_REST_URL = 'https://redis.upstash.io';
       process.env.UPSTASH_REDIS_REST_TOKEN = 'upstash-secret-token';

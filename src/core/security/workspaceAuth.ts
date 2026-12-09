@@ -81,7 +81,22 @@ export async function authorizeWorkspaceRequest(
   options?: AuthorizeWorkspaceOptions
 ): Promise<WorkspaceAuthResult> {
   const rawCookie = readSessionCookieFromRequest(req);
-  const caller = resolveCallerIdentity(req);
+  let caller = resolveCallerIdentity(req);
+  if (!rawCookie && req.nextUrl?.pathname.startsWith('/api/v1/')) {
+    const token = req.headers.get('x-api-key') || req.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (token) {
+      const { createHash } = await import('node:crypto');
+      const { supabase } = await import('@/core/supabase/client');
+      const { data, error } = await supabase.from('api_keys').select('id,workspace_id,scopes,expires_at')
+        .eq('key_hash', createHash('sha256').update(token).digest('hex')).eq('is_active', true).maybeSingle();
+      const scope = MUTATING_METHODS.has(req.method) ? 'write' : 'read';
+      if (error || !data || !data.workspace_id || (data.expires_at && !(Date.parse(data.expires_at) > Date.now())) || !data.scopes?.includes(scope)) {
+        return { ok: false, response: NextResponse.json({ error: 'Invalid API credentials or scope' }, { status: 403 }) };
+      }
+      caller = { userId: data.id, role: scope === 'write' ? 'campaign_manager' : 'viewer', workspaceId: data.workspace_id,
+        allowedWorkspaceIds: [data.workspace_id], hasWorkspaceScope: true, source: 'api_key' };
+    }
+  }
 
   if (rawCookie && !caller) {
     return {

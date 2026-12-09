@@ -7,5 +7,5 @@ export interface CopilotActionResult {
 
 export interface ICopilotActionHandler {
   readonly toolName: string;
-  execute(parameters: Record<string, any>, campaign: Campaign): Promise<CopilotActionResult>;
+  execute(parameters: Record<string, unknown>, campaign: Campaign): Promise<CopilotActionResult>;
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import {useLeadPage} from './useLeadPage';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Inbox,
@@ -383,7 +384,9 @@ function UniboxViewContent({
   const activeThread =
     filteredThreads.find((th) => th.id === selectedThreadId) || filteredThreads[0] || null;
 
-  const selectedThreadLead = activeThread ? findLeadForThread(activeThread) : undefined;
+  const detailQuery=new URLSearchParams({limit:'1',...(activeThread?.leadId?{id:activeThread.leadId}:{email:activeThread?.leadEmail || ''})});
+  const detail=useLeadPage(activeThread?workspaceId:'',detailQuery.toString());
+  const selectedThreadLead=activeThread ? (detail.items[0] || findLeadForThread(activeThread)) : undefined;
   const selectedThreadUnsubscribed = Boolean(
     selectedThreadLead?.status === 'unsubscribed' ||
       (activeThread &&
@@ -583,7 +586,7 @@ function UniboxViewContent({
         throw new Error(blockErr?.error || 'Failed to add to blocklist');
       }
 
-      const matchingLead = findLeadForThread(activeThread);
+      const matchingLead = selectedThreadLead;
       if (matchingLead || activeThread.leadId) {
         const payloadLead = matchingLead
           ? {

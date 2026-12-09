@@ -1,3 +1,4 @@
+import { mercadoPagoReference } from '@/core/billing/billingActivation';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   BillingCycle,
@@ -279,7 +280,7 @@ export async function POST(req: NextRequest) {
 
         const preapprovalBody: Record<string, unknown> = {
           reason: `Sendípides ${planConfig.name} (${billingCycle})`,
-          external_reference: `${workspaceId}:${planId}:${billingCycle}`,
+          external_reference: await mercadoPagoReference(workspaceId, planId, billingCycle, totalArs),
           auto_recurring: {
             frequency: billingCycle === 'annual' ? 12 : 1,
             frequency_type: 'months',
@@ -341,7 +342,7 @@ export async function POST(req: NextRequest) {
             unit_price: totalArs,
           },
         ],
-        external_reference: `${workspaceId}:${planId}:${billingCycle}`,
+        external_reference: await mercadoPagoReference(workspaceId, planId, billingCycle, totalArs),
         statement_descriptor: 'SENDIPIDES',
         metadata: {
           workspace_id: workspaceId,

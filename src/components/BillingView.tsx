@@ -1,5 +1,6 @@
 'use client';
 
+import { countLeads } from '@/core/services/leadOverview';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Check,
@@ -375,14 +376,14 @@ export default function BillingView() {
         const wsQuery = encodeURIComponent(currentWorkspace.id);
         const [accRes, leadsRes] = await Promise.all([
           fetch(`/api/accounts?workspaceId=${wsQuery}`),
-          fetch(`/api/leads?workspaceId=${wsQuery}`),
+          fetch(`/api/leads?view=overview&workspaceId=${wsQuery}`),
         ]);
         const accData = await accRes.json().catch(() => []);
         const leadsData = await leadsRes.json().catch(() => []);
 
         if (!active) return;
         if (Array.isArray(accData)) setAccountsCount(accData.length);
-        if (Array.isArray(leadsData)) setLeadsCount(leadsData.length);
+        if (Array.isArray(leadsData)) setLeadsCount(countLeads(leadsData));
         setDaysLeft(computeDaysRemaining(currentWorkspace.trialEndsAt));
       } catch {
         // Keep fallback gracefully

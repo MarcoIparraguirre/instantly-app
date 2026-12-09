@@ -1,5 +1,6 @@
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleSheetsService } from '@/core/services/GoogleSheetsService';
+import { GoogleSheetsService, SheetSizeLimitError } from '@/core/services/GoogleSheetsService';
 import { container } from '@/core/container';
 import { v4 as uuidv4 } from 'uuid';
 import { Lead } from '@/types';
@@ -9,12 +10,19 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { sheetUrlOrId, campaignId, accessToken, previewOnly } = body;
 
+    const auth = await authorizeWorkspaceRequest(req, { bodyWorkspaceId: body?.workspaceId, fallbackWorkspaceId: 'ws-primary' });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId || 'ws-primary';
+    if (!previewOnly) {
+      const campaign = campaignId ? await container.campaignRepo.getCampaignById(campaignId) : null;
+      if (!campaign || (campaign.workspaceId || 'ws-primary') !== workspaceId) return NextResponse.json({ error: 'Campaign not found' }, { status: 404 });
+    }
     if (!sheetUrlOrId) {
       return NextResponse.json({ error: 'Google Sheet URL or ID is required.' }, { status: 400 });
     }
 
     const sheetsService = new GoogleSheetsService();
-    const rows = await sheetsService.fetchSheetRows(sheetUrlOrId, accessToken);
+    const rows = await sheetsService.fetchSheetRows(sheetUrlOrId, accessToken, 1000);
     const detectedColumns = sheetsService.getDetectedColumns(rows);
     const suggestedEmailColumn = sheetsService.detectEmailColumn(detectedColumns, rows);
 
@@ -47,10 +55,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const targetCampaignId = campaignId || 'campaign-1';
+    const targetCampaignId = campaignId;
 
     const newLeads: Lead[] = mapped.map(item => ({
       id: uuidv4(),
+      workspaceId,
       campaignId: targetCampaignId,
       email: item.email,
       firstName: item.firstName || '',
@@ -71,8 +80,9 @@ export async function POST(req: NextRequest) {
       leads: newLeads,
       sample: newLeads.slice(0, 3)
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (err instanceof SheetSizeLimitError) return NextResponse.json({ error: err.message }, { status: 413 });
     console.error('Error importing from Google Sheets:', err);
-    return NextResponse.json({ error: err.message || 'Failed to import Google Sheet' }, { status: 500 });
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Failed to import Google Sheet' }, { status: 500 });
   }
 }

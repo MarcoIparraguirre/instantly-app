@@ -39,8 +39,7 @@ export class JsonStorageDriver implements IJsonStorageDriver {
       const raw = fs.readFileSync(fullPath, 'utf-8');
       return JSON.parse(raw) as T;
     } catch (err) {
-      console.error(`Error reading ${fullPath}:`, err);
-      return defaultValue;
+      throw new Error(`Cannot read ${filename}`, { cause: err });
     }
   }
 
@@ -61,9 +60,15 @@ export class JsonStorageDriver implements IJsonStorageDriver {
   write<T>(filename: string, data: T): void {
     const fullPath = this.resolvePath(filename);
     try {
-      fs.writeFileSync(fullPath, JSON.stringify(data, null, 2), 'utf-8');
+      const temporary = fullPath + '.' + crypto.randomUUID() + '.tmp';
+      try {
+        fs.writeFileSync(temporary, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
+        fs.renameSync(temporary, fullPath);
+      } finally {
+        fs.rmSync(temporary, { force: true });
+      }
     } catch (err) {
-      console.error(`Error writing ${fullPath}:`, err);
+      throw new Error(`Cannot persist ${filename}`, { cause: err });
     }
   }
 }

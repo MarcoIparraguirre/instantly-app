@@ -29,7 +29,7 @@ export interface CallerIdentity {
   workspaceId?: string;
   allowedWorkspaceIds: string[];
   hasWorkspaceScope: boolean;
-  source: 'session_cookie' | 'proxy_headers';
+  source: 'session_cookie' | 'proxy_headers' | 'api_key';
 }
 
 export interface SessionPayload {
@@ -59,23 +59,23 @@ export interface CreateSessionTokenInput {
 }
 
 export function isStrictProductionSessionMode(): boolean {
-  return process.env.VERCEL_ENV === 'production';
+  return process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
 }
 
 export function isSessionAuthEnforced(): boolean {
-  if (process.env.ENFORCE_SESSION_AUTH === 'true') return true;
+  if (isStrictProductionSessionMode() || process.env.ENFORCE_SESSION_AUTH === 'true') return true;
   if (process.env.ENFORCE_SESSION_AUTH === 'false') return false;
   return isStrictProductionSessionMode();
 }
 
 function getSessionSecretOrNull(): string | null {
   const sessionSecret = (process.env.SESSION_SECRET || '').trim();
-  if (sessionSecret && sessionSecret !== FALLBACK_DEV_SESSION_SECRET) {
+  if (sessionSecret && sessionSecret !== FALLBACK_DEV_SESSION_SECRET && (!isStrictProductionSessionMode() || sessionSecret.length >= 32)) {
     return sessionSecret;
   }
 
   const encryptionKey = (process.env.ENCRYPTION_KEY || '').trim();
-  if (encryptionKey && encryptionKey !== DEFAULT_ENCRYPTION_KEY_PLACEHOLDER) {
+  if (encryptionKey && encryptionKey !== DEFAULT_ENCRYPTION_KEY_PLACEHOLDER && (!isStrictProductionSessionMode() || encryptionKey.length >= 32)) {
     return encryptionKey;
   }
 
@@ -277,6 +277,7 @@ export function verifySessionToken(token?: string | null): SessionPayload | null
 
     if (
       !parsed ||
+      (isStrictProductionSessionMode() && !parsed.sid?.trim()) ||
       typeof parsed.userId !== 'string' ||
       !parsed.userId ||
       typeof parsed.email !== 'string' ||
@@ -330,8 +331,8 @@ export function isProductionSessionSecretConfigured(): boolean {
   const sessionSecret = (process.env.SESSION_SECRET || '').trim();
   const encryptionKey = (process.env.ENCRYPTION_KEY || '').trim();
   return Boolean(
-    (sessionSecret && sessionSecret !== FALLBACK_DEV_SESSION_SECRET) ||
-      (encryptionKey && encryptionKey !== DEFAULT_ENCRYPTION_KEY_PLACEHOLDER)
+    (sessionSecret && sessionSecret !== FALLBACK_DEV_SESSION_SECRET && (!isStrictProductionSessionMode() || sessionSecret.length >= 32)) ||
+      (encryptionKey && encryptionKey !== DEFAULT_ENCRYPTION_KEY_PLACEHOLDER && (!isStrictProductionSessionMode() || encryptionKey.length >= 32))
   );
 }
 

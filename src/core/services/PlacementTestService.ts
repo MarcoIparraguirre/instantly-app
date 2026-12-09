@@ -1,3 +1,4 @@
+import { publicMailAddress } from '../security/ssrfValidator';
 import tls from 'tls';
 import { v4 as uuidv4 } from 'uuid';
 import { SenderAccount } from '@/types';
@@ -44,7 +45,7 @@ export interface AddSeedMailboxInput {
 export interface SeedProviderPlacement {
   provider: string;
   email: string;
-  folder: PlacementFolder;
+  folder: PlacementFolder | 'unknown';
   latencyMs: number;
   status?: 'delivered' | 'error';
   error?: string;
@@ -510,7 +511,7 @@ export class PlacementTestService {
         seedTestId,
         seedToken,
         providerBreakdown: [],
-        seedInboxRate: 0
+        seedInboxRate: undefined
       };
     }
 
@@ -537,7 +538,7 @@ export class PlacementTestService {
           providerBreakdown.push({
             provider: seed.provider,
             email: seed.email,
-            folder: 'spam',
+            folder: 'unknown',
             latencyMs: Math.max(1, Date.now() - start),
             status: 'error',
             error: sendRes.error || 'Failed to deliver seed test message'
@@ -576,7 +577,7 @@ export class PlacementTestService {
         providerBreakdown.push({
           provider: seed.provider,
           email: seed.email,
-          folder: 'spam',
+          folder: 'unknown',
           latencyMs: Math.max(1, Date.now() - start),
           status: 'error',
           error: err instanceof Error ? err.message : 'Seed dispatch error'
@@ -586,11 +587,13 @@ export class PlacementTestService {
 
     await this.markSeedsChecked(checkedSeedIds);
 
-    const inboxHits = providerBreakdown.filter((p) => p.folder === 'inbox').length;
+    const measured = providerBreakdown.filter(p => p.status === 'delivered');
+    if (measured.length < providerBreakdown.length) recommendations.push('Hay casillas sin medición IMAP confirmada.');
+    const inboxHits = measured.filter((p) => p.folder === 'inbox').length;
     const seedInboxRate =
-      providerBreakdown.length > 0 ? Math.round((inboxHits / providerBreakdown.length) * 100) : 0;
+      measured.length ? Math.round((inboxHits / measured.length) * 100) : undefined;
 
-    const spamProviders = providerBreakdown.filter((p) => p.folder === 'spam').map((p) => p.provider);
+    const spamProviders = measured.filter((p) => p.folder === 'spam').map((p) => p.provider);
     const promoProviders = providerBreakdown
       .filter((p) => p.folder === 'promotions')
       .map((p) => p.provider);
@@ -649,7 +652,8 @@ export class PlacementTestService {
             ? await signals.seedImapChecker.checkSeedPlacement(ctx)
             : typeof signals.seedImapChecker.checkPlacement === 'function'
               ? await signals.seedImapChecker.checkPlacement(ctx)
-              : 'inbox';
+              : undefined;
+      if (!res) throw new Error('Seed placement could not be measured');
 
       if (typeof res === 'string') {
         return { folder: res };
@@ -672,23 +676,7 @@ export class PlacementTestService {
       }
     }
 
-    // Deterministic heuristic fallback for demo seeds / IMAP-less seeds
-    if (
-      signals.spamCount >= 2 ||
-      (!signals.spfValid && !signals.dmarcValid) ||
-      signals.predictedInboxRate < 55
-    ) {
-      return { folder: 'spam' };
-    }
-
-    if (
-      (seed.provider === 'google' || seed.provider === 'microsoft') &&
-      (signals.spamCount === 1 || signals.hasInsecureLinks || signals.predictedInboxRate < 80)
-    ) {
-      return { folder: 'promotions' };
-    }
-
-    return { folder: 'inbox' };
+    throw new Error('Seed placement could not be measured');
   }
 
   private async probeRealSeedImapFolder(
@@ -725,7 +713,7 @@ export class PlacementTestService {
     return null;
   }
 
-  private searchImapFolderForToken(
+  private async searchImapFolderForToken(
     host: string,
     port: number,
     user: string,
@@ -733,16 +721,17 @@ export class PlacementTestService {
     folder: string,
     token: string
   ): Promise<boolean> {
+    const address = await publicMailAddress(host);
     return new Promise((resolve, reject) => {
       let buffer = '';
       let step: 'greeting' | 'login' | 'select' | 'search' | 'done' = 'greeting';
 
       const socket = tls.connect(
         {
-          host,
+          host: address,
           port,
           servername: host,
-          rejectUnauthorized: process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0',
+          rejectUnauthorized: true,
           minVersion: 'TLSv1.2'
         },
         () => {}

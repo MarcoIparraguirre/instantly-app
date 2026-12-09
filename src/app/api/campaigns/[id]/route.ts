@@ -3,9 +3,9 @@ import { container } from '@/core/container';
 import { Campaign } from '@/types';
 import {
   applyMarketReviewAckToOptions,
-  getEligibleLeadsForDispatch,
-  getMissingMarketReviewCountries
+  missingReviewCountries
 } from '@/core/services/MarketReviewGuard';
+import { campaignAudience } from '@/core/services/campaignAudience';
 import {
   authorizeWorkspaceRequest,
   isResourceWorkspaceAuthorized,
@@ -80,8 +80,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     }
 
     const marketReviewAcknowledged = body.marketReviewAcknowledged === true;
-    const cleanBody = { ...body };
-    delete cleanBody.marketReviewAcknowledged;
+    const editable = ['name', 'status', 'steps', 'schedule', 'senderAccountIds', 'openTracking', 'clickTracking', 'options'];
+    const cleanBody = Object.fromEntries(editable.filter(key => key in body).map(key => [key, body[key]]));
+    if (cleanBody.options && typeof cleanBody.options === 'object') {
+      cleanBody.options = { ...existing.options, ...cleanBody.options, marketReviewAck: existing.options?.marketReviewAck };
+    }
 
     const updated: Campaign = {
       ...existing,
@@ -92,13 +95,12 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     };
 
     if (updated.status === 'active' && typeof container.leadRepo?.getLeads === 'function') {
-      const leads = await container.leadRepo.getLeads(id, updated.workspaceId);
-      const eligibleLeads = getEligibleLeadsForDispatch(updated, leads);
-      const missingCountries = getMissingMarketReviewCountries(updated, eligibleLeads);
+      const audience = await campaignAudience(updated, container.leadRepo);
+      const missingCountries = missingReviewCountries(updated, audience.countries);
 
       if (missingCountries.length > 0) {
         if (marketReviewAcknowledged) {
-          const actorEmail = req.headers.get('x-user-email')?.trim() || undefined;
+          const actorEmail = auth.caller?.email || undefined;
           updated.options = applyMarketReviewAckToOptions(updated, missingCountries, actorEmail);
         } else {
           return NextResponse.json(

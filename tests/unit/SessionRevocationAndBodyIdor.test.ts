@@ -401,12 +401,12 @@ describe('Fase 2 Security Hardening — Server-Side Session Revocation, Idle Tim
 
       // Proxy permits viewer to call DELETE /api/auth/sessions (so viewers can revoke stolen devices)
       expect(
-        proxy(
+        (await proxy(
           new NextRequest('http://localhost:3000/api/auth/sessions?scope=others', {
             method: 'DELETE',
             headers: { cookie: `${SESSION_COOKIE_NAME}=${token2}` },
           })
-        ).status
+        )).status
       ).toBe(200);
 
       // GET /api/auth/sessions lists both active sessions with masked IPs
@@ -874,7 +874,7 @@ describe('Fase 2 Security Hardening — Server-Side Session Revocation, Idle Tim
             })
           )
         ).status
-      ).toBe(403);
+      ).toBe(405);
 
       const auditOwnPost = await postAuditLogs(
         new NextRequest('http://localhost:3000/api/audit-logs', {
@@ -887,9 +887,9 @@ describe('Fase 2 Security Hardening — Server-Side Session Revocation, Idle Tim
           }),
         })
       );
-      expect(auditOwnPost.status).toBe(201);
+      expect(auditOwnPost.status).toBe(405);
       const auditEntry = (await auditOwnPost.json()).entry;
-      expect(auditEntry.actorEmail).toBe('admin@tenant-a.io');
+      expect(auditEntry).toBeUndefined();
     });
   });
 });

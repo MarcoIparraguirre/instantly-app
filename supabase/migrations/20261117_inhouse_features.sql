@@ -74,9 +74,19 @@ BEGIN
 END $$;
 
 -- 6. Seed initial deals if table is empty
-INSERT INTO misender.deals (id, lead_id, contact_name, contact_email, company_name, title, value, stage, days_inactive)
-VALUES
-    ('deal-1', 'lead-1', 'John Doe', 'lead.john@targetco.com', 'TargetCo', 'TargetCo Enterprise Deal', 12000, 'positive', 1),
-    ('deal-2', 'lead-2', 'Sarah Miller', 'sarah.miller@acmecorp.io', 'Acme Corp', 'Acme Corp Pilot Outbound', 4500, 'demo', 2),
-    ('deal-3', 'lead-3', 'Marco Rojas', 'markisccnv@gmail.com', 'CCNV', 'Growth Outreach Partnership', 8500, 'proposal', 0)
-ON CONFLICT (id) DO NOTHING;
+
+-- Table: misender.email_threads
+CREATE TABLE IF NOT EXISTS misender.email_threads (
+    id TEXT PRIMARY KEY,
+    lead_email TEXT NOT NULL,
+    lead_name TEXT,
+    company_name TEXT,
+    campaign_name TEXT,
+    unread BOOLEAN DEFAULT FALSE,
+    ai_sentiment TEXT DEFAULT 'neutral',
+    messages JSONB DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_threads_lead_email ON misender.email_threads(lead_email);

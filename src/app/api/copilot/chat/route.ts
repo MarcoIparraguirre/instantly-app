@@ -8,7 +8,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const auth = await authorizeWorkspaceRequest(req, {
       bodyWorkspaceId: body?.workspaceId,
-      allowUnscopedForSuperAdmin: true,
+      fallbackWorkspaceId: 'ws-primary',
     });
     if (!auth.ok) return auth.response;
 

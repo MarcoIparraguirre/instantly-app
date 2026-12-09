@@ -13,9 +13,13 @@
   "dependencies": {
     "@ai-sdk/google": "^4.0.101",
     "@ai-sdk/openai": "^4.0.98",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@fontsource-variable/outfit": "5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "5.3.1",
     "@supabase/supabase-js": "^2.118.0",
     "ai": "^7.0.146",
     "clsx": "^2.1.1",
+    "jose": "6.3.1",
     "lucide-react": "^1.60.0",
     "next": "^16.4.6",
     "nodemailer": "^10.1.7",

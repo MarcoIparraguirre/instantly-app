@@ -1,3 +1,4 @@
+import { paged } from '../helpers/paged';
 import crypto from 'crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -135,8 +136,8 @@ import { GET as getWorkspaces, POST as postWorkspace, PUT as putWorkspace } from
 import { GET as getBillingCheckout, POST as postBillingCheckout } from '@/app/api/billing/checkout/route';
 import { POST as postBillingWebhook } from '@/app/api/billing/webhook/route';
 import { POST as postBillingVerify } from '@/app/api/billing/verify/route';
-import { GET as getCronDispatch, POST as postCronDispatch } from '@/app/api/cron/dispatch/route';
-import { GET as getCronWarmup, POST as postCronWarmup } from '@/app/api/cron/warmup/route';
+import { POST as postCronDispatch } from '@/app/api/cron/dispatch/route';
+import { POST as postCronWarmup } from '@/app/api/cron/warmup/route';
 import { GET as getAccountsOAuth, POST as postAccountsOAuth } from '@/app/api/accounts/oauth/route';
 import { GET as getTeam, POST as postTeam, PUT as putTeam, DELETE as deleteTeam } from '@/app/api/team/route';
 import {
@@ -238,7 +239,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       const mockClient = {
         from: vi.fn().mockReturnValue({
           select: vi.fn().mockReturnValue({
-            order: vi.fn().mockResolvedValue({ data: [mockRow, mockRowNoOptions], error: null }),
+            order: vi.fn().mockReturnValue(paged({ data: [mockRow, mockRowNoOptions], error: null })),
           }),
           upsert: upsertSpy,
         }),
@@ -1473,13 +1474,13 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
         .mockResolvedValueOnce({ sentCount: 2, processed: 2, outsideScheduleWindow: false, remainingPending: 0 });
 
       const unauthReq = new NextRequest('http://localhost:3000/api/cron/dispatch');
-      const unauthRes = await getCronDispatch(unauthReq);
+      const unauthRes = await postCronDispatch(unauthReq);
       expect(unauthRes.status).toBe(401);
 
       const authReq = new NextRequest('http://localhost:3000/api/cron/dispatch', {
         headers: { Authorization: 'Bearer super-cron-secret' },
       });
-      const authRes = await getCronDispatch(authReq);
+      const authRes = await postCronDispatch(authReq);
       const data = await authRes.json();
 
       expect(authRes.status).toBe(200);
@@ -1487,10 +1488,10 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(data.campaignsProcessed).toBe(2);
       expect(data.totalSent).toBe(6);
       expect(mockContainer.dispatcher.dispatchStep).toHaveBeenCalledTimes(2);
-      expect(mockContainer.dispatcher.dispatchStep).toHaveBeenCalledWith('c-active-1', {
+      expect(mockContainer.dispatcher.dispatchStep).toHaveBeenCalledWith('c-active-1', expect.objectContaining({
         batchSize: 15,
         respectSchedule: true,
-      });
+      }));
 
       // x-manual-trigger without CRON_SECRET credentials must be rejected with 401
       const manualReq = new NextRequest('http://localhost:3000/api/cron/dispatch', {
@@ -1526,7 +1527,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
           processingContext: { countryCode: 'MX' },
         },
       ]);
-      const skippedRes = await getCronDispatch(
+      const skippedRes = await postCronDispatch(
         new NextRequest('http://localhost:3000/api/cron/dispatch', {
           headers: { Authorization: 'Bearer super-cron-secret' },
         })
@@ -1551,7 +1552,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       });
 
       const unauthReq = new NextRequest('http://localhost:3000/api/cron/warmup');
-      const unauthRes = await getCronWarmup(unauthReq);
+      const unauthRes = await postCronWarmup(unauthReq);
       expect(unauthRes.status).toBe(401);
 
       const req = new NextRequest('http://localhost:3000/api/cron/warmup?resetDaily=true', {
@@ -1573,58 +1574,11 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
     });
   });
 
-  describe('/api/accounts/oauth 1-click mailbox connection', () => {
-    it('GET returns guided-1click metadata when OAuth client ID is not configured', async () => {
-      const req = new NextRequest('http://localhost:3000/api/accounts/oauth?provider=google');
-      const res = await getAccountsOAuth(req);
-      const data = await res.json();
-
-      expect(res.status).toBe(200);
-      expect(data.configured).toBe(false);
-      expect(data.mode).toBe('guided-1click');
-      expect(data.smtpDefaults).toEqual({
-        smtpHost: 'smtp.gmail.com',
-        smtpPort: 587,
-        dkimSelector: 'google',
-      });
-    });
-
-    it('POST provisions Google/Microsoft mailbox via 1-click and returns masked smtpPass', async () => {
-      mockContainer.accountRepo.getAccounts.mockResolvedValue([]);
-      mockContainer.accountRepo.saveAccount.mockResolvedValue(undefined);
-      mockContainer.dnsChecker.auditDomain.mockRejectedValue(new Error('DNS lookup timeout'));
-
-      const req = new NextRequest('http://localhost:3000/api/accounts/oauth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: 'google',
-          email: 'Sales@AcmeCorp.io',
-          name: 'Acme Sales Mailbox',
-          accessToken: 'ya29.super-secret-oauth-token',
-        }),
-      });
-
-      const res = await postAccountsOAuth(req);
-      const data = await res.json();
-
-      expect(res.status).toBe(201);
-      expect(data.success).toBe(true);
-      expect(data.account.email).toBe('sales@acmecorp.io');
-      expect(data.account.provider).toBe('google');
-      expect(data.account.smtpHost).toBe('smtp.gmail.com');
-      expect(data.account.smtpPort).toBe(587);
-      // Credential must be masked before returning to client
-      expect(data.account.smtpPass).toBe('••••••••');
-      expect(data.account.smtpPass).not.toContain('ya29.super-secret');
-      expect(mockContainer.accountRepo.saveAccount).toHaveBeenCalledWith(
-        expect.objectContaining({
-          email: 'sales@acmecorp.io',
-          smtpPass: 'ya29.super-secret-oauth-token',
-          smtpHost: 'smtp.gmail.com',
-        })
-      );
-    });
+  it('rejects a callback without state and an unauthenticated mailbox connection', async () => {
+    expect((await getAccountsOAuth(new NextRequest('http://localhost/api/accounts/oauth?provider=google'))).status).toBe(400);
+    const req = new NextRequest('http://localhost/api/accounts/oauth', { method: 'POST', body: JSON.stringify({ provider: 'google' }) });
+    expect((await postAccountsOAuth(req)).status).toBe(401);
+    expect(mockContainer.accountRepo.saveAccount).not.toHaveBeenCalled();
   });
 
   describe('RBAC permissions (ROLE_PERMISSIONS, canAccessTab) & /api/team management', () => {

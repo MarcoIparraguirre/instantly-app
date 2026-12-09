@@ -20,6 +20,13 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const { searchParams } = new URL(req.url);
+  if (searchParams.has('view')) {
+    if (!auth.workspaceId) return NextResponse.json({error:'Workspace required'},{status:400});
+    try {
+      const {leadView} = await import('@/core/services/leadViews');
+      return await leadView(searchParams,auth.workspaceId);
+    } catch { return NextResponse.json({error:'Lead view unavailable'},{status:503}); }
+  }
   const campaignId = searchParams.get('campaignId') || undefined;
   const leads = await container.leadRepo.getLeads(campaignId, auth.workspaceId);
   return NextResponse.json(leads);
@@ -29,6 +36,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const items = Array.isArray(body) ? body : [body];
+    if (items.length > 1000) return NextResponse.json({ error: 'Import limit is 1000 leads per request' }, { status: 413 });
     const batchWorkspaceIds = items
       .map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>).workspaceId : undefined))
       .filter(Boolean);
@@ -294,7 +302,7 @@ export async function PUT(req: NextRequest) {
       if (
         updatedLead.status !== 'unsubscribed' &&
         typeof container.blocklistRepo?.isBlocked === 'function' &&
-        (await container.blocklistRepo.isBlocked(updatedLead.email))
+        (await container.blocklistRepo.isBlocked(updatedLead.email, updatedLead.workspaceId))
       ) {
         return NextResponse.json(
           {
@@ -309,7 +317,7 @@ export async function PUT(req: NextRequest) {
       if (updatedLead.status === 'unsubscribed') {
         if (
           typeof container.blocklistRepo?.isBlocked === 'function' &&
-          !(await container.blocklistRepo.isBlocked(updatedLead.email))
+          !(await container.blocklistRepo.isBlocked(updatedLead.email, updatedLead.workspaceId))
         ) {
           await container.blocklistRepo.addToBlocklist({
             workspaceId: updatedLead.workspaceId,
@@ -386,7 +394,7 @@ export async function PUT(req: NextRequest) {
         for (const email of targetEmails) {
           const alreadyBlocked =
             typeof container.blocklistRepo.isBlocked === 'function'
-              ? await container.blocklistRepo.isBlocked(email)
+              ? await container.blocklistRepo.isBlocked(email, wsId)
               : false;
           if (!alreadyBlocked) {
             await container.blocklistRepo.addToBlocklist({

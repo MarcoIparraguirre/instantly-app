@@ -1,3 +1,4 @@
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import {
@@ -23,10 +24,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 });
     }
 
-    const workspaceId =
-      (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      undefined;
+    const auth = await authorizeWorkspaceRequest(req, { bodyWorkspaceId: body?.workspaceId, fallbackWorkspaceId: 'ws-primary' });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId || 'ws-primary';
     const access = await checkFeatureAccess(workspaceId, 'aiPersonalize');
     if (!access.allowed) {
       return NextResponse.json(access, { status: access.status });
@@ -73,9 +73,7 @@ export async function POST(req: NextRequest) {
 
     let savedCount = 0;
     if (saveToLeads) {
-      const requestedWorkspaceId =
-        req.headers.get('x-workspace-id')?.trim() ||
-        (typeof body.workspaceId === 'string' ? body.workspaceId.trim() : undefined);
+      const requestedWorkspaceId = workspaceId;
 
       for (let i = 0; i < leads.length; i++) {
         const inputLead = leads[i];
@@ -91,6 +89,8 @@ export async function POST(req: NextRequest) {
             ? await container.leadRepo.getLeadById(leadId)
             : undefined;
 
+        if ((existing && (existing.workspaceId || 'ws-primary') !== workspaceId) ||
+          (inputLead.workspaceId && inputLead.workspaceId !== workspaceId)) return NextResponse.json({ error: 'Invalid workspace' }, { status: 403 });
         const baseLead: Lead = existing || {
           id: leadId,
           workspaceId: inputLead.workspaceId || requestedWorkspaceId || 'ws-primary',

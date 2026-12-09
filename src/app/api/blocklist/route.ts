@@ -86,11 +86,11 @@ export async function GET(req: NextRequest) {
 
       let blocked = false;
       if (parsed.value.startsWith('sha256:')) {
-        const allItems = await container.blocklistRepo.getBlocklist();
+        const allItems = await container.blocklistRepo.getBlocklist(workspaceId);
         blocked = allItems.some((item) => item.value.trim().toLowerCase() === parsed.value);
       } else {
         const probe = parsed.type === 'domain' ? `check@${parsed.value}` : parsed.value;
-        blocked = await container.blocklistRepo.isBlocked(probe);
+        blocked = await container.blocklistRepo.isBlocked(probe, workspaceId);
       }
 
       const currentWsItems = await container.blocklistRepo.getBlocklist(workspaceId);

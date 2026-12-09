@@ -3,10 +3,28 @@ import { EmailThread } from '@/types';
 import { IThreadRepository } from '../../interfaces/storage';
 import { supabase as defaultClient } from '../../supabase/client';
 
-export class SupabaseThreadRepository implements IThreadRepository {
-  private client: SupabaseClient;
+interface ThreadRow {
+  id: string;
+  workspace_id?: string;
+  campaign_id?: string;
+  lead_id?: string;
+  lead_email: string;
+  lead_name?: string;
+  company_name?: string;
+  unread: boolean;
+  sentiment?: EmailThread['sentiment'];
+  ai_sentiment?: EmailThread['sentiment'];
+  last_message_snippet?: string;
+  last_activity_at?: string;
+  updated_at?: string;
+  sender_account_id?: string;
+  messages?: EmailThread['messages'];
+}
 
-  constructor(client: SupabaseClient = defaultClient) {
+export class SupabaseThreadRepository implements IThreadRepository {
+  private client: Pick<SupabaseClient, 'from'>;
+
+  constructor(client: Pick<SupabaseClient, 'from'> = defaultClient) {
     this.client = client;
   }
 
@@ -55,7 +73,7 @@ export class SupabaseThreadRepository implements IThreadRepository {
     }
   }
 
-  private mapToDomain(row: any): EmailThread {
+  private mapToDomain(row: ThreadRow): EmailThread {
     return {
       id: row.id,
       workspaceId: row.workspace_id || 'ws-primary',
@@ -65,7 +83,7 @@ export class SupabaseThreadRepository implements IThreadRepository {
       leadName: row.lead_name || row.lead_email,
       companyName: row.company_name || '',
       unread: Boolean(row.unread),
-      sentiment: (row.sentiment || row.ai_sentiment || 'neutral') as any,
+      sentiment: (row.sentiment || row.ai_sentiment || 'neutral'),
       lastMessageSnippet: row.last_message_snippet || '',
       lastActivityAt: row.last_activity_at || row.updated_at || new Date().toISOString(),
       senderAccountId: row.sender_account_id || '',
@@ -73,7 +91,7 @@ export class SupabaseThreadRepository implements IThreadRepository {
     };
   }
 
-  private mapToDb(domain: EmailThread): any {
+  private mapToDb(domain: EmailThread) {
     return {
       id: domain.id,
       workspace_id: domain.workspaceId || 'ws-primary',

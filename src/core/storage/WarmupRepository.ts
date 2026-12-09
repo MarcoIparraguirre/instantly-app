@@ -12,6 +12,7 @@ export class WarmupRepository implements IWarmupRepository {
     const logs = await this.getWarmupLogs(500);
     const item: WarmupLog = {
       id: uuidv4(),
+      workspaceId: log.workspaceId,
       fromAccountId: log.fromAccountId,
       toAccountId: log.toAccountId,
       subject: log.subject,
@@ -23,8 +24,8 @@ export class WarmupRepository implements IWarmupRepository {
     return item;
   }
 
-  async getWarmupLogs(limit: number = 50): Promise<WarmupLog[]> {
+  async getWarmupLogs(limit: number = 50, workspaceId?: string): Promise<WarmupLog[]> {
     const list = this.driver.read<WarmupLog[]>(this.key, []);
-    return list.slice(0, limit);
+    return list.filter(log => !workspaceId || (log.workspaceId || 'ws-primary') === workspaceId).slice(0, limit);
   }
 }

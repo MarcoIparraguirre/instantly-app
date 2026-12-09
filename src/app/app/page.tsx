@@ -1,5 +1,6 @@
 'use client';
 
+import {countLeads, type LeadCount} from '@/core/services/leadOverview';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Plus, Eye } from 'lucide-react';
 import Topbar from '@/components/Topbar';
@@ -25,7 +26,6 @@ import {
   AppTab,
   Campaign,
   EmailThread,
-  Lead,
   SenderAccount,
   UserRole,
   ROLE_PERMISSIONS,
@@ -38,10 +38,6 @@ import {
 import { useLanguage } from '@/context/LanguageContext';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
-import {
-  getEligibleLeadsForDispatch,
-  getMissingMarketReviewCountries,
-} from '@/core/services/MarketReviewGuard';
 
 function HomeContent() {
   const { language } = useLanguage();
@@ -65,7 +61,8 @@ function HomeContent() {
   const [campaignViewMode, setCampaignViewMode] = useState<'list' | 'detail'>('list');
   const [campaign, setCampaign] = useState<Campaign | null>(null);
   const [allCampaigns, setAllCampaigns] = useState<Campaign[]>([]);
-  const [leads, setLeads] = useState<Lead[]>([]);
+  const [leadCounts, setLeadCounts] = useState<LeadCount[]>([]);
+  const [leadRevision,setLeadRevision] = useState(0);
   const [accounts, setAccounts] = useState<SenderAccount[]>([]);
   const [uniboxUnreadCount, setUniboxUnreadCount] = useState<number>(0);
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
@@ -82,7 +79,7 @@ function HomeContent() {
     if (!targetWsId || userRole === 'super_admin') {
       setAllCampaigns([]);
       setCampaign(null);
-      setLeads([]);
+      setLeadCounts([]);
       setAccounts([]);
       setLoadedWorkspaceId(targetWsId);
       setLoading(false);
@@ -93,7 +90,7 @@ function HomeContent() {
     try {
       const [campRes, leadsRes, accRes] = await Promise.all([
         fetch(`/api/campaigns?workspaceId=${wsId}`),
-        fetch(`/api/leads?workspaceId=${wsId}`),
+        fetch(`/api/leads?view=overview&workspaceId=${wsId}`),
         fetch(`/api/accounts?workspaceId=${wsId}`),
       ]);
 
@@ -119,7 +116,7 @@ function HomeContent() {
         setCampaign(null);
       }
 
-      setLeads(Array.isArray(leadsData) ? leadsData : []);
+      setLeadCounts(Array.isArray(leadsData) ? leadsData : []);
       setAccounts(Array.isArray(accData) ? accData : []);
       setLoadedWorkspaceId(targetWsId);
     } catch (err) {
@@ -135,6 +132,7 @@ function HomeContent() {
     const timer = setTimeout(() => {
       try {
         const params = new URLSearchParams(window.location.search);
+        if (params.get('tab') === 'accounts') setCurrentTab('accounts');
         const billingStatus = params.get('billing');
         if (billingStatus === 'success' || billingStatus === 'pending' || billingStatus === 'canceled') {
           setCurrentTab('billing');
@@ -154,7 +152,7 @@ function HomeContent() {
       setLoading(!skipLoadingMask);
       setAllCampaigns([]);
       setCampaign(null);
-      setLeads([]);
+      setLeadCounts([]);
       setAccounts([]);
       setUniboxUnreadCount(0);
       setCampaignViewMode('list');
@@ -221,10 +219,11 @@ function HomeContent() {
     const targetWsId = currentWorkspace.id;
     if (!targetWsId) return;
     try {
-      const res = await fetch(`/api/leads?workspaceId=${encodeURIComponent(targetWsId)}`);
+      const res = await fetch(`/api/leads?view=overview&workspaceId=${encodeURIComponent(targetWsId)}`);
       const data = await res.json();
       if (currentWorkspaceIdRef.current === targetWsId && Array.isArray(data)) {
-        setLeads(data);
+        setLeadCounts(data);
+        setLeadRevision(n=>n+1);
       }
     } catch {}
   };
@@ -266,44 +265,6 @@ function HomeContent() {
       });
     }
   };
-
-  // Background Auto-Scheduler: checks active campaigns every 25s and dispatches when inside scheduled window
-  useEffect(() => {
-    if (!user || rolePerms.isReadOnly || !currentWorkspace.id || userRole === 'super_admin') return;
-    const timer = setInterval(async () => {
-      const activeCamps = allCampaigns.filter(c => c.status === 'active');
-      if (activeCamps.length === 0) return;
-
-      for (const camp of activeCamps) {
-        const campLeads = leads.filter(l => l.campaignId === camp.id);
-        const eligibleForCamp = getEligibleLeadsForDispatch(camp, campLeads);
-        if (eligibleForCamp.length === 0) continue;
-        if (getMissingMarketReviewCountries(camp, eligibleForCamp).length > 0) continue;
-
-        try {
-          const res = await fetch(
-            `/api/campaigns/${camp.id}/send?workspaceId=${encodeURIComponent(currentWorkspace.id)}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                workspaceId: currentWorkspace.id,
-                simulationOnly: false,
-                respectSchedule: true,
-                batchSize: 5
-              })
-            }
-          );
-          const data = await res.json();
-          if (res.ok && data.sentCount > 0) {
-            fetchInitialData();
-          }
-        } catch {}
-      }
-    }, 25000);
-
-    return () => clearInterval(timer);
-  }, [user, userRole, rolePerms.isReadOnly, currentWorkspace.id, allCampaigns, leads, fetchInitialData]);
 
   const handleNavigateTab = useCallback(
     (tab: AppTab) => {
@@ -490,7 +451,7 @@ function HomeContent() {
                 <OnboardingChecklist
                   accounts={accounts}
                   campaigns={allCampaigns}
-                  leads={leads}
+                  hasLeads={countLeads(leadCounts)>0}
                   onNavigate={(tab) => {
                     if (canAccessTab(userRole, tab)) {
                       setCurrentTab(tab);
@@ -517,7 +478,8 @@ function HomeContent() {
                       campaign={campaign}
                       onUpdateCampaign={handleCampaignUpdated}
                       openCopilot={() => setIsCopilotOpen(true)}
-                      leads={leads}
+                      leadCounts={leadCounts}
+                      revision={leadRevision}
                       onRefreshLeads={handleLeadsUpdated}
                       onBack={() => setCampaignViewMode('list')}
                       allCampaigns={allCampaigns}
@@ -528,7 +490,7 @@ function HomeContent() {
                 ) : (
                   <CampaignsListView
                     campaigns={allCampaigns}
-                    leads={leads}
+                    leadCounts={leadCounts}
                     accounts={accounts}
                     onSelectCampaign={(c) => {
                       setCampaign(c);
@@ -549,7 +511,7 @@ function HomeContent() {
               {effectiveTab === 'finder' && (
                 <LeadFinderView
                   campaigns={allCampaigns}
-                  leads={leads}
+
                   onLeadsInjected={handleLeadsUpdated}
                 />
               )}
@@ -562,7 +524,7 @@ function HomeContent() {
               {/* UNIBOX: Balanced 2-Panel Unified Inbox */}
               {effectiveTab === 'unibox' && (
                 <UniboxView
-                  leads={leads}
+
                   campaigns={allCampaigns}
                   accounts={accounts}
                   onPromoteToCrm={handlePromoteToCrm}
@@ -587,7 +549,7 @@ function HomeContent() {
                     const found = allCampaigns.find(c => c.id === campId);
                     if (found) setCampaign(found);
                   }}
-                  leads={leads}
+                  leadCounts={leadCounts}
                   accounts={accounts}
                   onRefreshData={fetchInitialData}
                 />

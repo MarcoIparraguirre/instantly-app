@@ -3,9 +3,9 @@ import { executeCampaignStep } from '@/lib/emailEngine';
 import { container } from '@/core/container';
 import {
   applyMarketReviewAckToOptions,
-  getEligibleLeadsForDispatch,
-  getMissingMarketReviewCountries
+  missingReviewCountries
 } from '@/core/services/MarketReviewGuard';
+import { campaignAudience } from '@/core/services/campaignAudience';
 import {
   authorizeWorkspaceRequest,
   isResourceWorkspaceAuthorized,
@@ -54,13 +54,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     if (!simulationOnly) {
-      const leads = await container.leadRepo.getLeads(id, campaign.workspaceId);
-      const eligibleLeads = getEligibleLeadsForDispatch(campaign, leads);
-      const missingCountries = getMissingMarketReviewCountries(campaign, eligibleLeads);
+      const audience = await campaignAudience(campaign, container.leadRepo);
+      const missingCountries = missingReviewCountries(campaign, audience.countries);
 
       if (missingCountries.length > 0) {
         if (marketReviewAcknowledged) {
-          const actorEmail = req.headers.get('x-user-email')?.trim() || undefined;
+          const actorEmail = auth.caller?.email || undefined;
           const updated = {
             ...campaign,
             options: applyMarketReviewAckToOptions(campaign, missingCountries, actorEmail)

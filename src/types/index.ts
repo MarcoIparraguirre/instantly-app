@@ -447,6 +447,7 @@ export interface SenderAccount {
 }
 
 export type AiSentimentTag =
+  | 'neutral'
   | 'interested'
   | 'meeting-booked'
   | 'not-interested'
@@ -535,6 +536,7 @@ export interface WebhookItem {
 }
 
 export interface WarmupLog {
+  workspaceId?: string;
   id: string;
   fromAccountId: string;
   toAccountId: string;

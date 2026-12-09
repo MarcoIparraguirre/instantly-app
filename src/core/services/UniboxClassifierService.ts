@@ -135,6 +135,7 @@ export class UniboxClassifierService {
     subject: string,
     body: string,
     context: {
+      workspaceId: string;
       leadId: string;
       leadName: string;
       leadEmail: string;
@@ -146,7 +147,7 @@ export class UniboxClassifierService {
     // Auto-create or update Deal in CRM if positive sentiment and dealRepo provided
     if ((result.sentiment === 'interested' || result.sentiment === 'meeting-booked') && this.dealRepo) {
       try {
-        const existingDeals = await this.dealRepo.getDeals();
+        const existingDeals = await this.dealRepo.getDeals(context.workspaceId);
         const existingDeal = existingDeals.find(
           d => (d.leadId && d.leadId === context.leadId) ||
                (d.contactEmail && d.contactEmail.toLowerCase() === context.leadEmail.toLowerCase())
@@ -163,6 +164,7 @@ export class UniboxClassifierService {
           const deal: Deal = {
             id: `deal-${uuidv4()}`,
             leadId: context.leadId,
+            workspaceId: context.workspaceId,
             contactName: context.leadName,
             contactEmail: context.leadEmail,
             companyName: context.companyName || '',
@@ -175,8 +177,8 @@ export class UniboxClassifierService {
           await this.dealRepo.saveDeal(deal);
           result.autoCreatedDeal = deal;
         }
-      } catch (err: any) {
-        console.warn('Could not auto-create or update CRM deal:', err.message);
+      } catch (err: unknown) {
+        console.warn('Could not auto-create or update CRM deal:', err);
       }
     }
 

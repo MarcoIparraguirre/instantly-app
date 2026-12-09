@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { IWebhookRepository } from '../interfaces/storage';
-import { validateWebhookUrl } from '../security/ssrfValidator';
+import { requestPublicUrl, validateWebhookUrl } from '../security/ssrfValidator';
 
 export type WebhookEventType =
   | 'lead.replied'
@@ -31,8 +31,9 @@ async function postWithSingleRetry(
   bodyStr: string
 ): Promise<Response | undefined> {
   const sendOnce = () =>
-    fetch(url, {
+    requestPublicUrl(url, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body: bodyStr,
       signal: AbortSignal.timeout(5000)
@@ -69,11 +70,11 @@ export class WebhookDispatcherService {
     workspaceId?: string
   ): Promise<void> {
     try {
-      const webhooks = await this.webhookRepo.getWebhooks();
+      const webhooks = await this.webhookRepo.getWebhooks(workspaceId || 'ws-primary');
       const matching = webhooks.filter(w => {
         if (!w.isActive) return false;
         if (!(w.eventTypes.includes(event) || w.eventTypes.includes('*'))) return false;
-        if (workspaceId && w.workspaceId && w.workspaceId !== workspaceId) return false;
+        if ((w.workspaceId || 'ws-primary') !== (workspaceId || 'ws-primary')) return false;
         return true;
       });
 
@@ -95,7 +96,7 @@ export class WebhookDispatcherService {
             // SSRF Defense: validate target URL destination
             const validation = await validateWebhookUrl(w.url, true);
             if (!validation.valid) {
-              console.warn(`SSRF Block: Webhook ${w.url} suppressed (${validation.reason})`);
+              console.warn(`SSRF Block: Webhook ${w.id} suppressed (${validation.reason})`);
               return;
             }
 
@@ -107,13 +108,12 @@ export class WebhookDispatcherService {
             };
             if (w.secret) {
               headers['X-MiSender-Signature'] = createHmacSignature(bodyStr, w.secret);
-              headers['X-MiSender-Secret'] = w.secret;
             }
 
             await postWithSingleRetry(w.url, headers, bodyStr);
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
-            console.warn(`Webhook dispatch error for ${w.url}:`, msg);
+            console.warn(`Webhook dispatch error for ${w.id}:`, msg);
           }
         })
       );

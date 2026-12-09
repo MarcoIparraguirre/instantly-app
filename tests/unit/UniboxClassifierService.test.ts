@@ -34,6 +34,7 @@ describe('UniboxClassifierService (Unit Tests)', () => {
       'Re: Demo question',
       'Me interesa mucho, ¿podríamos agendar una breve llamada para ver el precio?',
       {
+        workspaceId: 'ws-sales',
         leadId: 'lead-test-1',
         leadName: 'Carlos Gómez',
         leadEmail: 'carlos@techcorp.io',
@@ -44,6 +45,7 @@ describe('UniboxClassifierService (Unit Tests)', () => {
     expect(res.sentiment).toBe('interested');
     expect(res.autoCreatedDeal).toBeDefined();
     expect(res.autoCreatedDeal?.companyName).toBe('TechCorp');
-    expect(mockDealRepo.saveDeal).toHaveBeenCalled();
+    expect(mockDealRepo.getDeals).toHaveBeenCalledWith('ws-sales');
+    expect(mockDealRepo.saveDeal).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-sales' }));
   });
 });

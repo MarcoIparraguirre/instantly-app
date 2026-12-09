@@ -15,9 +15,9 @@ interface SupabaseBlocklistRow {
 }
 
 export class SupabaseBlocklistRepository implements IBlocklistRepository {
-  private client: SupabaseClient;
+  private client: Pick<SupabaseClient, 'from'>;
 
-  constructor(client: SupabaseClient = defaultClient) {
+  constructor(client: Pick<SupabaseClient, 'from'> = defaultClient) {
     this.client = client;
   }
 
@@ -41,13 +41,14 @@ export class SupabaseBlocklistRepository implements IBlocklistRepository {
     return (data || []).map(this.mapToDomain);
   }
 
-  async isBlocked(email: string): Promise<boolean> {
+  async isBlocked(email: string, workspaceId = 'ws-primary'): Promise<boolean> {
     const valuesToCheck = getSuppressionLookupValues(email);
     if (valuesToCheck.length === 0) return false;
 
     const { data, error } = await this.client
       .from('blocklist')
       .select('id')
+      .eq('workspace_id', workspaceId)
       .in('value', valuesToCheck)
       .limit(1);
 

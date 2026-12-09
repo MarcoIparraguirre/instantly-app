@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import {useLeadPage} from './useLeadPage';
+import {LeadPageControls} from './LeadPageControls';
+import React, { useState, useEffect } from 'react';
 import {
   Search,
   CheckCircle2,
@@ -63,61 +65,36 @@ function LeadFinderViewContent({
   const { showToast, confirm } = useFeedback();
   const isEs = language === 'es';
 
-  const [fetchedLeads, setFetchedLeads] = useState<Lead[]>([]);
+  const [revision,setRevision]=useState(0);
+  const [facets,setFacets]=useState<{countries:string[];sources:string[]}>({countries:[],sources:[]});
   const [selectedCampaignFilter, setSelectedCampaignFilter] = useState<string>('all');
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('all');
   const [selectedCountryFilter, setSelectedCountryFilter] = useState<string>('all');
   const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>('all');
   const [selectedAudienceFilter, setSelectedAudienceFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [selection, setSelectedLeadIds] = useState<string[]>([]);
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const allLeads = propLeads ?? fetchedLeads;
-
-  const refreshLeads = useCallback(async () => {
+  const filters=new URLSearchParams();
+  for (const [key,value] of Object.entries({campaignId:selectedCampaignFilter,status:selectedStatusFilter,country:selectedCountryFilter,
+    source:selectedSourceFilter,audience:selectedAudienceFilter})) if(value!=='all') filters.set(key,value);
+  if(searchQuery.trim()) filters.set('q',searchQuery.trim());
+  const page=useLeadPage(workspaceId,filters.toString(),revision);
+  const allLeads=propLeads ?? page.items;
+  const refreshLeads=async()=>{
     setIsRefreshing(true);
-    try {
-      const res = await fetch(`/api/leads?workspaceId=${encodeURIComponent(workspaceId)}`, {
-        cache: 'no-store'
-      });
-      const data = await res.json();
-      if (res.ok && Array.isArray(data)) {
-        setFetchedLeads(data);
-      }
-      onLeadsInjected();
-    } catch (err) {
-      console.error(err);
-      showToast({
-        title: isEs ? 'Error al actualizar contactos' : 'Failed to refresh leads',
-        variant: 'error'
-      });
-    } finally {
-      setIsRefreshing(false);
-    }
-  }, [workspaceId, onLeadsInjected, showToast, isEs]);
-
-  useEffect(() => {
-    if (propLeads !== undefined) return;
-    let active = true;
-    fetch(`/api/leads?workspaceId=${encodeURIComponent(workspaceId)}`, {
-      cache: 'no-store'
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (active && Array.isArray(data)) {
-          setFetchedLeads(data);
-        }
-      })
-      .catch((err) => {
-        console.error(err);
-      });
-    return () => {
-      active = false;
-    };
-  }, [propLeads, workspaceId]);
+    try { setRevision(n=>n+1); await onLeadsInjected(); } finally { setIsRefreshing(false); }
+  };
+  useEffect(()=>{
+    const controller=new AbortController();
+    fetch('/api/leads?view=facets&workspaceId='+encodeURIComponent(workspaceId),{signal:controller.signal})
+      .then(async res=>{if(res.ok){const data=await res.json();if(!controller.signal.aborted)setFacets(data);}})
+      .catch(()=>{});
+    return ()=>controller.abort();
+  },[workspaceId,revision]);
 
   const getCampaignName = (campId: string) => {
     return (
@@ -174,23 +151,10 @@ function LeadFinderViewContent({
     }
   };
 
-  const uniqueCountries = Array.from(
-    new Set(
-      allLeads
-        .map((l) => l.processingContext?.countryCode?.trim())
-        .filter((v): v is string => Boolean(v))
-    )
-  ).sort();
+  const uniqueCountries=facets.countries;
+  const uniqueSources=facets.sources;
 
-  const uniqueSources = Array.from(
-    new Set(
-      allLeads
-        .map((l) => l.processingContext?.source?.trim())
-        .filter((v): v is string => Boolean(v))
-    )
-  ).sort();
-
-  const filteredLeads = allLeads.filter((lead) => {
+  const filteredLeads = propLeads ? allLeads.filter((lead) => {
     if (selectedCampaignFilter !== 'all' && lead.campaignId !== selectedCampaignFilter) {
       return false;
     }
@@ -232,7 +196,9 @@ function LeadFinderViewContent({
       if (!inBasic && !inCustom) return false;
     }
     return true;
-  });
+  }) : page.items;
+  const visibleIds = new Set(filteredLeads.map(lead => lead.id));
+  const selectedLeadIds = selection.filter(id => visibleIds.has(id));
 
   const hasActiveFilters =
     selectedCampaignFilter !== 'all' ||
@@ -425,8 +391,8 @@ function LeadFinderViewContent({
         title={t('nav.finder')}
         subtitle={
           isEs
-            ? `${filteredLeads.length} de ${allLeads.length} contactos · Base importada con contexto de origen`
-            : `${filteredLeads.length} of ${allLeads.length} contacts · Imported list with origin context`
+            ? `${filteredLeads.length} contactos en esta página`
+            : `${filteredLeads.length} contacts on this page`
         }
         actions={
           <>
@@ -523,33 +489,21 @@ function LeadFinderViewContent({
           <option value="completed">{isEs ? 'Completado' : 'Completed'}</option>
         </select>
 
-        <select
-          value={selectedCountryFilter}
-          onChange={(e) => setSelectedCountryFilter(e.target.value)}
-          aria-label={isEs ? 'País' : 'Country'}
-          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[130px]"
-        >
-          <option value="all">{isEs ? 'Todos países' : 'All countries'}</option>
-          {uniqueCountries.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+        <input list="lead-Country-options" aria-label={isEs ? 'País' : 'Country'} placeholder={isEs ? 'País' : 'Country'}
+          value={selectedCountryFilter === 'all' ? '' : selectedCountryFilter}
+          onChange={e => setSelectedCountryFilter(e.target.value || 'all')}
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[130px]" />
+        <datalist id="lead-Country-options">
+          {uniqueCountries.map(value => <option key={value} value={value} />)}
+        </datalist>
 
-        <select
-          value={selectedSourceFilter}
-          onChange={(e) => setSelectedSourceFilter(e.target.value)}
-          aria-label={isEs ? 'Origen' : 'Source'}
-          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[145px]"
-        >
-          <option value="all">{isEs ? 'Todos orígenes' : 'All sources'}</option>
-          {uniqueSources.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
+        <input list="lead-Source-options" aria-label={isEs ? 'Origen' : 'Source'} placeholder={isEs ? 'Origen' : 'Source'}
+          value={selectedSourceFilter === 'all' ? '' : selectedSourceFilter}
+          onChange={e => setSelectedSourceFilter(e.target.value || 'all')}
+          className="bg-[#F5F8F6] border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-2 py-1.5 text-xs text-[#14213D] focus:outline-none cursor-pointer max-w-[145px]" />
+        <datalist id="lead-Source-options">
+          {uniqueSources.map(value => <option key={value} value={value} />)}
+        </datalist>
 
         <select
           value={selectedAudienceFilter}
@@ -574,6 +528,7 @@ function LeadFinderViewContent({
         )}
       </div>
 
+      <LeadPageControls page={page} isEs={isEs} />
       {/* Table Area */}
       <div className="flex-1 overflow-y-auto p-5">
         <div className="bg-white border border-[#D6E2DC] rounded-xl overflow-hidden">

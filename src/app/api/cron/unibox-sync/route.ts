@@ -1,61 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'crypto';
+import { authorizeCronRequest } from '@/core/security/cronAuth';
 import { container } from '@/core/container';
 import { ImapInboxService } from '@/core/services/ImapInboxService';
 import { AutomationEngineService } from '@/core/services/AutomationEngineService';
+import { runCronBatch, type CronJob } from '@/core/services/cronWork';
+import { supabase } from '@/core/supabase/client';
 import { EmailThread } from '@/types';
 
-function safeSecretEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
+export const maxDuration = 90;
 
-function authorizeCronRequest(req: NextRequest): { authorized: boolean; error?: string } {
-  const cronSecret = process.env.CRON_SECRET;
-  const apiKey = process.env.MISENDER_API_KEY || process.env.APP_API_KEY;
-  const apiKeyEnforced = Boolean(apiKey);
-
-  const authHeader = req.headers.get('authorization');
-  const xCronSecret = req.headers.get('x-cron-secret');
-  const isManualTrigger = req.headers.get('x-manual-trigger') === 'true';
-
-  // Always enforce strict validation when Authorization header is provided
-  if (authHeader !== null) {
-    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
-    const token = bearerMatch?.[1]?.trim();
-
-    if (!token) {
-      return { authorized: false, error: 'Unauthorized: Malformed Authorization header' };
-    }
-    if (cronSecret && safeSecretEqual(token, cronSecret)) {
-      return { authorized: true };
-    }
-    if (!cronSecret && apiKey && safeSecretEqual(token, apiKey)) {
-      return { authorized: true };
-    }
-    return { authorized: false, error: 'Unauthorized: Invalid Authorization credentials' };
-  }
-
-  if (xCronSecret !== null) {
-    if (!cronSecret || !safeSecretEqual(xCronSecret.trim(), cronSecret)) {
-      return { authorized: false, error: 'Unauthorized: Invalid x-cron-secret header' };
-    }
-    return { authorized: true };
-  }
-
-  if (cronSecret) {
-    if (isManualTrigger && !apiKeyEnforced) {
-      return { authorized: true };
-    }
-    return { authorized: false, error: 'Unauthorized: CRON_SECRET credentials required' };
-  }
-
-  return { authorized: true };
-}
-
-async function handleCronUniboxSync(req: NextRequest) {
+async function handleCronUniboxSync(req: NextRequest, job?: CronJob): Promise<Response> {
   const auth = authorizeCronRequest(req);
   if (!auth.authorized) {
     return NextResponse.json({ success: false, error: auth.error }, { status: 401 });
@@ -65,26 +19,15 @@ async function handleCronUniboxSync(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const targetWorkspaceId = searchParams.get('workspaceId')?.trim() || undefined;
 
-    const [allAccounts, allLeads, allCampaigns] = await Promise.all([
-      container.accountRepo.getAccounts(targetWorkspaceId),
-      container.leadRepo.getLeads(undefined, targetWorkspaceId),
-      container.campaignRepo.getCampaigns(targetWorkspaceId)
-    ]);
-
-    const workspaceSet = new Set<string>();
-    if (targetWorkspaceId) {
-      workspaceSet.add(targetWorkspaceId);
-    } else {
-      for (const acc of allAccounts) {
-        workspaceSet.add(acc.workspaceId || 'ws-primary');
-      }
-      if (workspaceSet.size === 0 && (allLeads.length > 0 || allCampaigns.length > 0)) {
-        workspaceSet.add('ws-primary');
-      }
-    }
+    if (process.env.NODE_ENV === 'production' && !job) return runCronBatch('inbox', targetWorkspaceId || null, item => handleCronUniboxSync(req,item));
+    const assigned = job ? await container.accountRepo.getAccountById(job.resource_id) : undefined;
+    const allAccounts = job ? (assigned?.workspaceId === job.workspace_id ? [assigned] : []) : await container.accountRepo.getAccounts(targetWorkspaceId);
+    const workspaceSet = targetWorkspaceId ? new Set([targetWorkspaceId]) :
+      new Set(allAccounts.map(account => account.workspaceId || 'ws-primary'));
 
     const imapService = new ImapInboxService();
     let accountsSynced = 0;
+    let moreDue = false;
     let threadsSaved = 0;
     let repliedUpdated = 0;
     let bouncedUpdated = 0;
@@ -95,16 +38,21 @@ async function handleCronUniboxSync(req: NextRequest) {
 
     for (const wsId of workspaceSet) {
       const wsAccounts = allAccounts.filter(a => (a.workspaceId || 'ws-primary') === wsId);
-      const wsLeads = allLeads.filter(l => (l.workspaceId || 'ws-primary') === wsId);
-      const wsCampaigns = allCampaigns.filter(c => (c.workspaceId || 'ws-primary') === wsId);
+      const [wsLeads, wsCampaigns] = job ? [[], []] : await Promise.all([
+        container.leadRepo.getLeads(undefined, wsId), container.campaignRepo.getCampaigns(wsId),
+      ]);
 
+      const acknowledgements: Array<() => Promise<void>> = [];
       const wsThreads: EmailThread[] = [];
       const wsBounced: { email: string; reason: string; timestamp: string }[] = [];
       const wsReplied = new Set<string>();
 
-      for (const account of wsAccounts) {
+      async function syncMailbox(account: (typeof wsAccounts)[number]) {
         try {
-          const res = await imapService.syncAccountInbox(account, wsLeads, wsCampaigns);
+          const res = await imapService.syncAccountInbox(account, wsLeads, wsCampaigns, Boolean(job));
+          if (job && res.matchedLeads) wsLeads.push(...res.matchedLeads);
+          if (res.acknowledge) acknowledgements.push(res.acknowledge);
+          moreDue ||= Boolean(res.hasMore);
           accountsSynced++;
           wsThreads.push(...res.threads);
           wsBounced.push(...res.bouncedEmails);
@@ -115,6 +63,11 @@ async function handleCronUniboxSync(req: NextRequest) {
         }
       }
 
+      const pending = wsAccounts.values();
+      await Promise.all(Array.from({ length: Math.min(4, wsAccounts.length) }, async () => {
+        for (const account of pending) await syncMailbox(account);
+      }));
+
       const bouncedSet = new Set(wsBounced.map(b => b.email.toLowerCase().trim()));
       let leadsModified = false;
 
@@ -123,6 +76,7 @@ async function handleCronUniboxSync(req: NextRequest) {
         const leadName =
           `${lead.firstName || ''} ${lead.lastName || ''}`.trim() || normEmail;
 
+        if (lead.status === 'unsubscribed') continue;
         if (bouncedSet.has(normEmail) && lead.status !== 'bounced') {
           lead.status = 'bounced';
           if (lead.customVariables && 'ESTADO' in lead.customVariables) {
@@ -201,6 +155,7 @@ async function handleCronUniboxSync(req: NextRequest) {
                 lastMsg.subject,
                 lastMsg.body,
                 {
+                  workspaceId: wsId,
                   leadId: lead.id,
                   leadName,
                   leadEmail: lead.email,
@@ -281,7 +236,13 @@ async function handleCronUniboxSync(req: NextRequest) {
         }
       }
 
-      if (leadsModified && wsCampaigns.length > 0) {
+      if (job && leadsModified) {
+        const campaigns = [...new Set(wsLeads.map(l => l.campaignId))];
+        for (const id of campaigns) {
+          const { error } = await supabase.rpc('sync_reply_stats', {p_workspace:wsId,p_campaign:id});
+          if (error) throw new Error('Campaign statistics unavailable');
+        }
+      } else if (leadsModified && wsCampaigns.length > 0) {
         for (const camp of wsCampaigns) {
           const campLeads = wsLeads.filter(l => l.campaignId === camp.id);
           const sentCount = campLeads.filter(l => l.status !== 'pending').length;
@@ -322,15 +283,15 @@ async function handleCronUniboxSync(req: NextRequest) {
         const finalThreads = Array.from(uniqueThreadsMap.values()).sort(
           (a, b) => new Date(b.lastActivityAt).getTime() - new Date(a.lastActivityAt).getTime()
         );
-        await container.threadRepo.saveThreads(finalThreads).catch(err => {
-          console.warn('Cron unibox-sync saveThreads error:', err);
-        });
+        await container.threadRepo.saveThreads(finalThreads);
         threadsSaved += finalThreads.length;
       }
 
+      for (const acknowledge of acknowledgements) await acknowledge();
+
       if (container.deliverabilityGuard) {
         await container.deliverabilityGuard
-          .enforceWorkspaceDeliverability(wsId)
+          .enforceWorkspaceDeliverability(wsId, job?.resource_id)
           .catch(err => {
             console.warn('Cron unibox-sync DeliverabilityGuard error:', err);
           });
@@ -338,10 +299,10 @@ async function handleCronUniboxSync(req: NextRequest) {
     }
 
     return NextResponse.json({
-      success: true,
+      success: errors.length === 0,
       timestamp: new Date().toISOString(),
       workspacesProcessed: workspaceSet.size,
-      accountsSynced,
+      accountsSynced, moreDue,
       threadsSaved,
       repliedUpdated,
       bouncedUpdated,
@@ -349,7 +310,7 @@ async function handleCronUniboxSync(req: NextRequest) {
       dealsCreated,
       automationsTriggered,
       errors
-    });
+    }, { status: errors.length ? 503 : 200 });
   } catch (err: unknown) {
     return NextResponse.json(
       { success: false, error: err instanceof Error ? err.message : 'Cron unibox-sync failed' },
@@ -358,8 +319,8 @@ async function handleCronUniboxSync(req: NextRequest) {
   }
 }
 
-export async function GET(req: NextRequest) {
-  return handleCronUniboxSync(req);
+export async function GET(_req?: NextRequest) {
+  return NextResponse.json({ error: 'POST required' }, { status: 405, headers: { Allow: 'POST' } });
 }
 
 export async function POST(req: NextRequest) {

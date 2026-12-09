@@ -1,3 +1,27 @@
+export class SheetSizeLimitError extends Error {
+  constructor() { super('Divide la hoja en lotes de hasta 1.000 contactos y 2 MiB por importación.'); }
+}
+
+async function readSheetBody(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Google Sheets returned an empty response');
+  let bytes = 0;
+  let text = '';
+  const decoder = new TextDecoder();
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytes += value.length;
+      if (bytes > 2 * 1024 * 1024) {
+        await reader.cancel();
+        throw new SheetSizeLimitError();
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally { reader.releaseLock(); }
+}
+
 export interface SheetLeadRow {
   email: string;
   firstName?: string;
@@ -10,7 +34,7 @@ export interface SheetLeadRow {
 export interface IGoogleSheetsService {
   extractSheetId(urlOrId: string): string;
   extractSheetGid(urlOrId: string): string | undefined;
-  fetchSheetRows(sheetIdOrUrl: string, accessToken?: string): Promise<Record<string, string>[]>;
+  fetchSheetRows(sheetIdOrUrl: string, accessToken?: string, maxRecords?: number): Promise<Record<string, string>[]>;
   mapRowsToLeads(rows: Record<string, string>[], campaignId?: string): SheetLeadRow[];
   mapRowsWithSelection(
     rows: Record<string, string>[],
@@ -58,9 +82,9 @@ export class GoogleSheetsService implements IGoogleSheetsService {
    * up to 50,000 rows and resolves tab title when gid is present in the URL.
    * Otherwise, fetches the published / public CSV export endpoint.
    */
-  async fetchSheetRows(sheetIdOrUrl: string, accessToken?: string): Promise<Record<string, string>[]> {
+  async fetchSheetRows(sheetIdOrUrl: string, accessToken?: string, maxRecords?: number): Promise<Record<string, string>[]> {
     const sheetId = this.extractSheetId(sheetIdOrUrl);
-    if (!sheetId) {
+    if (!sheetId || !/^[\w-]+$/.test(sheetId)) {
       throw new Error('Invalid Google Sheet URL or Spreadsheet ID.');
     }
 
@@ -69,7 +93,7 @@ export class GoogleSheetsService implements IGoogleSheetsService {
     if (accessToken) {
       const tabTitle = gid ? await this.resolveSheetTabTitle(sheetId, gid, accessToken) : undefined;
       const chunkSize = 5000;
-      const maxRows = 50000;
+      const maxRows = maxRecords === undefined ? 50000 : maxRecords + 2;
       const allValues: string[][] = [];
 
       for (let startRow = 1; startRow <= maxRows; startRow += chunkSize) {
@@ -82,6 +106,7 @@ export class GoogleSheetsService implements IGoogleSheetsService {
         const apiUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodedRange}`;
 
         const res = await fetch(apiUrl, {
+          signal: AbortSignal.timeout(15000),
           headers: {
             Authorization: `Bearer ${accessToken}`,
             Accept: 'application/json'
@@ -93,13 +118,14 @@ export class GoogleSheetsService implements IGoogleSheetsService {
           throw new Error(errData.error?.message || `Google Sheets API error: HTTP ${res.status}`);
         }
 
-        const json = await res.json();
+        const json = maxRecords === undefined ? await res.json() : JSON.parse(await readSheetBody(res));
         const chunkValues: string[][] = Array.isArray(json.values) ? json.values : [];
         if (chunkValues.length === 0) {
           break;
         }
 
         allValues.push(...chunkValues);
+        if (maxRecords !== undefined && allValues.length > maxRecords + 1) throw new SheetSizeLimitError();
 
         if (chunkValues.length < chunkSize) {
           break;
@@ -111,6 +137,7 @@ export class GoogleSheetsService implements IGoogleSheetsService {
       // Public / Link-shared Sheet CSV Export endpoint (preserving tab gid if present)
       const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv${gid ? `&gid=${gid}` : ''}`;
       const res = await fetch(csvUrl, {
+        signal: AbortSignal.timeout(15000),
         headers: {
           Accept: 'text/csv'
         }
@@ -122,7 +149,7 @@ export class GoogleSheetsService implements IGoogleSheetsService {
         );
       }
 
-      const csvText = await res.text();
+      const csvText = maxRecords === undefined ? await res.text() : await readSheetBody(res);
       const trimmedText = (csvText || '').trim();
       if (
         trimmedText.startsWith('<!DOCTYPE html') ||
@@ -134,7 +161,9 @@ export class GoogleSheetsService implements IGoogleSheetsService {
         );
       }
 
-      return this.parseCsvToRecords(csvText);
+      const rows = this.parseCsvToRecords(csvText);
+      if (maxRecords !== undefined && rows.length > maxRecords) throw new SheetSizeLimitError();
+      return rows;
     }
   }
 
@@ -150,6 +179,7 @@ export class GoogleSheetsService implements IGoogleSheetsService {
     try {
       const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}?fields=sheets.properties`;
       const res = await fetch(metaUrl, {
+        signal: AbortSignal.timeout(15000),
         headers: {
           Authorization: `Bearer ${accessToken}`,
           Accept: 'application/json'

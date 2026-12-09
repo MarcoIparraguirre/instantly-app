@@ -7,6 +7,9 @@ const PREFIX = 'enc:v1:';
 const DEFAULT_ENCRYPTION_KEY = 'misender-secret-key-must-be-changed-in-production-32b';
 
 function getEncryptionKey(): Buffer {
+  if (process.env.NODE_ENV === 'production' && !isProductionEncryptionKeyConfigured()) {
+    throw new Error('A strong ENCRYPTION_KEY is required');
+  }
   const secret = process.env.ENCRYPTION_KEY || DEFAULT_ENCRYPTION_KEY;
   // Derive a consistent 256-bit (32 bytes) key using SHA-256
   return crypto.createHash('sha256').update(secret).digest();
@@ -17,7 +20,7 @@ function getEncryptionKey(): Buffer {
  */
 export function isProductionEncryptionKeyConfigured(): boolean {
   const key = (process.env.ENCRYPTION_KEY || '').trim();
-  return Boolean(key && key !== DEFAULT_ENCRYPTION_KEY);
+  return key.length >= 32 && key !== DEFAULT_ENCRYPTION_KEY;
 }
 
 /**
@@ -77,11 +80,19 @@ export function maskCredential(secret: string): string {
   return '••••••••';
 }
 
+function getTrackingSecret(): string {
+  const secret = process.env.TRACKING_SECRET || process.env.ENCRYPTION_KEY || '';
+  if (process.env.NODE_ENV === 'production' && (secret.length < 32 || secret === DEFAULT_ENCRYPTION_KEY)) {
+    throw new Error('A strong tracking secret is required');
+  }
+  return secret || 'misender-tracking-secret-2026';
+}
+
 /**
  * Generates an HMAC-SHA256 signature for click tracking URLs to prevent Open Redirects.
  */
 export function generateTrackingSignature(targetUrl: string, leadId?: string): string {
-  const secret = process.env.TRACKING_SECRET || process.env.ENCRYPTION_KEY || 'misender-tracking-secret-2026';
+  const secret = getTrackingSecret();
   const payload = `${targetUrl}:${leadId || ''}`;
   return crypto.createHmac('sha256', secret).update(payload).digest('hex').slice(0, 16);
 }
@@ -104,7 +115,7 @@ export function verifyTrackingSignature(signature: string, targetUrl: string, le
  * Generates an HMAC-SHA256 signature for unsubscribe links to prevent unauthenticated enumeration/opt-out tampering.
  */
 export function generateUnsubscribeSignature(leadId: string, campaignId: string): string {
-  const secret = process.env.TRACKING_SECRET || process.env.ENCRYPTION_KEY || 'misender-tracking-secret-2026';
+  const secret = getTrackingSecret();
   const payload = `unsub:${leadId}:${campaignId}`;
   return crypto.createHmac('sha256', secret).update(payload).digest('hex').slice(0, 24);
 }

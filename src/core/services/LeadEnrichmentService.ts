@@ -1,4 +1,4 @@
-import { validateWebhookUrl } from '@/core/security/ssrfValidator';
+import { requestPublicUrl, validateWebhookUrl } from '@/core/security/ssrfValidator';
 import {
   EmailVerifierService,
   EmailVerifyOptions,
@@ -683,7 +683,7 @@ export class LeadEnrichmentService {
             ? AbortSignal.timeout(timeoutMs)
             : undefined;
 
-        res = await fetch(currentUrl, {
+        res = await requestPublicUrl(currentUrl, {
           method: 'GET',
           headers: {
             'User-Agent': 'MiSender-Enricher/1.0 (+https://misender.app)',
@@ -820,7 +820,7 @@ export class LeadEnrichmentService {
           ? AbortSignal.timeout(6000)
           : undefined;
 
-      const res = await fetch(endpoint, {
+      const res = await requestPublicUrl(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -915,7 +915,7 @@ export class LeadEnrichmentService {
           ? AbortSignal.timeout(6000)
           : undefined;
 
-      const res = await fetch(endpoint, {
+      const res = await requestPublicUrl(endpoint, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         signal

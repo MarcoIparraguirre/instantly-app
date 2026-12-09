@@ -138,7 +138,6 @@ export async function POST(req: NextRequest) {
 
     const newAccount: SenderAccount = {
       id:
-        (typeof body.id === 'string' && body.id.trim()) ||
         existingAccount?.id ||
         uuidv4(),
       workspaceId: targetWorkspaceId,

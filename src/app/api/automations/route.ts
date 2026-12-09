@@ -37,6 +37,14 @@ function normalizeActions(raw: unknown): AutomationAction[] | null {
   return normalized;
 }
 
+function redactConfig(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactConfig);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+    key, /token|secret|authorization|api.?key|password|url|headers/i.test(key) ? undefined : redactConfig(item),
+  ]));
+}
+
 export async function GET(req: NextRequest) {
   try {
     const auth = await authorizeWorkspaceRequest(req, {
@@ -46,9 +54,11 @@ export async function GET(req: NextRequest) {
 
     const workspaceId = auth.workspaceId;
 
-    const access = await checkFeatureAccess(workspaceId, 'automations');
-    if (!access.allowed) {
-      return NextResponse.json(access, { status: access.status });
+    if (workspaceId || auth.caller?.role !== 'super_admin') {
+      const access = await checkFeatureAccess(workspaceId, 'automations');
+      if (!access.allowed) {
+        return NextResponse.json(access, { status: access.status });
+      }
     }
 
     const [rules, runs] = await Promise.all([
@@ -57,8 +67,8 @@ export async function GET(req: NextRequest) {
     ]);
 
     return NextResponse.json({
-      rules,
-      runs,
+      rules: redactConfig(rules),
+      runs: redactConfig(runs),
       templates: AutomationEngineService.getConnectorTemplates()
     });
   } catch (err: unknown) {
@@ -118,7 +128,7 @@ export async function POST(req: NextRequest) {
         workspaceId,
         rawTrigger,
         samplePayload,
-        ruleId ? { ruleId } : undefined
+        { ruleId, dryRun: true }
       );
 
       return NextResponse.json({
@@ -152,7 +162,6 @@ export async function POST(req: NextRequest) {
     }
 
     const rule = await AutomationEngineService.saveRule({
-      id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
       workspaceId,
       name,
       description: typeof body.description === 'string' ? body.description : '',
@@ -162,7 +171,7 @@ export async function POST(req: NextRequest) {
       isActive: body.isActive !== false
     });
 
-    return NextResponse.json({ success: true, rule }, { status: 201 });
+    return NextResponse.json({ success: true, rule: redactConfig(rule) }, { status: 201 });
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Error processing automation request' },
@@ -243,7 +252,7 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: 'Automation rule not found' }, { status: 404 });
     }
 
-    return NextResponse.json({ success: true, rule: updated });
+    return NextResponse.json({ success: true, rule: redactConfig(updated) });
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Error updating automation rule' },

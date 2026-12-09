@@ -81,10 +81,10 @@ describe('CampaignDispatcher (Regression Tests)', () => {
       id: 'acc-reg-1',
       name: 'Sales Rep',
       email: 'rep@outreach.io',
-      smtpHost: 'smtp.ethereal.email',
+      smtpHost: 'smtp.example.org',
       smtpPort: 587,
       smtpUser: 'rep@outreach.io',
-      smtpPass: 'demo-pass',
+      smtpPass: 'fixture-only',
       dailyLimit: 50,
       sentToday: 0,
       status: 'active'
@@ -117,7 +117,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     accountRepo.saveAccounts([testAccount]);
     leadRepo.saveLeads(testLeads);
 
-    const mailer = new SimulatedMailer();
+    const mailer: IMailer = { send: vi.fn().mockResolvedValue({ success: true, mode: 'smtp' }) };
     dispatcher = new CampaignDispatcher(
       campaignRepo,
       leadRepo,
@@ -126,12 +126,21 @@ describe('CampaignDispatcher (Regression Tests)', () => {
       new SpintaxService(),
       new RoundRobinAccountRotator(),
       mailer,
-      mailer
+      new SimulatedMailer()
     );
   });
 
+  it('previews without changing production domain state', async () => {
+    const before = await leadRepo.getLeads(testCampaignId);
+    const run = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: true });
+    expect(run.logs.map(log => log.status)).toEqual(['simulated', 'simulated']);
+    expect(run.sentCount).toBe(0);
+    expect(await leadRepo.getLeads(testCampaignId)).toEqual(before);
+    expect((await campaignRepo.getCampaignById(testCampaignId))?.stats.sent).toBe(0);
+  });
+
   it('successfully executes step dispatch and updates all domain state correctly', async () => {
-    const result = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: true });
+    const result = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: false });
 
     expect(result.processed).toBe(2);
     expect(result.sentCount).toBe(2);
@@ -201,7 +210,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     leadRepo.saveLeads([lead]);
 
     // Dispatch step 1
-    const run1 = await dispatcher.dispatchStep(multiCampId, { simulationOnly: true });
+    const run1 = await dispatcher.dispatchStep(multiCampId, { simulationOnly: false });
     expect(run1.sentCount).toBe(1);
 
     const leadAfterStep1 = leadRepo.getLeadById('lead-multi-1')!;
@@ -209,7 +218,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     expect(leadAfterStep1.currentStep).toBe(2);
 
     // Immediate dispatch should NOT send step 2 because waitDays = 2 has not passed
-    const run2 = await dispatcher.dispatchStep(multiCampId, { simulationOnly: true });
+    const run2 = await dispatcher.dispatchStep(multiCampId, { simulationOnly: false });
     expect(run2.sentCount).toBe(0);
 
     // Simulate 3 days passed
@@ -217,7 +226,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     leadRepo.updateLead(leadAfterStep1);
 
     // Dispatch step 2
-    const run3 = await dispatcher.dispatchStep(multiCampId, { simulationOnly: true });
+    const run3 = await dispatcher.dispatchStep(multiCampId, { simulationOnly: false });
     expect(run3.sentCount).toBe(1);
 
     const leadAfterStep2 = leadRepo.getLeadById('lead-multi-1')!;
@@ -226,10 +235,10 @@ describe('CampaignDispatcher (Regression Tests)', () => {
 
   it('prevents regression: gracefully handles running campaign with no pending leads', async () => {
     // Run once to mark all as sent
-    await dispatcher.dispatchStep(testCampaignId, { simulationOnly: true });
+    await dispatcher.dispatchStep(testCampaignId, { simulationOnly: false });
 
     // Run second time
-    const secondResult = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: true });
+    const secondResult = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: false });
     expect(secondResult.processed).toBe(0);
     expect(secondResult.sentCount).toBe(0);
     expect(secondResult.logs).toHaveLength(0);
@@ -255,7 +264,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
 
   it('supports batchSize dispatching and reports remainingPending accurately', async () => {
     const batch1 = await dispatcher.dispatchStep(testCampaignId, {
-      simulationOnly: true,
+      simulationOnly: false,
       batchSize: 1
     });
 
@@ -264,7 +273,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     expect(batch1.remainingPending).toBe(1);
 
     const batch2 = await dispatcher.dispatchStep(testCampaignId, {
-      simulationOnly: true,
+      simulationOnly: false,
       batchSize: 1
     });
 
@@ -275,7 +284,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
 
   it('rewrites HTTP links to tracking redirects when clickTracking is enabled', async () => {
     const mockMailer = {
-      send: vi.fn().mockResolvedValue({ success: true, mode: 'simulated' })
+      send: vi.fn().mockResolvedValue({ success: true, mode: 'smtp' })
     };
 
     const campWithClick = campaignRepo.getCampaignById(testCampaignId)!;
@@ -300,7 +309,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     );
 
     await testDispatcher.dispatchStep(testCampaignId, {
-      simulationOnly: true,
+      simulationOnly: false,
       baseUrl: 'http://localhost:3000'
     });
 
@@ -311,7 +320,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
 
   it('skips leads sharing domain with replied lead when stopOnDomainReply is true', async () => {
     const mockMailer = {
-      send: vi.fn().mockResolvedValue({ success: true, mode: 'simulated' })
+      send: vi.fn().mockResolvedValue({ success: true, mode: 'smtp' })
     };
 
     const camp = campaignRepo.getCampaignById(testCampaignId)!;
@@ -374,7 +383,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     );
 
     const result = await testDispatcher.dispatchStep(testCampaignId, {
-      simulationOnly: true
+      simulationOnly: false
     });
 
     // Only Carol (different.org) should be sent
@@ -396,7 +405,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
 
   it('sends to leads sharing domain when stopOnDomainReply is false', async () => {
     const mockMailer = {
-      send: vi.fn().mockResolvedValue({ success: true, mode: 'simulated' })
+      send: vi.fn().mockResolvedValue({ success: true, mode: 'smtp' })
     };
 
     const camp = campaignRepo.getCampaignById(testCampaignId)!;
@@ -445,7 +454,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     );
 
     const result = await testDispatcher.dispatchStep(testCampaignId, {
-      simulationOnly: true
+      simulationOnly: false
     });
 
     expect(result.sentCount).toBe(1);
@@ -456,19 +465,19 @@ describe('CampaignDispatcher (Regression Tests)', () => {
   it('skips email, domain, and GDPR sha256 suppressed leads, signs List-Unsubscribe, and fails closed on blocklist errors', async () => {
     const blocklistRepo = new BlocklistRepository(driver);
     await blocklistRepo.addToBlocklist({
-      workspaceId: 'ws-other',
+      workspaceId: 'ws-primary',
       type: 'email',
       value: 'blocked@other.io',
       reason: 'unsubscribed'
     });
     await blocklistRepo.addToBlocklist({
-      workspaceId: 'ws-other',
+      workspaceId: 'ws-primary',
       type: 'domain',
       value: 'suppressed-domain.com',
       reason: 'manual'
     });
     await blocklistRepo.addToBlocklist({
-      workspaceId: 'ws-other',
+      workspaceId: 'ws-primary',
       type: 'email',
       value: hashSuppressedEmail('hashed@gdpr.io'),
       reason: 'manual'
@@ -539,7 +548,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     );
 
     const result = await testDispatcher.dispatchStep(testCampaignId, {
-      simulationOnly: true,
+      simulationOnly: false,
       baseUrl: 'https://app.misender.test'
     });
 
@@ -576,7 +585,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
     ]);
     vi.spyOn(blocklistRepo, 'isBlocked').mockRejectedValueOnce(new Error('Blocklist store unavailable'));
     await expect(
-      testDispatcher.dispatchStep(testCampaignId, { simulationOnly: true })
+      testDispatcher.dispatchStep(testCampaignId, { simulationOnly: false })
     ).rejects.toThrow('Blocklist store unavailable');
     expect(mockMailer.send).not.toHaveBeenCalled();
   });
@@ -615,7 +624,7 @@ describe('CampaignDispatcher (Regression Tests)', () => {
 
     expect(getEligibleLeadsForDispatch(camp, [openedLead])).toHaveLength(1);
 
-    const result = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: true });
+    const result = await dispatcher.dispatchStep(testCampaignId, { simulationOnly: false });
     expect(result.sentCount).toBe(1);
     expect(result.logs[0].stepNumber).toBe(2);
     expect(result.logs[0].leadEmail).toBe('opened@prospect.io');

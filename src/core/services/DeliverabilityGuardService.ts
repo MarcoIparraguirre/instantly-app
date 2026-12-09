@@ -115,7 +115,8 @@ export class DeliverabilityGuardService {
    * dispatches `account.paused` webhooks, and returns a capacity & health summary.
    */
   async enforceWorkspaceDeliverability(
-    workspaceId?: string
+    workspaceId?: string,
+    accountId?: string
   ): Promise<WorkspaceDeliverabilitySummary> {
     if (!this.accountRepo) {
       return {
@@ -127,7 +128,10 @@ export class DeliverabilityGuardService {
       };
     }
 
-    const accounts = await Promise.resolve(this.accountRepo.getAccounts(workspaceId));
+    const assigned = accountId ? await this.accountRepo.getAccountById(accountId) : undefined;
+    const accounts = accountId
+      ? (assigned && assigned.workspaceId === workspaceId ? [assigned] : [])
+      : await this.accountRepo.getAccounts(workspaceId);
     const dnsCache = new Map<string, DnsAuditResult | undefined>();
 
     let checked = 0;

@@ -1,3 +1,4 @@
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import {
@@ -11,17 +12,6 @@ import {
   getMissingMarketReviewCountries
 } from '@/core/services/MarketReviewGuard';
 import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
-
-function getExplicitWorkspaceId(req: NextRequest, bodyWorkspaceId?: unknown): string | undefined {
-  const { searchParams } = new URL(req.url);
-  const queryWs = searchParams.get('workspaceId')?.trim();
-  if (queryWs) return queryWs;
-  if (typeof bodyWorkspaceId === 'string' && bodyWorkspaceId.trim()) {
-    return bodyWorkspaceId.trim();
-  }
-  const headerWs = req.headers.get('x-workspace-id')?.trim();
-  return headerWs || undefined;
-}
 
 function summarizeTasks(tasks: SalesTask[]) {
   const pendingTasks = tasks.filter(t => t.status === 'pending');
@@ -55,7 +45,9 @@ export async function GET(
   try {
     const { id: campaignId } = await params;
     const { searchParams } = new URL(req.url);
-    const explicitWorkspaceId = getExplicitWorkspaceId(req);
+    const auth = await authorizeWorkspaceRequest(req, { bodyWorkspaceId: undefined, fallbackWorkspaceId: 'ws-primary' });
+    if (!auth.ok) return auth.response;
+    const explicitWorkspaceId = auth.workspaceId;
 
     const campaign =
       typeof container.campaignRepo?.getCampaignById === 'function'
@@ -139,7 +131,9 @@ export async function POST(
       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 });
     }
 
-    const explicitWorkspaceId = getExplicitWorkspaceId(req, body.workspaceId);
+    const auth = await authorizeWorkspaceRequest(req, { bodyWorkspaceId: body.workspaceId, fallbackWorkspaceId: 'ws-primary' });
+    if (!auth.ok) return auth.response;
+    const explicitWorkspaceId = auth.workspaceId;
     const campaign =
       typeof container.campaignRepo?.getCampaignById === 'function'
         ? await container.campaignRepo.getCampaignById(campaignId)

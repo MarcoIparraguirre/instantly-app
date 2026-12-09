@@ -1,56 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'crypto';
+import { authorizeCronRequest } from '@/core/security/cronAuth';
 import { container } from '@/core/container';
 
-function safeSecretEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
 
-function authorizeCronRequest(req: NextRequest): { authorized: boolean; error?: string } {
-  const cronSecret = process.env.CRON_SECRET;
-  const apiKey = process.env.MISENDER_API_KEY || process.env.APP_API_KEY;
-  const apiKeyEnforced = Boolean(apiKey);
-
-  const authHeader = req.headers.get('authorization');
-  const xCronSecret = req.headers.get('x-cron-secret');
-  const isManualTrigger = req.headers.get('x-manual-trigger') === 'true';
-
-  // Always enforce strict validation when Authorization header is provided
-  if (authHeader !== null) {
-    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
-    const token = bearerMatch?.[1]?.trim();
-
-    if (!token) {
-      return { authorized: false, error: 'Unauthorized: Malformed Authorization header' };
-    }
-    if (cronSecret && safeSecretEqual(token, cronSecret)) {
-      return { authorized: true };
-    }
-    if (!cronSecret && apiKey && safeSecretEqual(token, apiKey)) {
-      return { authorized: true };
-    }
-    return { authorized: false, error: 'Unauthorized: Invalid Authorization credentials' };
-  }
-
-  if (xCronSecret !== null) {
-    if (!cronSecret || !safeSecretEqual(xCronSecret.trim(), cronSecret)) {
-      return { authorized: false, error: 'Unauthorized: Invalid x-cron-secret header' };
-    }
-    return { authorized: true };
-  }
-
-  if (cronSecret) {
-    if (isManualTrigger && !apiKeyEnforced) {
-      return { authorized: true };
-    }
-    return { authorized: false, error: 'Unauthorized: CRON_SECRET credentials required' };
-  }
-
-  return { authorized: true };
-}
 
 async function handleCronWarmup(req: NextRequest) {
   const auth = authorizeCronRequest(req);
@@ -62,7 +14,11 @@ async function handleCronWarmup(req: NextRequest) {
     const url = new URL(req.url);
     const resetDaily = url.searchParams.get('resetDaily') === 'true';
 
-    if (resetDaily) {
+    if (process.env.NODE_ENV === 'production') {
+      const { supabase } = await import('@/core/supabase/client');
+      const { error } = await supabase.rpc('reset_warmup_day');
+      if (error) throw new Error('Could not advance the warmup day');
+    } else if (resetDaily) {
       const accounts = await container.accountRepo.getAccounts();
       if (accounts.length > 0) {
         const resetAccounts = accounts.map((acc) => ({
@@ -83,12 +39,13 @@ async function handleCronWarmup(req: NextRequest) {
 
     const warmupResult = await container.warmupService.runWarmupRound();
 
+    const failed = warmupResult.logs?.some(log => log.fromEmail !== 'N/A' && (log.status === 'error' || log.replyStatus === 'error'));
     return NextResponse.json({
-      success: true,
+      success: !failed,
       timestamp: new Date().toISOString(),
       resetDaily,
       warmupResult
-    });
+    }, { status: failed ? 503 : 200 });
   } catch (err: unknown) {
     return NextResponse.json(
       { success: false, error: err instanceof Error ? err.message : 'Cron warmup failed' },
@@ -97,8 +54,8 @@ async function handleCronWarmup(req: NextRequest) {
   }
 }
 
-export async function GET(req: NextRequest) {
-  return handleCronWarmup(req);
+export async function GET(_req?: NextRequest) {
+  return NextResponse.json({ error: 'POST required' }, { status: 405, headers: { Allow: 'POST' } });
 }
 
 export async function POST(req: NextRequest) {

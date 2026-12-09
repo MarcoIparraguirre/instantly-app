@@ -3,9 +3,9 @@ import { BlocklistRepository } from '@/core/storage/BlocklistRepository';
 import { IJsonStorageDriver } from '@/core/storage/JsonDriver';
 
 describe('BlocklistRepository (Unit Tests)', () => {
-  const store: Record<string, any> = {};
+  const store: Record<string, unknown> = {};
   const mockDriver: IJsonStorageDriver = {
-    read: <T>(key: string, defaultValue: T): T => store[key] !== undefined ? store[key] : defaultValue,
+    read: <T>(key: string, defaultValue: T): T => store[key] !== undefined ? store[key] as T : defaultValue,
     write: <T>(key: string, data: T): void => { store[key] = data; }
   };
 

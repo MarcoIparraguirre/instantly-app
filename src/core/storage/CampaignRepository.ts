@@ -65,11 +65,9 @@ export class CampaignRepository implements ICampaignRepository {
     this.driver = driver;
   }
 
-  getCampaigns(workspaceId?: string): Campaign[] {
+  getCampaigns(workspaceId?: string, status?: Campaign['status']): Campaign[] {
     const campaigns = this.driver.read<Campaign[]>(this.filename, initialCampaignsSeed);
-    return workspaceId
-      ? campaigns.filter(c => (c.workspaceId || 'ws-primary') === workspaceId)
-      : campaigns;
+    return campaigns.filter(c => (!workspaceId || (c.workspaceId || 'ws-primary') === workspaceId) && (!status || c.status === status));
   }
 
   getCampaignById(id: string): Campaign | undefined {

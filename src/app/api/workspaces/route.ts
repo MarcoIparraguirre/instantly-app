@@ -42,6 +42,7 @@ function getDefaultTrialEndsAt(): string {
 }
 
 function getFallbackStore(): Workspace[] {
+  if (process.env.NODE_ENV === 'production') return [];
   const g = globalThis as unknown as { __misenderWorkspacesStore?: Workspace[] };
   if (!Array.isArray(g.__misenderWorkspacesStore)) {
     g.__misenderWorkspacesStore = [];
@@ -50,11 +51,13 @@ function getFallbackStore(): Workspace[] {
 }
 
 function setFallbackStore(next: Workspace[]): void {
+  if (process.env.NODE_ENV === 'production') return;
   const g = globalThis as unknown as { __misenderWorkspacesStore?: Workspace[] };
   g.__misenderWorkspacesStore = next;
 }
 
 function shouldUseSupabase(): boolean {
+  if (process.env.NODE_ENV === 'production') return true;
   const hasEnv = Boolean(
     (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL) &&
     (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
@@ -200,9 +203,6 @@ function isWorkspaceOwnedOrAllowed(ws: Workspace, caller: CallerIdentity): boole
   if (caller.role === 'super_admin') return true;
   if (caller.allowedWorkspaceIds.includes(ws.id)) return true;
   if (caller.userId && ws.ownerId && ws.ownerId === caller.userId) return true;
-  if (caller.email && ws.ownerEmail && ws.ownerEmail.trim().toLowerCase() === caller.email) {
-    return true;
-  }
   if (caller.role === 'admin' && caller.agencyId && ws.agencyId && ws.agencyId === caller.agencyId) {
     return true;
   }
@@ -269,12 +269,14 @@ export async function GET(req: NextRequest) {
 
     const { rows, error } = await fetchWorkspacesFromDb();
     if (error) {
+      if (process.env.NODE_ENV === 'production') throw error;
       console.warn('GET /api/workspaces Supabase error, using fallback:', error.message || error);
       return respond(getFallbackStore());
     }
 
     return respond(rows);
   } catch (err: unknown) {
+    if (process.env.NODE_ENV === 'production') return NextResponse.json({ error: 'Database unavailable' }, { status: 503, headers: NO_STORE_HEADERS });
     console.warn('GET /api/workspaces unexpected error, using fallback:', getErrorMessage(err));
     const caller = resolveCallerIdentity(req);
     if (!caller && isSessionAuthEnforced()) {
@@ -338,13 +340,10 @@ export async function POST(req: NextRequest) {
       !isSuperAdmin && caller?.email ? caller.email : body.ownerEmail || undefined;
     const requestedAgencyId =
       typeof body.agencyId === 'string' && body.agencyId.trim() ? body.agencyId.trim() : undefined;
-    const agencyId =
-      !isSuperAdmin && caller?.agencyId
-        ? caller.agencyId
-        : requestedAgencyId || `ag-${uuidv4().slice(0, 8)}`;
+    const agencyId = (isSuperAdmin ? requestedAgencyId : caller?.agencyId) || `ag-${uuidv4()}`;
 
     const quota = await checkWorkspaceCreationQuota({
-      agencyId: !isSuperAdmin && caller?.agencyId ? caller.agencyId : requestedAgencyId,
+      agencyId,
       ownerId: effectiveOwnerId,
       ownerEmail: effectiveOwnerEmail,
       callerRole,
@@ -358,7 +357,7 @@ export async function POST(req: NextRequest) {
     let plan = normalizePlan(body.plan);
     let planConfig = SAAS_PLANS[plan];
     let subscriptionStatus = (body.subscriptionStatus || 'trialing') as SubscriptionStatus;
-    let trialEndsAt = body.trialEndsAt || getDefaultTrialEndsAt();
+    let trialEndsAt = (isSuperAdmin && body.trialEndsAt) || getDefaultTrialEndsAt();
     let credits = Number.isFinite(Number(body.credits)) ? Number(body.credits) : planConfig.credits;
     let maxAccounts = Number.isFinite(Number(body.maxAccounts))
       ? Number(body.maxAccounts)
@@ -366,7 +365,7 @@ export async function POST(req: NextRequest) {
     let maxLeads = Number.isFinite(Number(body.maxLeads))
       ? Number(body.maxLeads)
       : planConfig.maxLeads;
-    let billingProvider = body.billingProvider || 'sandbox';
+    let billingProvider = (isSuperAdmin && body.billingProvider) || 'sandbox';
 
     if (!isSuperAdmin) {
       if (quota.workspace) {
@@ -415,7 +414,8 @@ export async function POST(req: NextRequest) {
 
     const { error } = await upsertWorkspaceToSupabase(newWorkspace);
     if (error) {
-      console.warn('POST /api/workspaces Supabase error, stored in fallback:', error.message);
+      setFallbackStore(store);
+      throw new Error('Workspace could not be persisted');
     }
 
     return NextResponse.json(newWorkspace, { status: 201, headers: NO_STORE_HEADERS });
@@ -593,6 +593,7 @@ export async function PUT(req: NextRequest) {
     if (shouldUseSupabase()) {
       const { error } = await upsertWorkspaceToSupabase(updatedWorkspace);
       if (error) {
+        if (process.env.NODE_ENV === 'production') throw error;
         console.warn('PUT /api/workspaces Supabase error:', error.message);
       }
     }

@@ -55,6 +55,7 @@ const JWT_EXCHANGE_IP_LIMIT = 40;
 interface SupabaseAuthUserLike {
   id: string;
   email?: string | null;
+  email_confirmed_at?: string | null;
   user_metadata?: Record<string, unknown> | null;
   app_metadata?: Record<string, unknown> | null;
 }
@@ -117,6 +118,12 @@ function mapRowToTeamMember(row: Record<string, unknown>): TeamMember {
 }
 
 async function findMembersByEmail(cleanEmail: string): Promise<TeamMember[]> {
+  if (isStrictProductionSessionMode()) {
+    const { data, error } = await supabase.from('user_profiles').select('*')
+      .eq('email', cleanEmail).order('created_at').order('id');
+    if (error) throw new Error('Membership lookup unavailable');
+    return (data || []).map(mapRowToTeamMember);
+  }
   if (shouldUseSupabase()) {
     try {
       const table = supabase.from('user_profiles') as unknown as UserProfilesTableLike;
@@ -175,6 +182,14 @@ async function findOwnedWorkspacesForUser(
       }
     }
   };
+
+  if (isStrictProductionSessionMode()) {
+    const { data, error } = await supabase.from('workspaces')
+      .select('id,owner_id,agency_id').eq('owner_id', userId);
+    if (error) throw new Error('Workspace ownership lookup unavailable');
+    for (const row of data || []) inspectRow(row);
+    return { workspaceIds: Array.from(seenIds), agencyId: foundAgencyId };
+  }
 
   if (shouldUseSupabase()) {
     try {
@@ -321,10 +336,9 @@ export async function GET(req: NextRequest) {
 async function issueSessionResponse(
   req: NextRequest,
   verifiedMember: TeamMember,
-  candidates: TeamMember[],
   authMethod: 'access_code' | 'supabase_jwt'
 ) {
-  const isFounder = FOUNDER_EMAILS.includes(verifiedMember.email.trim().toLowerCase());
+  const isFounder = verifiedMember.roleId === 'super_admin';
   const effectiveRole: UserRole = isFounder ? 'super_admin' : normalizeRole(verifiedMember.roleId);
   const baseWorkspaceId = (verifiedMember.workspaceId || '').trim() || (isFounder ? 'ws-founder' : '');
 
@@ -339,19 +353,6 @@ async function issueSessionResponse(
       }
     }
   }
-  for (const candidate of candidates) {
-    if (typeof candidate.workspaceId === 'string' && candidate.workspaceId.trim()) {
-      mergedAllowed.add(candidate.workspaceId.trim());
-    }
-    if (Array.isArray(candidate.allowedWorkspaceIds)) {
-      for (const wsId of candidate.allowedWorkspaceIds) {
-        if (typeof wsId === 'string' && wsId.trim()) {
-          mergedAllowed.add(wsId.trim());
-        }
-      }
-    }
-  }
-
   const allowedWorkspaceIds = Array.from(mergedAllowed);
   const primaryWorkspaceId = baseWorkspaceId || allowedWorkspaceIds[0] || '';
   const nowSec = Math.floor(Date.now() / 1000);
@@ -496,7 +497,7 @@ export async function POST(req: NextRequest) {
 
       const { data: authData, error: authError } = await authApi.getUser(supabaseAccessToken);
       const sbUser = authData?.user;
-      if (authError || !sbUser?.email) {
+      if (authError || !sbUser?.email || (isStrictProductionSessionMode() && !sbUser.email_confirmed_at)) {
         return NextResponse.json(
           { error: 'Invalid or expired Supabase access token' },
           { status: 401, headers: NO_STORE_HEADERS }
@@ -507,7 +508,8 @@ export async function POST(req: NextRequest) {
       const candidates = await findMembersByEmail(verifiedEmail);
       const meta = (sbUser.user_metadata || {}) as Record<string, unknown>;
       const appMeta = (sbUser.app_metadata || {}) as Record<string, unknown>;
-      const isFounder = FOUNDER_EMAILS.includes(verifiedEmail);
+      const isFounder = FOUNDER_EMAILS.includes(verifiedEmail) &&
+        (!isStrictProductionSessionMode() || Boolean(sbUser.email_confirmed_at));
       const metaFullName =
         typeof meta.full_name === 'string'
           ? meta.full_name
@@ -552,7 +554,7 @@ export async function POST(req: NextRequest) {
         };
       }
 
-      return await issueSessionResponse(req, verifiedMember, candidates, 'supabase_jwt');
+      return await issueSessionResponse(req, verifiedMember, 'supabase_jwt');
     }
 
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -607,8 +609,9 @@ export async function POST(req: NextRequest) {
     let verifiedMember: TeamMember | undefined;
     for (const candidate of candidates) {
       const storedSecret =
-        candidate.accessCode ||
-        (candidate.id === 'admin-default' ? founderFallbackSecret : '');
+        candidate.id === 'admin-default' && isStrictProductionSessionMode()
+          ? founderFallbackSecret
+          : candidate.accessCode || (candidate.id === 'admin-default' ? founderFallbackSecret : '');
       if (storedSecret && (await verifyAccessCodeAsync(secret, storedSecret))) {
         verifiedMember = candidate;
         break;
@@ -622,7 +625,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return await issueSessionResponse(req, verifiedMember, candidates, 'access_code');
+    return await issueSessionResponse(req, verifiedMember, 'access_code');
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to create session' },
@@ -644,14 +647,18 @@ export async function DELETE(req: NextRequest) {
   const revokeAll = req.nextUrl?.searchParams?.get('all') === 'true';
 
   if (existing) {
-    if (revokeAll) {
-      await revokeAllSessionsForUser({
-        userId: existing.userId,
-        email: existing.email,
-        reason: 'user_logout_all',
-      }).catch(() => {});
-    } else if (existing.sid) {
-      await revokeSessionById(existing.sid, 'user_logout').catch(() => {});
+    try {
+      if (revokeAll) {
+        await revokeAllSessionsForUser({
+          userId: existing.userId,
+          email: existing.email,
+          reason: 'user_logout_all',
+        });
+      } else if (existing.sid) {
+        await revokeSessionById(existing.sid, 'user_logout');
+      }
+    } catch {
+      return NextResponse.json({ error: 'No se pudo confirmar la revocación de la sesión.' }, { status: 503, headers: NO_STORE_HEADERS });
     }
 
     await recordAuditLog({

@@ -546,7 +546,7 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
   });
 
   describe('src/proxy.ts Session, Workspace Enforcement & Backward Compatibility', () => {
-    it('allows public routes even when ENFORCE_SESSION_AUTH is true', () => {
+    it('allows public routes even when ENFORCE_SESSION_AUTH is true', async () => {
       process.env.ENFORCE_SESSION_AUTH = 'true';
       for (const path of [
         '/api/track/open?leadId=1',
@@ -554,22 +554,22 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
         '/api/billing/webhook',
         '/api/health',
       ]) {
-        const res = proxy(new NextRequest(`http://localhost:3000${path}`));
+        const res = (await proxy(new NextRequest(`http://localhost:3000${path}`)));
         expect(res.status).toBe(200);
       }
     });
 
-    it('preserves compatibility when unconfigured (no cookie, no API key, no ENFORCE_SESSION_AUTH)', () => {
-      const res = proxy(new NextRequest('http://localhost:3000/api/leads'));
+    it('preserves compatibility when unconfigured (no cookie, no API key, no ENFORCE_SESSION_AUTH)', async () => {
+      const res = (await proxy(new NextRequest('http://localhost:3000/api/leads')));
       expect(res.status).toBe(200);
     });
 
-    it('rejects tampered or expired misender_session cookies with 401', () => {
-      const tampered = proxy(
+    it('rejects tampered or expired misender_session cookies with 401', async () => {
+      const tampered = (await proxy(
         new NextRequest('http://localhost:3000/api/leads', {
           headers: { cookie: `${SESSION_COOKIE_NAME}=v1.bad.sig` },
         })
-      );
+      ));
       expect(tampered.status).toBe(401);
 
       const expiredToken = createSessionToken({
@@ -580,15 +580,15 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
         allowedWorkspaceIds: ['ws-1'],
         exp: Math.floor(Date.now() / 1000) - 5,
       });
-      const expired = proxy(
+      const expired = (await proxy(
         new NextRequest('http://localhost:3000/api/leads', {
           headers: { cookie: `${SESSION_COOKIE_NAME}=${expiredToken}` },
         })
-      );
+      ));
       expect(expired.status).toBe(401);
     });
 
-    it('enforces allowedWorkspaceIds (403) for non-super_admin and bypasses workspace lock for super_admin', () => {
+    it('enforces allowedWorkspaceIds (403) for non-super_admin and bypasses workspace lock for super_admin', async () => {
       const adminToken = createSessionToken({
         userId: 'u-admin',
         email: 'admin@agency.io',
@@ -598,28 +598,28 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
         exp: Math.floor(Date.now() / 1000) + 600,
       });
 
-      const okQuery = proxy(
+      const okQuery = (await proxy(
         new NextRequest('http://localhost:3000/api/leads?workspaceId=ws-2', {
           headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` },
         })
-      );
+      ));
       expect(okQuery.status).toBe(200);
 
-      const forbiddenQuery = proxy(
+      const forbiddenQuery = (await proxy(
         new NextRequest('http://localhost:3000/api/leads?workspaceId=ws-forbidden', {
           headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` },
         })
-      );
+      ));
       expect(forbiddenQuery.status).toBe(403);
 
-      const forbiddenHeader = proxy(
+      const forbiddenHeader = (await proxy(
         new NextRequest('http://localhost:3000/api/leads', {
           headers: {
             cookie: `${SESSION_COOKIE_NAME}=${adminToken}`,
             'x-workspace-id': 'ws-forbidden',
           },
         })
-      );
+      ));
       expect(forbiddenHeader.status).toBe(403);
 
       const superToken = createSessionToken({
@@ -630,33 +630,33 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
         allowedWorkspaceIds: ['ws-founder'],
         exp: Math.floor(Date.now() / 1000) + 600,
       });
-      const superAllowed = proxy(
+      const superAllowed = (await proxy(
         new NextRequest('http://localhost:3000/api/leads?workspaceId=ws-any', {
           headers: { cookie: `${SESSION_COOKIE_NAME}=${superToken}` },
         })
-      );
+      ));
       expect(superAllowed.status).toBe(200);
     });
 
-    it('enforces ENFORCE_SESSION_AUTH=true with 401 unless valid session cookie or MISENDER_API_KEY is supplied', () => {
+    it('enforces ENFORCE_SESSION_AUTH=true with 401 unless valid session cookie or MISENDER_API_KEY is supplied', async () => {
       process.env.ENFORCE_SESSION_AUTH = 'true';
       process.env.MISENDER_API_KEY = 'secret-api-key-99';
 
-      const unauth = proxy(new NextRequest('http://localhost:3000/api/campaigns'));
+      const unauth = (await proxy(new NextRequest('http://localhost:3000/api/campaigns')));
       expect(unauth.status).toBe(401);
 
-      const wrongKey = proxy(
+      const wrongKey = (await proxy(
         new NextRequest('http://localhost:3000/api/campaigns', {
           headers: { 'x-api-key': 'wrong-key' },
         })
-      );
+      ));
       expect(wrongKey.status).toBe(403);
 
-      const validKey = proxy(
+      const validKey = (await proxy(
         new NextRequest('http://localhost:3000/api/campaigns', {
           headers: { 'x-api-key': 'secret-api-key-99' },
         })
-      );
+      ));
       expect(validKey.status).toBe(200);
 
       const validToken = createSessionToken({
@@ -667,11 +667,11 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
         allowedWorkspaceIds: ['ws-1'],
         exp: Math.floor(Date.now() / 1000) + 600,
       });
-      const validCookieReq = proxy(
+      const validCookieReq = (await proxy(
         new NextRequest('http://localhost:3000/api/campaigns?workspaceId=ws-1', {
           headers: { cookie: `${SESSION_COOKIE_NAME}=${validToken}` },
         })
-      );
+      ));
       expect(validCookieReq.status).toBe(200);
     });
   });
@@ -691,7 +691,8 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
           }),
         })
       );
-      expect(post1.status).toBe(201);
+      expect(post1.status).toBe(405);
+      await recordAuditLog({ workspaceId: 'ws-1', action: 'campaign.launched', resourceType: 'campaign', resourceId: 'camp-1' });
 
       await recordAuditLog({
         workspaceId: 'ws-2',

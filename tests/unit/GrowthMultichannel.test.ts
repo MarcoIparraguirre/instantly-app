@@ -505,6 +505,7 @@ describe('Wave 2 Track 6 — Growth & Multichannel', () => {
     });
 
     it('supports batch enrichment for multiple domains', async () => {
+      campaignRepo.saveCampaign(makeCampaign('camp-batch', 'ws-batch'));
       vi.spyOn(dns.promises, 'resolveMx').mockResolvedValue([
         { exchange: 'mx.batch.io', priority: 10 }
       ]);

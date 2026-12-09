@@ -254,6 +254,12 @@ export async function resolveWorkspaceContext(workspaceId: string): Promise<{
   foundInStore: boolean;
   allDbRows: WorkspaceRow[];
 }> {
+  if (process.env.NODE_ENV === 'production') {
+    const { resolveWorkspaceById } = await import('@/core/services/WorkspaceQuotaService');
+    const existing = await resolveWorkspaceById(workspaceId);
+    if (!existing) throw new Error('Billing workspace not found');
+    return { existing, store: [], foundInStore: false, foundInSupabase: true, allDbRows: [] };
+  }
   const store = getFallbackWorkspacesStore();
   let existing: Workspace | undefined = store.find((w) => w.id === workspaceId);
   const foundInStore = Boolean(existing);
@@ -354,6 +360,18 @@ async function persistWorkspacePatchToSupabase(
   if (firstRes?.error && isMissingOptionalBillingColumnError(firstRes.error.message)) {
     await runOp(stripOptionalBillingColumns(row));
   }
+}
+
+export async function applyBillingEvent(record: BillingEventRecord, patch: Partial<Workspace>, nowIso: string): Promise<Workspace> {
+  if (!record.workspaceId || !record.id) throw new Error('Missing billing event identity');
+  if (process.env.NODE_ENV === 'production') {
+    const { error } = await supabase.rpc('apply_billing_event', { p_event: record, p_patch: patch });
+    if (error) throw new Error('Billing transaction failed');
+    return (await resolveWorkspaceContext(record.workspaceId)).existing;
+  }
+  const workspace = await applyWorkspaceUpdate(record.workspaceId, patch, nowIso);
+  await markEventProcessed(record);
+  return workspace;
 }
 
 export async function applyWorkspaceUpdate(
@@ -543,18 +561,27 @@ export async function verifyAndFetchMercadoPagoResource(
   }
 }
 
+export async function mercadoPagoReference(workspaceId: string, plan: WorkspacePlan, cycle: BillingCycle, amount: number): Promise<string> {
+  const reference = [workspaceId, plan, cycle].join(':');
+  if (process.env.NODE_ENV !== 'production') return reference;
+  const quoteId = crypto.randomUUID();
+  const { error } = await supabase.from('billing_quotes').insert({ id: quoteId, workspace_id: workspaceId, plan, cycle, amount, currency: 'ARS' });
+  if (error) throw new Error('Could not persist checkout quote');
+  return reference + ':' + quoteId;
+}
+
 export async function validateMercadoPagoAmount(
   planId: WorkspacePlan,
   billingCycle: BillingCycle,
   paidAmount: unknown,
   currencyId?: string
 ): Promise<{ valid: boolean; reason?: string }> {
-  if (currencyId && currencyId.toUpperCase() !== 'ARS') {
+  if (currencyId?.toUpperCase() !== 'ARS') {
     return { valid: false, reason: `Unexpected currency: ${currencyId}` };
   }
 
   if (paidAmount === undefined || paidAmount === null) {
-    return { valid: true };
+    return { valid: false, reason: 'Missing payment amount' };
   }
 
   const numericAmount = Number(paidAmount);
@@ -572,7 +599,7 @@ export async function validateMercadoPagoAmount(
     fallbackBaseRateOverride: mpConfig.fallbackUsdToArsRate,
   });
   const expectedArs = Math.round(totalUsd * usdToArsRate);
-  const minimumAcceptedArs = Math.round(expectedArs * 0.6);
+  const minimumAcceptedArs = expectedArs;
 
   if (numericAmount < minimumAcceptedArs) {
     return {
@@ -631,12 +658,17 @@ export async function applyVerifiedMercadoPagoPayment(
   }
 
   if (isApproved) {
-    const amountCheck = await validateMercadoPagoAmount(
-      plan,
-      billingCycle,
-      paidAmount,
-      currencyId
-    );
+    let amountCheck: { valid: boolean; reason?: string };
+    if (process.env.NODE_ENV === 'production') {
+      const quoteId = mpData.external_reference?.split(':')[3];
+      if (!quoteId) return { received: true, handled: false, statusCode: 409, error: 'Legacy checkout requires reconciliation' };
+      const { data, error } = await supabase.from('billing_quotes').select('amount,currency')
+        .eq('id', quoteId).eq('workspace_id', workspaceId).eq('plan', plan).eq('cycle', billingCycle).maybeSingle();
+      if (error) throw new Error('Billing quote lookup unavailable');
+      amountCheck = { valid: Boolean(data && Number(data.amount) > 0 && Number(paidAmount) === Number(data.amount) && currencyId === data.currency), reason: 'Payment does not match checkout quote' };
+    } else {
+      amountCheck = await validateMercadoPagoAmount(plan, billingCycle, paidAmount, currencyId);
+    }
     if (!amountCheck.valid) {
       return {
         received: true,
@@ -701,10 +733,7 @@ export async function applyVerifiedMercadoPagoPayment(
     };
   }
 
-  const updatedWorkspace = await applyWorkspaceUpdate(workspaceId, patch, nowIso);
-
-  if (eventKey) {
-    await markEventProcessed({
+  const updatedWorkspace = await applyBillingEvent({
       id: eventKey,
       provider: 'mercadopago',
       eventType: `${kind}.${normalizedStatus}`,
@@ -718,8 +747,7 @@ export async function applyVerifiedMercadoPagoPayment(
         live_mode: mpData.live_mode,
         status_detail: mpData.status_detail,
       },
-    });
-  }
+    }, patch, nowIso);
 
   await recordAuditLog({
     workspaceId,

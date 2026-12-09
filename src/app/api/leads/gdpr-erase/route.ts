@@ -97,6 +97,25 @@ async function handleGdprErase(req: NextRequest) {
       );
     }
 
+    if (process.env.NODE_ENV === 'production') {
+      const workspaceId = explicitWorkspaceId || auth.workspaceId;
+      if (!workspaceId) return NextResponse.json({ error: 'Workspace required' }, { status: 400 });
+      let address = email?.trim().toLowerCase();
+      if (leadId) {
+        const { data, error } = await supabase.from('leads').select('email').eq('workspace_id', workspaceId).eq('id', leadId).maybeSingle();
+        if (error) throw error;
+        if (!data || (address && address !== data.email.trim().toLowerCase())) return NextResponse.json({ error: 'Lead not found' }, { status: 404 });
+        address = data.email.trim().toLowerCase();
+      }
+      const blocklistHash = address ? 'sha256:' + crypto.createHash('sha256').update(address).digest('hex') : null;
+      const { data: erased, error } = await supabase.rpc('erase_contact', {
+        p_workspace: workspaceId, p_email: address || null, p_lead: leadId || null, p_hash: blocklistHash,
+      });
+      if (error) throw error;
+      await recordAuditLog({ workspaceId, actorId: auth.caller?.userId, action: 'gdpr.erase', resourceType: 'lead', resourceId: blocklistHash || leadId, metadata: erased });
+      return NextResponse.json({ success: true, workspaceId, blocklistHash, erased });
+    }
+
     // Load leads once to resolve email/workspaceId when only leadId is provided
     const allLeads = typeof container.leadRepo?.getLeads === 'function'
       ? await container.leadRepo.getLeads()

@@ -14,6 +14,7 @@ const { mockState, mockSupabase } = vi.hoisted(() => {
         select: vi.fn(() => {
           const allCopy = () => state.userProfiles.map((r) => ({ ...r }));
           const eqFn = vi.fn((col: string, val: string) => ({
+            order: () => ({ order: async () => ({ data: allCopy().filter(r => r[col] === val), error: null }) }),
             maybeSingle: vi.fn(async () => {
               const found = state.userProfiles.find(
                 (r) => String(r[col] ?? '').toLowerCase() === String(val).toLowerCase()
@@ -239,25 +240,25 @@ describe('Fase 1 Security Hardening — Sessions, RBAC, CSRF & Multi-Tenant Isol
   });
 
   describe('Proxy Hardening (src/proxy.ts)', () => {
-    it('removes legacy misender_auth_token cookie bypass completely', () => {
+    it('removes legacy misender_auth_token cookie bypass completely', async () => {
       process.env.MISENDER_API_KEY = 'strict-api-key-99';
 
-      const bypassAttempt = proxy(
+      const bypassAttempt = (await proxy(
         new NextRequest('http://localhost:3000/api/leads', {
           headers: { cookie: 'misender_auth_token=anything-forged' },
         })
-      );
+      ));
       expect(bypassAttempt.status).toBe(401);
     });
 
-    it('auto-enforces session authentication when VERCEL_ENV=production without ENFORCE_SESSION_AUTH', () => {
+    it('auto-enforces session authentication when VERCEL_ENV=production without ENFORCE_SESSION_AUTH', async () => {
       process.env.VERCEL_ENV = 'production';
 
-      const unauth = proxy(new NextRequest('http://localhost:3000/api/campaigns'));
+      const unauth = (await proxy(new NextRequest('http://localhost:3000/api/campaigns')));
       expect(unauth.status).toBe(401);
     });
 
-    it('enforces viewer read-only on ALL mutating API methods while permitting GET', () => {
+    it('enforces viewer read-only on ALL mutating API methods while permitting GET', async () => {
       const viewerCookie = cookieFor({
         userId: 'usr-viewer',
         email: 'viewer@client.io',
@@ -266,26 +267,26 @@ describe('Fase 1 Security Hardening — Sessions, RBAC, CSRF & Multi-Tenant Isol
         allowedWorkspaceIds: ['ws-client-1'],
       });
 
-      const getRes = proxy(
+      const getRes = (await proxy(
         new NextRequest('http://localhost:3000/api/campaigns?workspaceId=ws-client-1', {
           method: 'GET',
           headers: { cookie: viewerCookie },
         })
-      );
+      ));
       expect(getRes.status).toBe(200);
 
       for (const method of ['POST', 'PUT', 'PATCH', 'DELETE'] as const) {
-        const res = proxy(
+        const res = (await proxy(
           new NextRequest('http://localhost:3000/api/campaigns?workspaceId=ws-client-1', {
             method,
             headers: { cookie: viewerCookie },
           })
-        );
+        ));
         expect(res.status).toBe(403);
       }
     });
 
-    it('blocks non-super_admin from /api/admin/* and blocks campaign_manager from team, workspace, and billing mutations', () => {
+    it('blocks non-super_admin from /api/admin/* and blocks campaign_manager from team, workspace, and billing mutations', async () => {
       const adminCookie = cookieFor({
         userId: 'usr-admin',
         email: 'admin@agency.io',
@@ -302,52 +303,52 @@ describe('Fase 1 Security Hardening — Sessions, RBAC, CSRF & Multi-Tenant Isol
       });
 
       expect(
-        proxy(
+        (await proxy(
           new NextRequest('http://localhost:3000/api/admin/payment-gateways', {
             headers: { cookie: adminCookie },
           })
-        ).status
+        )).status
       ).toBe(403);
 
       expect(
-        proxy(
+        (await proxy(
           new NextRequest('http://localhost:3000/api/team', {
             method: 'POST',
             headers: { cookie: cmCookie },
           })
-        ).status
+        )).status
       ).toBe(403);
 
       expect(
-        proxy(
+        (await proxy(
           new NextRequest('http://localhost:3000/api/workspaces?id=ws-a', {
             method: 'DELETE',
             headers: { cookie: cmCookie },
           })
-        ).status
+        )).status
       ).toBe(403);
 
       expect(
-        proxy(
+        (await proxy(
           new NextRequest('http://localhost:3000/api/billing/checkout', {
             method: 'POST',
             headers: { cookie: cmCookie },
           })
-        ).status
+        )).status
       ).toBe(403);
 
       // Admin cannot delete another tenant's workspace via ?id=
       expect(
-        proxy(
+        (await proxy(
           new NextRequest('http://localhost:3000/api/workspaces?id=ws-victim', {
             method: 'DELETE',
             headers: { cookie: adminCookie },
           })
-        ).status
+        )).status
       ).toBe(403);
     });
 
-    it('rejects cross-origin mutations with 403 FORBIDDEN_ORIGIN while allowing same-origin requests', () => {
+    it('rejects cross-origin mutations with 403 FORBIDDEN_ORIGIN while allowing same-origin requests', async () => {
       const adminCookie = cookieFor({
         userId: 'usr-admin',
         email: 'admin@agency.io',
@@ -356,7 +357,7 @@ describe('Fase 1 Security Hardening — Sessions, RBAC, CSRF & Multi-Tenant Isol
         allowedWorkspaceIds: ['ws-a'],
       });
 
-      const evilRes = proxy(
+      const evilRes = (await proxy(
         new NextRequest('http://localhost:3000/api/campaigns?workspaceId=ws-a', {
           method: 'POST',
           headers: {
@@ -364,10 +365,10 @@ describe('Fase 1 Security Hardening — Sessions, RBAC, CSRF & Multi-Tenant Isol
             origin: 'https://attacker.example',
           },
         })
-      );
+      ));
       expect(evilRes.status).toBe(403);
 
-      const okRes = proxy(
+      const okRes = (await proxy(
         new NextRequest('http://localhost:3000/api/campaigns?workspaceId=ws-a', {
           method: 'POST',
           headers: {
@@ -375,7 +376,7 @@ describe('Fase 1 Security Hardening — Sessions, RBAC, CSRF & Multi-Tenant Isol
             origin: 'http://localhost:3000',
           },
         })
-      );
+      ));
       expect(okRes.status).toBe(200);
     });
   });

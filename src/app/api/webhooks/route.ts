@@ -17,16 +17,18 @@ export async function GET(req: NextRequest) {
     if (!auth.ok) return auth.response;
 
     const workspaceId = auth.workspaceId;
-    const access = await checkFeatureAccess(workspaceId, 'webhooks');
-    if (!access.allowed) {
-      return NextResponse.json(access, { status: access.status });
+    if (workspaceId || auth.caller?.role !== 'super_admin') {
+      const access = await checkFeatureAccess(workspaceId, 'webhooks');
+      if (!access.allowed) {
+        return NextResponse.json(access, { status: access.status });
+      }
     }
 
-    const list = await container.webhookRepo.getWebhooks();
+    const list = await container.webhookRepo.getWebhooks(workspaceId);
     const scoped = workspaceId
       ? list.filter((wh) => (wh.workspaceId || 'ws-primary') === workspaceId)
       : list;
-    return NextResponse.json(scoped);
+    return NextResponse.json(scoped.map(webhook => ({ ...webhook, secret: undefined, hasSecret: Boolean(webhook.secret) })));
   } catch (err: unknown) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Error fetching webhooks' }, { status: 500 });
   }
@@ -57,7 +59,7 @@ export async function POST(req: NextRequest) {
     }
 
     const webhook: WebhookItem = {
-      id: body.id || `wh-${uuidv4()}`,
+      id: `wh-${uuidv4()}`,
       workspaceId,
       url: body.url,
       eventTypes: Array.isArray(body.eventTypes) && body.eventTypes.length > 0
@@ -69,7 +71,7 @@ export async function POST(req: NextRequest) {
     };
 
     await container.webhookRepo.saveWebhook(webhook);
-    return NextResponse.json(webhook, { status: 201 });
+    return NextResponse.json({ ...webhook, secret: undefined, hasSecret: Boolean(webhook.secret) }, { status: 201 });
   } catch (err: unknown) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Error saving webhook' }, { status: 400 });
   }

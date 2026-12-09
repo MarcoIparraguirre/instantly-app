@@ -1,5 +1,6 @@
 import { supabase } from '@/core/supabase/client';
 import {
+  isStrictProductionSessionMode,
   SESSION_IDLE_TIMEOUT_SECONDS,
   SESSION_SLIDING_REFRESH_SECONDS,
 } from '@/core/security/session';
@@ -244,6 +245,16 @@ export async function createServerSession(
     revokeReason: null,
   };
 
+  if (isStrictProductionSessionMode()) {
+    const { error } = await supabase.from('user_sessions').insert({
+      id: record.id, user_id: record.userId, email: record.email, role: record.role,
+      workspace_id: record.workspaceId, agency_id: record.agencyId, ip_address: record.ipAddress,
+      user_agent: record.userAgent, expires_at: record.expiresAt, last_seen_at: record.lastSeenAt,
+    });
+    if (error) throw new Error('Session storage unavailable');
+    return record;
+  }
+
   getMemorySessionStore().set(record.id, record);
   getRevokedIdsSet().delete(record.id);
   getVerifyCache().set(record.id, {
@@ -322,6 +333,18 @@ export async function validateServerSession(
   sid?: string | null,
   options?: { touch?: boolean; bypassCache?: boolean }
 ): Promise<SessionValidationResult> {
+  if (isStrictProductionSessionMode()) {
+    if (!sid) return { valid: false, reason: 'revoked' };
+    try {
+      const { data, error } = await supabase.from('user_sessions').select('*').eq('id', sid).maybeSingle();
+      if (error || !data) return { valid: false, reason: 'revoked' };
+      const state = evaluateRecordState(mapDbRowToSession(data), Date.now());
+      if (state.valid && state.needsCookieRefresh && options?.touch !== false) await touchSessionLastSeen(sid, new Date().toISOString());
+      return state;
+    } catch {
+      return { valid: false, reason: 'revoked' };
+    }
+  }
   if (!sid || !sid.trim()) {
     // Legacy pre-Fase-2 token without sid: rely on cryptographic verification only
     return { valid: true };
@@ -447,6 +470,11 @@ export async function revokeSessionById(
   if (!cleanSid) return false;
 
   const nowIso = new Date().toISOString();
+  if (isStrictProductionSessionMode()) {
+    const { error } = await supabase.from('user_sessions').update({ revoked_at: nowIso, revoke_reason: reason }).eq('id', cleanSid);
+    if (error) throw new Error('Session revocation failed');
+    return true;
+  }
   getRevokedIdsSet().add(cleanSid);
   getVerifyCache().set(cleanSid, {
     result: { valid: false, reason: 'revoked' },
@@ -492,6 +520,14 @@ export async function revokeAllSessionsForUser(target: {
   if (!cleanUserId && !cleanEmail) return 0;
 
   const nowIso = new Date().toISOString();
+  if (isStrictProductionSessionMode()) {
+    let query = supabase.from('user_sessions').update({ revoked_at: nowIso, revoke_reason: reason }, { count: 'exact' }).is('revoked_at', null);
+    query = cleanUserId ? query.eq('user_id', cleanUserId) : query.eq('email', cleanEmail);
+    if (exceptSid) query = query.neq('id', exceptSid);
+    const { error, count } = await query;
+    if (error) throw new Error('Session revocation failed');
+    return count || 0;
+  }
   const revokedIds = new Set<string>();
 
   // 1. Revoke in local memory store & mark in revoked set
@@ -552,6 +588,14 @@ async function listActiveSessionsRaw(target: {
 }): Promise<ServerSessionRecord[]> {
   const cleanUserId = target.userId?.trim() || '';
   const cleanEmail = target.email?.trim().toLowerCase() || '';
+  if (isStrictProductionSessionMode()) {
+    let query = supabase.from('user_sessions').select('*').is('revoked_at', null)
+      .gt('expires_at', new Date().toISOString()).order('last_seen_at', { ascending: false }).limit(100);
+    query = cleanUserId ? query.eq('user_id', cleanUserId) : query.eq('email', cleanEmail);
+    const { data, error } = await query;
+    if (error) throw new Error('Session listing unavailable');
+    return (data || []).map(mapDbRowToSession).filter(record => evaluateRecordState(record, Date.now()).valid);
+  }
   const byId = new Map<string, ServerSessionRecord>();
 
   if (shouldUseSupabase()) {
