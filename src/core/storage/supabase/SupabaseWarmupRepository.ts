@@ -5,9 +5,9 @@ import { supabase as defaultClient } from '../../supabase/client';
 import { v4 as uuidv4 } from 'uuid';
 
 export class SupabaseWarmupRepository implements IWarmupRepository {
-  private client: SupabaseClient;
+  private client: Pick<SupabaseClient, 'from'>;
 
-  constructor(client: SupabaseClient = defaultClient) {
+  constructor(client: Pick<SupabaseClient, 'from'> = defaultClient) {
     this.client = client;
   }
 

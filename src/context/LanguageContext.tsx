@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useSyncExternalStore, ReactNode } from 'react';
 import { translations, Language } from '@/i18n/translations';
 
 interface LanguageContextType {
@@ -12,25 +12,29 @@ interface LanguageContextType {
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
+let selectedLanguage: Language = 'es';
+function readLanguage(): Language {
+  try {
+    const saved = localStorage.getItem('instantly_lang');
+    if (saved === 'en' || saved === 'es') return saved;
+  } catch { /* Storage can be unavailable in private browsing. */ }
+  return selectedLanguage;
+}
+function subscribeLanguage(listener: () => void) {
+  window.addEventListener('storage', listener);
+  window.addEventListener('sendipides-language', listener);
+  return () => {
+    window.removeEventListener('storage', listener);
+    window.removeEventListener('sendipides-language', listener);
+  };
+}
+
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguageState] = useState<Language>('es'); // Default to Spanish as requested by the user, with 1-click toggle to English
-
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem('instantly_lang') as Language;
-      if (stored === 'en' || stored === 'es') {
-        setLanguageState(stored);
-      }
-    } catch (e) {
-      // LocalStorage not available (SSR or privacy mode)
-    }
-  }, []);
-
+  const language = useSyncExternalStore(subscribeLanguage, readLanguage, () => 'es' as Language);
   const setLanguage = (lang: Language) => {
-    setLanguageState(lang);
-    try {
-      localStorage.setItem('instantly_lang', lang);
-    } catch (e) {}
+    selectedLanguage = lang;
+    try { localStorage.setItem('instantly_lang', lang); } catch { /* Use the in-memory preference. */ }
+    window.dispatchEvent(new Event('sendipides-language'));
   };
 
   const toggleLanguage = () => {
@@ -40,11 +44,11 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   // Helper function to resolve nested dot-notation paths like "nav.campaigns"
   const t = (path: string, fallback?: string): string => {
     const keys = path.split('.');
-    let current: any = translations[language];
+    let current: unknown = translations[language];
 
     for (const key of keys) {
       if (current && typeof current === 'object' && key in current) {
-        current = current[key];
+        current = (current as Record<string, unknown>)[key];
       } else {
         return fallback || path;
       }

@@ -6,7 +6,7 @@ import { AccountRepository } from '@/core/storage/AccountRepository';
 import { Campaign, Lead, SenderAccount } from '@/types';
 
 class MockInMemoryDriver implements IJsonStorageDriver {
-  private store = new Map<string, any>();
+  private store = new Map<string, unknown>();
 
   read<T>(filename: string, defaultValue: T): T {
     if (this.store.has(filename)) {

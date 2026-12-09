@@ -47,7 +47,7 @@ describe('InternalWarmupService (Unit Tests)', () => {
   };
 
   const mockWarmupRepo: IWarmupRepository = {
-    logWarmup: vi.fn().mockResolvedValue({ id: 'log-1', createdAt: '' } as any),
+    logWarmup: vi.fn().mockResolvedValue({ id: 'log-1', createdAt: '' }),
     getWarmupLogs: vi.fn().mockResolvedValue([])
   };
 

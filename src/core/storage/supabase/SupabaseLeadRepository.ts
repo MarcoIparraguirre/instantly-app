@@ -20,9 +20,9 @@ interface SupabaseLeadRow {
 }
 
 export class SupabaseLeadRepository implements ILeadRepository {
-  private client: SupabaseClient;
+  private client: Pick<SupabaseClient, 'from'>;
 
-  constructor(client: SupabaseClient = defaultClient) {
+  constructor(client: Pick<SupabaseClient, 'from'> = defaultClient) {
     this.client = client;
   }
 

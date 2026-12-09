@@ -3,10 +3,20 @@ import { WebhookItem } from '@/types';
 import { IWebhookRepository } from '../../interfaces/storage';
 import { supabase as defaultClient } from '../../supabase/client';
 
-export class SupabaseWebhookRepository implements IWebhookRepository {
-  private client: SupabaseClient;
+interface WebhookRow {
+  id: string;
+  workspace_id?: string;
+  url: string;
+  event_types: WebhookItem['eventTypes'];
+  is_active: boolean;
+  secret?: string;
+  created_at?: string;
+}
 
-  constructor(client: SupabaseClient = defaultClient) {
+export class SupabaseWebhookRepository implements IWebhookRepository {
+  private client: Pick<SupabaseClient, 'from'>;
+
+  constructor(client: Pick<SupabaseClient, 'from'> = defaultClient) {
     this.client = client;
   }
 
@@ -49,7 +59,7 @@ export class SupabaseWebhookRepository implements IWebhookRepository {
     }
   }
 
-  private mapToDomain(row: any): WebhookItem {
+  private mapToDomain(row: WebhookRow): WebhookItem {
     return {
       id: row.id,
       workspaceId: row.workspace_id,

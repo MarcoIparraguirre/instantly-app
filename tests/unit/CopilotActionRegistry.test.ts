@@ -6,7 +6,7 @@ import { Campaign } from '@/types';
 class CustomTestDiscountAction implements ICopilotActionHandler {
   readonly toolName = 'applyDiscountNotice';
 
-  async execute(parameters: Record<string, any>, campaign: Campaign): Promise<CopilotActionResult> {
+  async execute(parameters: Record<string, unknown>, campaign: Campaign): Promise<CopilotActionResult> {
     const discount = parameters.discountPercent || 20;
     campaign.name = `${campaign.name} [${discount}% OFF]`;
     return {

@@ -5,9 +5,9 @@ import { supabase as defaultClient } from '../../supabase/client';
 import { encryptCredential, decryptCredential } from '../../security/crypto';
 
 export class SupabaseAccountRepository implements IAccountRepository {
-  private client: SupabaseClient;
+  private client: Pick<SupabaseClient, 'from'>;
 
-  constructor(client: SupabaseClient = defaultClient) {
+  constructor(client: Pick<SupabaseClient, 'from'> = defaultClient) {
     this.client = client;
   }
 

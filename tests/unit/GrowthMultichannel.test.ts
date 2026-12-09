@@ -13,6 +13,12 @@ import { LeadEnrichmentService } from '@/core/services/LeadEnrichmentService';
 import { MultichannelDispatcherService } from '@/core/services/MultichannelDispatcherService';
 import type { Campaign, Lead } from '@/types';
 
+// Domain-enrichment fixtures use deterministic A records. MX records are set per scenario.
+vi.mock('dns/promises', async (loadOriginal) => {
+  const original = await loadOriginal<typeof import('dns/promises')>();
+  return { ...original, default: { ...original, resolve4: async () => ['203.0.113.10'] } };
+});
+
 class InMemoryJsonDriver implements IJsonStorageDriver {
   private store = new Map<string, unknown>();
 

@@ -19,7 +19,7 @@ export class CopilotActionRegistry {
 
   async execute(
     toolName: string,
-    parameters: Record<string, any>,
+    parameters: Record<string, unknown>,
     campaign: Campaign
   ): Promise<CopilotActionResult> {
     const handler = this.get(toolName);
