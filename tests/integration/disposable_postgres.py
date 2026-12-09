@@ -36,7 +36,15 @@ def disposable_cluster():
         return run('psql','-X','-qAt','-v','ON_ERROR_STOP=1',sql=sql)
     run('initdb','-D',data,'-U','postgres','--pwfile',password_file,'-A','scram-sha-256','--no-sync','--encoding=UTF8','--locale=C')
     password_file.unlink()
-    run('pg_ctl','-D',data,'-l',directory/'server.log','-o',f'-h 127.0.0.1 -p {port}','-w','start')
+    # All clients use loopback TCP. A hosted runner cannot write PostgreSQL's system socket directory.
+    with (data / 'postgresql.auto.conf').open('a', encoding='utf-8') as config:
+        config.write("\nunix_socket_directories = ''\n")
+    server_log = directory / 'server.log'
+    try:
+        run('pg_ctl','-D',data,'-l',server_log,'-o',f'-h 127.0.0.1 -p {port}','-w','start')
+    except subprocess.CalledProcessError as error:
+        detail = server_log.read_text(encoding='utf-8', errors='replace') if server_log.exists() else ''
+        raise RuntimeError('PostgreSQL startup failed: ' + detail[-2000:]) from error
     try:
         query('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS; CREATE ROLE authenticator;')
         yield directory, run, query
