@@ -37,3 +37,17 @@ with tempfile.TemporaryDirectory(prefix='sendipides-pg-') as tmp:
           PERFORM workspace_id FROM {schema}.leads LIMIT 0;
         END $test$;
         """)
+
+    execute('production access roles', """
+        DO $test$ BEGIN
+          IF has_schema_privilege('anon','misender','USAGE') OR
+             has_schema_privilege('authenticated','misender','USAGE') OR
+             has_table_privilege('authenticated','misender.user_profiles','UPDATE') OR
+             NOT has_table_privilege('service_role','misender.user_profiles','SELECT') THEN
+            RAISE EXCEPTION 'unexpected access to application profiles';
+          END IF;
+        END $test$;
+        SET ROLE service_role;
+        SELECT id FROM misender.workspaces LIMIT 1;
+        RESET ROLE;
+    """)
