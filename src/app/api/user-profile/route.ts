@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isFounderEmail } from '@/core/security/founder';
 import { supabase } from '@/core/supabase/client';
 import {
   NO_STORE_HEADERS,
@@ -193,6 +194,10 @@ export async function PUT(req: NextRequest) {
 
     const effectiveRoleId =
       caller.role === 'super_admin' ? requestedRole || 'super_admin' : caller.role;
+
+    if (effectiveRoleId === 'super_admin' && !isFounderEmail(effectiveEmail)) {
+      return NextResponse.json({ error: 'La cuenta de fundador está reservada', code: 'FORBIDDEN_ROLE_ESCALATION' }, { status: 403, headers: NO_STORE_HEADERS });
+    }
 
     const payload: Record<string, unknown> = {
       id: targetId,

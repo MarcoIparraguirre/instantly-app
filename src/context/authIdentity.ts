@@ -1,4 +1,6 @@
 import type {User as SupabaseUser} from '@supabase/supabase-js';
+import { isFounderEmail } from '@/core/security/founder';
+export { isFounderEmail } from '@/core/security/founder';
 import {normalizeRole,SAAS_PLANS,type TeamMember,type Workspace,type UserRole} from '@/types';
 export const ROLE_OVERRIDE_STORAGE_KEY = 'misender_role_override';
 export interface AuthUser {
@@ -15,12 +17,6 @@ export interface AuthUser {
   provider?: string;
 }
 
-export const FOUNDER_EMAILS = ['marcos@vectrasystems.com.ar', 'iparraguirre.marcos@gmail.com'];
-
-export function isFounderEmail(email?: string | null): boolean {
-  const clean = (email || '').trim().toLowerCase();
-  return FOUNDER_EMAILS.includes(clean);
-}
 
 export function buildInitials(name?: string, email?: string): string {
   const source = (name || email || 'US').trim();
@@ -79,7 +75,7 @@ export function mapSupabaseUser(sbUser: SupabaseUser, teamMatch?: TeamMember | n
   const roleOverride = isFounderEmail(email) ? getSavedRoleOverride() : null;
   const role = normalizeRole(
     (isFounderEmail(email) ? roleOverride || 'super_admin' : undefined) ||
-      teamMatch?.roleId ||
+      (teamMatch?.roleId === 'super_admin' ? undefined : teamMatch?.roleId) ||
       inferDefaultRoleFromEmail(email)
   );
   const allowedWorkspaceIds = normalizeOptionalWorkspaceIds(
@@ -109,10 +105,11 @@ export function mapSupabaseUser(sbUser: SupabaseUser, teamMatch?: TeamMember | n
 export function normalizeStoredAuthUser(raw: Partial<AuthUser>): AuthUser {
   const email = raw.email || 'demo@misender.app';
   const fullName = raw.fullName || email.split('@')[0] || 'Usuario';
-  const roleOverride = getSavedRoleOverride();
-  const role = normalizeRole(
+  const roleOverride = isFounderEmail(email) ? getSavedRoleOverride() : null;
+  const storedRole = normalizeRole(
     raw.role || roleOverride || inferDefaultRoleFromEmail(email)
   );
+  const role = storedRole === 'super_admin' && !isFounderEmail(email) ? 'admin' : storedRole;
   const allowedWorkspaceIds = normalizeOptionalWorkspaceIds(raw.allowedWorkspaceIds);
   return {
     id: raw.id || 'demo-staging-user',

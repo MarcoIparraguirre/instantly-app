@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { FOUNDER_EMAIL, isFounderEmail } from '@/core/security/founder';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/core/supabase/client';
 import {
@@ -45,8 +46,6 @@ interface UserProfilesTableLike {
   } & Promise<QueryResult>;
 }
 
-const DEFAULT_FOUNDER_EMAIL = 'marcos@vectrasystems.com.ar';
-const FOUNDER_EMAILS = ['marcos@vectrasystems.com.ar', 'iparraguirre.marcos@gmail.com'];
 const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_IP_LIMIT = 20;
 const LOGIN_EMAIL_LIMIT = 10;
@@ -155,7 +154,7 @@ async function findMembersByEmail(cleanEmail: string): Promise<TeamMember[]> {
     return fallbackMatches;
   }
 
-  if (cleanEmail === DEFAULT_FOUNDER_EMAIL) {
+  if (cleanEmail === FOUNDER_EMAIL) {
     return createDefaultTeamMembers();
   }
 
@@ -339,6 +338,10 @@ async function issueSessionResponse(
   authMethod: 'access_code' | 'supabase_jwt'
 ) {
   const isFounder = verifiedMember.roleId === 'super_admin';
+  if (isFounder && (!isFounderEmail(verifiedMember.email) ||
+      (authMethod === 'access_code' && verifiedMember.id !== 'admin-default'))) {
+    return NextResponse.json({ error: 'Rol no autorizado' }, { status: 403, headers: NO_STORE_HEADERS });
+  }
   const effectiveRole: UserRole = isFounder ? 'super_admin' : normalizeRole(verifiedMember.roleId);
   const baseWorkspaceId = (verifiedMember.workspaceId || '').trim() || (isFounder ? 'ws-founder' : '');
 
@@ -508,7 +511,7 @@ export async function POST(req: NextRequest) {
       const candidates = await findMembersByEmail(verifiedEmail);
       const meta = (sbUser.user_metadata || {}) as Record<string, unknown>;
       const appMeta = (sbUser.app_metadata || {}) as Record<string, unknown>;
-      const isFounder = FOUNDER_EMAILS.includes(verifiedEmail) &&
+      const isFounder = isFounderEmail(verifiedEmail) &&
         (!isStrictProductionSessionMode() || Boolean(sbUser.email_confirmed_at));
       const metaFullName =
         typeof meta.full_name === 'string'

@@ -1,7 +1,8 @@
 'use client';
 
 export {isFounderEmail,type AuthUser} from './authIdentity';
-import {FOUNDER_EMAILS,type AuthUser,isFounderEmail,buildInitials,inferDefaultRoleFromEmail,getSavedRoleOverride,normalizeOptionalWorkspaceIds,mapSupabaseUser,normalizeStoredAuthUser,enrichWorkspaceDefaults,lookupTeamMemberByEmail,ROLE_OVERRIDE_STORAGE_KEY} from './authIdentity';
+import { FOUNDER_EMAIL } from '@/core/security/founder';
+import {type AuthUser,isFounderEmail,buildInitials,inferDefaultRoleFromEmail,getSavedRoleOverride,normalizeOptionalWorkspaceIds,mapSupabaseUser,normalizeStoredAuthUser,enrichWorkspaceDefaults,lookupTeamMemberByEmail,ROLE_OVERRIDE_STORAGE_KEY} from './authIdentity';
 import React, {
   createContext,
   useContext,
@@ -130,7 +131,7 @@ function readStoredFounderSession(): StoredFounderSession | null {
     if (!raw) return null;
     if (raw === 'true') {
       return {
-        email: FOUNDER_EMAILS[0],
+        email: FOUNDER_EMAIL,
         fullName: 'Marco Iparraguirre',
         company: 'Vectra Systems',
         id: 'admin-default',
@@ -455,7 +456,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const fullName = teamMatch?.fullName || s.email.split('@')[0] || 'Usuario';
           const role = isFounderEmail(s.email)
             ? getSavedRoleOverride() || 'super_admin'
-            : normalizeRole(teamMatch?.roleId || s.role);
+            : normalizeRole(s.role);
           const sessionUser: AuthUser = {
             id: teamMatch?.id || s.userId,
             email: s.email,
@@ -777,6 +778,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const switchRole = useCallback((role: UserRole) => {
     const normalized = normalizeRole(role);
+    if (normalized === 'super_admin' && !isFounderEmail(userRef.current?.email)) return;
     try {
       localStorage.setItem(ROLE_OVERRIDE_STORAGE_KEY, normalized);
     } catch {}

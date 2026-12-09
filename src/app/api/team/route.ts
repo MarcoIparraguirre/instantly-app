@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isFounderEmail } from '@/core/security/founder';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '@/core/supabase/client';
 import {
@@ -510,6 +511,10 @@ export async function POST(req: NextRequest) {
     }
 
     const roleId = normalizeRole(body.roleId || 'campaign_manager');
+    if ((roleId === 'super_admin' && !isFounderEmail(email)) ||
+        (isFounderEmail(email) && caller.role !== 'super_admin')) {
+      return NextResponse.json({ error: 'La cuenta de fundador está reservada', code: 'FORBIDDEN_ROLE_ESCALATION' }, { status: 403, headers: NO_STORE_HEADERS });
+    }
     const nowIso = new Date().toISOString();
     const workspaceId =
       typeof body.workspaceId === 'string' && body.workspaceId.trim()
@@ -719,6 +724,11 @@ export async function PUT(req: NextRequest) {
     }
 
     const nextRole = body.roleId !== undefined ? normalizeRole(body.roleId) : existing.roleId;
+    const nextEmail = typeof body.email === 'string' ? body.email : existing.email;
+    if ((nextRole === 'super_admin' && !isFounderEmail(nextEmail)) ||
+        (isFounderEmail(nextEmail) && caller.role !== 'super_admin')) {
+      return NextResponse.json({ error: 'La cuenta de fundador está reservada', code: 'FORBIDDEN_ROLE_ESCALATION' }, { status: 403, headers: NO_STORE_HEADERS });
+    }
     const nextWorkspaceId =
       body.workspaceId !== undefined ? String(body.workspaceId).trim() || existing.workspaceId : existing.workspaceId;
     const nextAllowedWorkspaceIds =

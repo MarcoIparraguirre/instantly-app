@@ -490,7 +490,7 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
         data: {
           user: {
             id: 'sb-founder-1',
-            email: 'iparraguirre.marcos@gmail.com',
+            email: 'marcos@vectrasystems.com.ar',
             user_metadata: { full_name: 'Marco Iparraguirre' },
           },
         },
@@ -507,6 +507,30 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
       const founderJwtData = await founderJwtRes.json();
       expect(founderJwtData.authenticated).toBe(true);
       expect(founderJwtData.user.role).toBe('super_admin');
+      const workspaceStore = globalThis as typeof globalThis & { __misenderWorkspacesStore?: unknown[] };
+      const previousWorkspaces = workspaceStore.__misenderWorkspacesStore;
+      workspaceStore.__misenderWorkspacesStore = [
+        { id: 'ws-agency', ownerId: 'agency-owner', agencyId: 'ag-qa' },
+        { id: 'ws-other', ownerId: 'different-owner', agencyId: 'ag-other' },
+      ];
+      mockSupabase.auth.getUser.mockResolvedValueOnce({
+        data: { user: { id: 'agency-owner', email: 'iparraguirre.marcos@gmail.com', app_metadata: { role: 'superadmin' } } },
+        error: null,
+      });
+      const ownerRes = await postSession(new NextRequest('http://localhost:3000/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supabaseAccessToken: 'owner-jwt' }),
+      }));
+      workspaceStore.__misenderWorkspacesStore = previousWorkspaces;
+      expect(ownerRes.status).toBe(200);
+      expect((await ownerRes.json()).user).toMatchObject({
+        role: 'admin', workspaceId: 'ws-agency', allowedWorkspaceIds: ['ws-agency'],
+      });
+      expect(verifySessionToken(createSessionToken({
+        userId: 'agency-owner', role: 'super_admin', email: 'iparraguirre.marcos@gmail.com',
+        workspaceId: 'ws-founder', allowedWorkspaceIds: ['ws-founder'],
+      }))).toBeNull();
       expect(founderJwtRes.cookies.get(SESSION_COOKIE_NAME)?.value).toMatch(/^v1\./);
 
       // Valid team member Supabase JWT -> resolves profile role & workspace scope
