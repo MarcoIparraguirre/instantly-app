@@ -71,8 +71,8 @@ export async function POST(req: NextRequest) {
       leads: newLeads,
       sample: newLeads.slice(0, 3)
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Error importing from Google Sheets:', err);
-    return NextResponse.json({ error: err.message || 'Failed to import Google Sheet' }, { status: 500 });
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Failed to import Google Sheet' }, { status: 500 });
   }
 }

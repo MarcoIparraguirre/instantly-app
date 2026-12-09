@@ -26,10 +26,10 @@ export async function GET() {
       email: data.email,
       company: data.company,
       roleId: data.role_id,
-      roleName: (data as any).roles?.name || data.role_id
+      roleName: (Array.isArray(data.roles) ? data.roles[0]?.name : data.roles?.name) || data.role_id
     });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Operation failed' }, { status: 500 });
   }
 }
 
@@ -63,7 +63,7 @@ export async function PUT(req: NextRequest) {
       company: data.company,
       roleId: data.role_id
     });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Operation failed' }, { status: 500 });
   }
 }

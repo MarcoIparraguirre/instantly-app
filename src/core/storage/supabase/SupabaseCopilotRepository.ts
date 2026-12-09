@@ -3,10 +3,19 @@ import { CopilotMessage } from '@/types';
 import { ICopilotRepository } from '../../interfaces/storage';
 import { supabase as defaultClient } from '../../supabase/client';
 
-export class SupabaseCopilotRepository implements ICopilotRepository {
-  private client: SupabaseClient;
+interface CopilotRow {
+  id: string;
+  role: CopilotMessage['role'];
+  content: string;
+  timestamp: string;
+  approval?: CopilotMessage['approval'];
+  tool_results?: CopilotMessage['toolResults'];
+}
 
-  constructor(client: SupabaseClient = defaultClient) {
+export class SupabaseCopilotRepository implements ICopilotRepository {
+  private client: Pick<SupabaseClient, 'from'>;
+
+  constructor(client: Pick<SupabaseClient, 'from'> = defaultClient) {
     this.client = client;
   }
 
@@ -48,7 +57,7 @@ export class SupabaseCopilotRepository implements ICopilotRepository {
     }
   }
 
-  private mapToDomain(row: any): CopilotMessage {
+  private mapToDomain(row: CopilotRow): CopilotMessage {
     return {
       id: row.id,
       role: row.role,
@@ -59,7 +68,7 @@ export class SupabaseCopilotRepository implements ICopilotRepository {
     };
   }
 
-  private mapToDb(msg: CopilotMessage): any {
+  private mapToDb(msg: CopilotMessage) {
     return {
       id: msg.id,
       role: msg.role,

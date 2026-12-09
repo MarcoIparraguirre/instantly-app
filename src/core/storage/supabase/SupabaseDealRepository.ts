@@ -3,10 +3,24 @@ import { Deal } from '@/types';
 import { IDealRepository } from '../../interfaces/storage';
 import { supabase as defaultClient } from '../../supabase/client';
 
-export class SupabaseDealRepository implements IDealRepository {
-  private client: SupabaseClient;
+interface DealRow {
+  id: string;
+  workspace_id?: string;
+  lead_id?: string;
+  contact_name: string;
+  contact_email: string;
+  company_name?: string;
+  title: string;
+  stage: Deal['stage'];
+  value?: number;
+  days_inactive?: number;
+  created_at?: string;
+}
 
-  constructor(client: SupabaseClient = defaultClient) {
+export class SupabaseDealRepository implements IDealRepository {
+  private client: Pick<SupabaseClient, 'from'>;
+
+  constructor(client: Pick<SupabaseClient, 'from'> = defaultClient) {
     this.client = client;
   }
 
@@ -65,7 +79,7 @@ export class SupabaseDealRepository implements IDealRepository {
     }
   }
 
-  private mapToDomain(row: any): Deal {
+  private mapToDomain(row: DealRow): Deal {
     return {
       id: row.id,
       workspaceId: row.workspace_id || 'ws-primary',
@@ -81,7 +95,7 @@ export class SupabaseDealRepository implements IDealRepository {
     };
   }
 
-  private mapToDb(deal: Deal): any {
+  private mapToDb(deal: Deal) {
     return {
       id: deal.id,
       workspace_id: deal.workspaceId || 'ws-primary',

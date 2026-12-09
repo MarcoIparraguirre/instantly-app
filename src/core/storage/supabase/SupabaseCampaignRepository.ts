@@ -20,9 +20,9 @@ interface SupabaseCampaignRow {
 }
 
 export class SupabaseCampaignRepository implements ICampaignRepository {
-  private client: SupabaseClient;
+  private client: Pick<SupabaseClient, 'from'>;
 
-  constructor(client: SupabaseClient = defaultClient) {
+  constructor(client: Pick<SupabaseClient, 'from'> = defaultClient) {
     this.client = client;
   }
 

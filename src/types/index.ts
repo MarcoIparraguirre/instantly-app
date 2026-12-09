@@ -444,6 +444,7 @@ export interface SenderAccount {
 }
 
 export type AiSentimentTag =
+  | 'neutral'
   | 'interested'
   | 'meeting-booked'
   | 'not-interested'

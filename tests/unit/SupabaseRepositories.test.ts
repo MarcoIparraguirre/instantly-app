@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { describe, it, expect, vi } from 'vitest';
 import { SupabaseCampaignRepository } from '@/core/storage/supabase/SupabaseCampaignRepository';
 import { SupabaseLeadRepository } from '@/core/storage/supabase/SupabaseLeadRepository';
@@ -21,7 +22,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
       updated_at: '2026-10-21T01:00:00.000Z'
     };
 
-    const mockClient: any = {
+    const mockClient = {
       from: vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
           order: vi.fn().mockResolvedValue({ data: [mockDbRow], error: null }),
@@ -33,7 +34,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
       })
     };
 
-    const repo = new SupabaseCampaignRepository(mockClient);
+    const repo = new SupabaseCampaignRepository(mockClient as unknown as SupabaseClient);
     const campaigns = await repo.getCampaigns();
     expect(campaigns.length).toBe(1);
     expect(campaigns[0].id).toBe('camp-123');
@@ -65,7 +66,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
       }
     };
 
-    const mockClient: any = {
+    const mockClient = {
       from: vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
           order: vi.fn().mockReturnValue({
@@ -79,7 +80,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
       })
     };
 
-    const repo = new SupabaseLeadRepository(mockClient);
+    const repo = new SupabaseLeadRepository(mockClient as unknown as SupabaseClient);
     const leads = await repo.getLeads('camp-123');
     expect(leads.length).toBe(1);
     expect(leads[0].customVariables?.Cargo).toBe('Chief Revenue Officer');
@@ -125,7 +126,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
       ]
     };
 
-    const mockClient: any = {
+    const mockClient = {
       from: vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
           order: vi.fn().mockResolvedValue({ data: [mockAccountRow], error: null })
@@ -137,7 +138,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
       })
     };
 
-    const repo = new SupabaseAccountRepository(mockClient);
+    const repo = new SupabaseAccountRepository(mockClient as unknown as SupabaseClient);
     const accounts = await repo.getAccounts();
     expect(accounts.length).toBe(1);
     expect(accounts[0].healthScore).toBe(97);
@@ -162,7 +163,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
       messages: [{ id: 'm-1', from: 'lead@example.com', to: 'sender@example.com', subject: 'Re: Intro', body: 'Yes, tell me more', timestamp: '2026-11-17T12:00:00.000Z', isOutgoing: false }]
     };
 
-    const mockClient: any = {
+    const mockClient = {
       from: vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
           order: vi.fn().mockResolvedValue({ data: [mockThreadRow], error: null })
@@ -171,7 +172,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
       })
     };
 
-    const repo = new SupabaseThreadRepository(mockClient);
+    const repo = new SupabaseThreadRepository(mockClient as unknown as SupabaseClient);
     const threads = await repo.getThreads();
     expect(threads.length).toBe(1);
     expect(threads[0].id).toBe('thread-1');

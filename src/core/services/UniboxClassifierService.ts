@@ -175,8 +175,8 @@ export class UniboxClassifierService {
           await this.dealRepo.saveDeal(deal);
           result.autoCreatedDeal = deal;
         }
-      } catch (err: any) {
-        console.warn('Could not auto-create or update CRM deal:', err.message);
+      } catch (err: unknown) {
+        console.warn('Could not auto-create or update CRM deal:', err instanceof Error ? err.message : err);
       }
     }
 

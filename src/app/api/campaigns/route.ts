@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
 
     await container.campaignRepo.saveCampaign(newCampaign);
     return NextResponse.json(newCampaign, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Failed to create campaign' }, { status: 500 });
+  } catch (err: unknown) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Failed to create campaign' }, { status: 500 });
   }
 }

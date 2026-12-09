@@ -98,16 +98,16 @@ export async function validateWebhookUrl(
           };
         }
       }
-    } catch (dnsErr: any) {
+    } catch (dnsErr: unknown) {
       // In offline/unit test environments, permit mock domains if not in local blocklist
       if (process.env.NODE_ENV === 'test' || process.env.VITEST) {
         return { valid: true };
       }
-      return { valid: false, reason: `Failed to resolve webhook destination hostname: ${dnsErr.message}` };
+      return { valid: false, reason: `Failed to resolve webhook destination hostname: ${dnsErr instanceof Error ? dnsErr.message : String(dnsErr)}` };
     }
 
     return { valid: true };
-  } catch (err: any) {
-    return { valid: false, reason: `Invalid URL format: ${err.message}` };
+  } catch (err: unknown) {
+    return { valid: false, reason: `Invalid URL format: ${err instanceof Error ? err.message : String(err)}` };
   }
 }
