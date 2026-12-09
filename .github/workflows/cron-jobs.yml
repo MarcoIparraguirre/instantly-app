@@ -7,7 +7,7 @@ on:
 permissions: {}
 jobs:
   drain:
-    if: github.event.schedule != '7 */2 * * *'
+    if: github.ref != 'refs/heads/staging' && github.event.schedule != '7 */2 * * *'
     strategy:
       fail-fast: false
       matrix:
@@ -37,7 +37,7 @@ jobs:
           echo "::warning::Due work remains after the processing window"
           exit 1
   warmup:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7 */2 * * *'
+    if: github.ref != 'refs/heads/staging' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '7 */2 * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -58,3 +58,56 @@ jobs:
         run: |
           : "${HEARTBEAT:?Configure the dead-man monitor URL}"
           curl --proto '=https' --max-time 10 --retry 2 -fsS "$HEARTBEAT" >/dev/null
+
+  staging:
+    name: staging / ${{ matrix.task }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging'
+    environment: staging
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 13
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [dispatch, unibox-sync]
+    concurrency:
+      group: sendipides-staging-${{ matrix.task }}
+      cancel-in-progress: false
+    steps:
+      - name: Ejecutar y verificar el trabajo de staging
+        shell: bash
+        env:
+          CRON_SECRET: ${{ secrets.STAGING_CRON_SECRET }}
+          JOB: ${{ matrix.task }}
+        run: |
+          set -euo pipefail
+          : "${CRON_SECRET:?Falta la credencial exclusiva de staging}"
+          origin='https://instantly-app-git-staging-mi-parraguirre.vercel.app'
+          response="$RUNNER_TEMP/staging-cron.json"
+          while (( SECONDS < 600 )); do
+            status=$(curl --silent --show-error --proto '=https' --max-time 120 \
+              --output "$response" --write-out '%{http_code}' --request POST \
+              --header "Authorization: Bearer $CRON_SECRET" "$origin/api/cron/$JOB")
+            echo "$JOB HTTP $status"
+            [[ "$status" == 200 ]]
+            jq -e 'type == "object" and .success == true and (.skipped != true)' "$response" >/dev/null
+            if jq -e 'has("more")' "$response" >/dev/null; then
+              jq -ec 'select((.more | type) == "boolean" and (.processed | type) == "number" and .failed == 0)
+                | {processed, failed, more}' "$response"
+              if jq -e '.more' "$response" >/dev/null; then continue; fi
+              exit 0
+            fi
+            case "$JOB" in
+              dispatch)
+                jq -ec 'select((.details | type) == "array" and all(.details[]; .error == null)
+                  and (.campaignsProcessed | type) == "number" and (.totalSent | type) == "number")
+                  | {campaignsProcessed, totalSent}' "$response" ;;
+              unibox-sync)
+                jq -ec 'select(.errors == [] and (.workspacesProcessed | type) == "number"
+                  and (.accountsSynced | type) == "number" and (.threadsSaved | type) == "number")
+                  | {workspacesProcessed, accountsSynced, threadsSaved}' "$response" ;;
+            esac
+            exit 0
+          done
+          echo "::error::Staging conserva trabajo pendiente al terminar la ventana"
+          exit 1
