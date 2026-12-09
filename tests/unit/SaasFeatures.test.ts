@@ -1707,7 +1707,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       // POST creates campaign_manager in isolated agency & workspace with accessCode
       const createSdrReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           workspaceId: 'ws-agency-99',
           agencyId: 'ag-99',
@@ -1730,7 +1730,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       // POST creates viewer client
       const createViewerReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           workspaceId: 'ws-agency-99',
           fullName: 'Cliente Demo',
@@ -1750,7 +1750,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       // PUT updates Valeria's role to admin
       const putReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           id: sdrData.id,
           roleId: 'admin',
@@ -1764,6 +1764,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       // DELETE refuses to delete admin-default
       const protectReq = new NextRequest('http://localhost:3000/api/team?id=admin-default', {
         method: 'DELETE',
+        headers: { 'x-user-role': 'super_admin' },
       });
       const protectRes = await deleteTeam(protectReq);
       expect(protectRes.status).toBe(400);
@@ -1771,6 +1772,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       // DELETE removes created member cleanly
       const delReq = new NextRequest(`http://localhost:3000/api/team?id=${sdrData.id}`, {
         method: 'DELETE',
+        headers: { 'x-user-role': 'super_admin' },
       });
       const delRes = await deleteTeam(delReq);
       const delData = await delRes.json();

@@ -4,6 +4,7 @@ import {
   encryptCredential,
   isProductionEncryptionKeyConfigured,
 } from '@/core/security/crypto';
+import { isSessionAuthEnforced } from '@/core/security/session';
 
 export const MANAGED_GATEWAY_PROVIDERS = [
   'mercadopago',
@@ -813,7 +814,7 @@ export async function listSanitizedGatewayConfigs(): Promise<{
   return {
     storageStatus,
     encryptionKeyReady: isProductionEncryptionKeyConfigured(),
-    sessionAuthEnforced: process.env.ENFORCE_SESSION_AUTH === 'true',
+    sessionAuthEnforced: isSessionAuthEnforced(),
     gateways: MANAGED_GATEWAY_PROVIDERS.map((p) => buildSanitizedView(p, rows.get(p))),
   };
 }

@@ -105,7 +105,9 @@ const ROLE_OVERRIDE_STORAGE_KEY = 'misender_role_override';
 const WORKSPACES_STORAGE_KEY = 'misender_workspaces';
 const CURRENT_WORKSPACE_STORAGE_KEY = 'misender_current_workspace_id';
 const FOUNDER_SESSION_STORAGE_KEY = 'misender_founder_session';
+const ADMIN_PROFILE_STORAGE_KEY = 'misender_admin_profile';
 const CLEAN_BOOT_STORAGE_KEY = 'misender_clean_boot_v3';
+const IS_PRODUCTION_BUILD = process.env.NODE_ENV === 'production';
 
 const FOUNDER_EMAILS = ['marcos@vectrasystems.com.ar', 'iparraguirre.marcos@gmail.com'];
 
@@ -276,16 +278,14 @@ function mapSupabaseUser(sbUser: SupabaseUser, teamMatch?: TeamMember | null): A
         : undefined);
   const email = sbUser.email || '';
   const fullName = rawFullName || email.split('@')[0] || 'Usuario';
-  const roleOverride = getSavedRoleOverride();
+  const roleOverride = isFounderEmail(email) ? getSavedRoleOverride() : null;
   const role = normalizeRole(
     (isFounderEmail(email) ? roleOverride || 'super_admin' : undefined) ||
       teamMatch?.roleId ||
-      roleOverride ||
-      (typeof meta.role === 'string' ? meta.role : undefined) ||
       inferDefaultRoleFromEmail(email)
   );
   const allowedWorkspaceIds = normalizeOptionalWorkspaceIds(
-    teamMatch?.allowedWorkspaceIds ?? meta.allowedWorkspaceIds ?? meta.allowed_workspace_ids
+    teamMatch?.allowedWorkspaceIds
   );
 
   return {
@@ -297,9 +297,7 @@ function mapSupabaseUser(sbUser: SupabaseUser, teamMatch?: TeamMember | null): A
       (typeof meta.company === 'string' ? meta.company : undefined),
     avatarInitials: buildInitials(fullName, email),
     role,
-    agencyId:
-      teamMatch?.agencyId ||
-      (typeof meta.agencyId === 'string' ? meta.agencyId : undefined),
+    agencyId: teamMatch?.agencyId,
     workspaceId: teamMatch?.workspaceId || allowedWorkspaceIds?.[0],
     allowedWorkspaceIds,
     isDemo: false,
@@ -670,6 +668,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const hydrateStoredDemoUser = async () => {
         const serverAuthed = await hydrateFromServerSession();
         if (serverAuthed || !active) return;
+
+        // In production builds, never restore unauthenticated client-only demo sessions from localStorage
+        if (IS_PRODUCTION_BUILD) {
+          try {
+            localStorage.removeItem(DEMO_USER_STORAGE_KEY);
+            localStorage.removeItem(ROLE_OVERRIDE_STORAGE_KEY);
+          } catch {}
+          return;
+        }
 
         try {
           const demoRaw = localStorage.getItem(DEMO_USER_STORAGE_KEY);
@@ -1129,31 +1136,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const teamMatch = await lookupTeamMemberByEmail(cleanEmail);
-        const resolvedRole: UserRole = isFounder
-          ? 'super_admin'
-          : normalizeRole(teamMatch?.roleId || inferDefaultRoleFromEmail(cleanEmail));
-        const resolvedAllowedWorkspaceIds = teamMatch?.allowedWorkspaceIds;
-        const resolvedWorkspaceId =
-          teamMatch?.workspaceId || resolvedAllowedWorkspaceIds?.[0];
-        const resolvedAgencyId =
-          teamMatch?.agencyId || (isFounder ? 'ag-founder' : undefined);
-
         const { data, error } = await sb.auth.signInWithPassword({
           email: cleanEmail,
           password,
         });
 
         if (!error && data.user) {
+          let serverSynced = false;
           if (data.session?.access_token) {
-            await syncServerSessionWithSupabaseToken(data.session.access_token);
+            serverSynced = await syncServerSessionWithSupabaseToken(data.session.access_token);
           }
-          const latestTeamMatch = data.session?.access_token
+          const postLoginMatch = serverSynced
             ? await lookupTeamMemberByEmail(cleanEmail)
-            : teamMatch;
-          const postLoginMatch = latestTeamMatch || teamMatch;
+            : null;
+          const resolvedRole: UserRole = isFounder
+            ? 'super_admin'
+            : normalizeRole(postLoginMatch?.roleId || inferDefaultRoleFromEmail(cleanEmail));
+          const resolvedWorkspaceId =
+            postLoginMatch?.workspaceId || postLoginMatch?.allowedWorkspaceIds?.[0];
+          const resolvedAgencyId =
+            postLoginMatch?.agencyId || (isFounder ? 'ag-founder' : undefined);
+
           try {
-            localStorage.setItem(ROLE_OVERRIDE_STORAGE_KEY, resolvedRole);
+            if (isFounder) {
+              localStorage.setItem(ROLE_OVERRIDE_STORAGE_KEY, resolvedRole);
+            } else {
+              localStorage.removeItem(ROLE_OVERRIDE_STORAGE_KEY);
+            }
             localStorage.removeItem(DEMO_USER_STORAGE_KEY);
           } catch {}
           const mapped = mapSupabaseUser(data.user, postLoginMatch);
@@ -1172,30 +1181,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           } else {
             clearFounderSession();
           }
+          if (serverSynced) {
+            dispatchSessionReady();
+          }
           await refreshWorkspaces(postLoginMatch?.workspaceId || resolvedWorkspaceId);
           setIsAuthModalOpen(false);
           return { isDemo: false };
         }
 
         const msg = error?.message || '';
-        if (!isFounder && Boolean(teamMatch) && /email not confirmed/i.test(msg)) {
-          try {
-            localStorage.setItem(ROLE_OVERRIDE_STORAGE_KEY, resolvedRole);
-          } catch {}
-          const demo = activateDemoUser(
-            cleanEmail,
-            teamMatch?.fullName || cleanEmail.split('@')[0],
-            teamMatch?.company,
-            teamMatch?.id,
-            resolvedRole,
-            resolvedWorkspaceId,
-            resolvedAllowedWorkspaceIds,
-            resolvedAgencyId
-          );
-          clearFounderSession();
-          await refreshWorkspaces(demo.workspaceId);
-          setIsAuthModalOpen(false);
-          return { isDemo: true };
+        if (/email not confirmed/i.test(msg)) {
+          return {
+            error:
+              'Tu correo aún no fue confirmado. Revisa tu bandeja de entrada y confirma tu cuenta antes de ingresar.',
+          };
         }
 
         return { error: msg || sessionError || 'Email o contraseña incorrectos.' };
@@ -1203,7 +1202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { error: err instanceof Error ? err.message : 'Sign in failed' };
       }
     },
-    [activateDemoUser, clearFounderSession, persistFounderSession, refreshWorkspaces]
+    [clearFounderSession, persistFounderSession, refreshWorkspaces]
   );
 
   const signUp = useCallback(
@@ -1229,6 +1228,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const sb = getBrowserSupabase();
       let createdUserId: string | undefined;
+      let accessTokenForResync: string | undefined;
       let needsConfirmation = false;
 
       if (sb) {
@@ -1240,53 +1240,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               data: {
                 full_name: fullName,
                 company,
-                role: signupRole,
-                agencyId: signupAgencyId,
               },
             },
           });
 
           if (error) {
-            // In staging, gracefully fall back if SMTP rate limits or confirmation settings block signup
-            if (/rate limit|email|smtp|confirm/i.test(error.message)) {
-              const demo = activateDemoUser(
-                cleanEmail,
-                fullName,
-                company,
-                undefined,
-                signupRole,
-                undefined,
-                undefined,
-                signupAgencyId
-              );
-              createdUserId = demo.id;
-              needsConfirmation = true;
-            } else {
-              return { error: error.message };
-            }
+            return { error: error.message };
           } else if (data.user) {
             createdUserId = data.user.id;
             if (data.session) {
+              accessTokenForResync = data.session.access_token;
               await syncServerSessionWithSupabaseToken(data.session.access_token);
               setUser({ ...mapSupabaseUser(data.user), agencyId: signupAgencyId });
             } else {
-              // Email confirmation pending on Supabase -> activate immediate staging session
-              activateDemoUser(
-                cleanEmail,
-                fullName,
-                company,
-                data.user.id,
-                signupRole,
-                undefined,
-                undefined,
-                signupAgencyId
-              );
+              // Email confirmation is required before a verified server session can be issued
               needsConfirmation = true;
+              return { needsEmailConfirmation: true };
             }
           }
         } catch (err: unknown) {
           return { error: err instanceof Error ? err.message : 'Sign up failed' };
         }
+      } else if (IS_PRODUCTION_BUILD) {
+        return { error: 'El registro no está disponible porque Supabase Auth no está configurado.' };
       } else {
         const demo = activateDemoUser(
           cleanEmail,
@@ -1324,20 +1300,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       const assignedWorkspaceId = wsRes.workspace?.id || currentWorkspaceIdRef.current;
 
-      // Register agency owner as admin in /api/team
-      fetch('/api/team', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId: assignedWorkspaceId,
-          allowedWorkspaceIds: assignedWorkspaceId ? [assignedWorkspaceId] : undefined,
-          agencyId: signupAgencyId,
-          fullName,
-          email: cleanEmail,
-          company,
-          roleId: signupRole,
-        }),
-      }).catch(() => {});
+      // Register agency owner as admin in /api/team before re-syncing server session cookie
+      try {
+        await fetch('/api/team', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: assignedWorkspaceId,
+            allowedWorkspaceIds: assignedWorkspaceId ? [assignedWorkspaceId] : undefined,
+            agencyId: signupAgencyId,
+            fullName,
+            email: cleanEmail,
+            company,
+            roleId: signupRole,
+          }),
+        });
+      } catch {}
+
+      // Refresh HttpOnly session cookie so allowedWorkspaceIds immediately includes the new workspace
+      if (accessTokenForResync) {
+        await syncServerSessionWithSupabaseToken(accessTokenForResync);
+        dispatchSessionReady();
+      }
 
       setUser((prev) =>
         prev
@@ -1363,6 +1347,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = useCallback(async (): Promise<{ error?: string }> => {
     const sb = getBrowserSupabase();
     if (!sb) {
+      if (IS_PRODUCTION_BUILD) {
+        return { error: 'Google OAuth no está configurado en este entorno.' };
+      }
       await signInDemo('google-demo@misender.app', 'Google Agency User');
       return {};
     }
@@ -1401,11 +1388,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(ROLE_OVERRIDE_STORAGE_KEY, 'super_admin');
     } catch {}
 
+    // 1. Prefer verified HttpOnly server session cookie if founder is signed in via server session
+    try {
+      const serverRes = await fetch('/api/auth/session', { cache: 'no-store' });
+      if (serverRes.ok) {
+        const serverData = await serverRes.json().catch(() => null);
+        if (
+          serverData?.authenticated &&
+          serverData?.session?.email &&
+          isFounderEmail(serverData.session.email)
+        ) {
+          const s = serverData.session as {
+            userId: string;
+            email: string;
+            agencyId?: string;
+            workspaceId: string;
+            allowedWorkspaceIds: string[];
+          };
+          const teamMatch = await lookupTeamMemberByEmail(s.email);
+          const fullName = teamMatch?.fullName || targetName;
+          const restoredServerUser: AuthUser = {
+            id: teamMatch?.id || s.userId,
+            email: s.email,
+            fullName,
+            company: teamMatch?.company || targetCompany,
+            avatarInitials: buildInitials(fullName, s.email),
+            role: 'super_admin',
+            agencyId: teamMatch?.agencyId || s.agencyId || 'ag-founder',
+            workspaceId: teamMatch?.workspaceId || s.workspaceId || 'ws-founder',
+            allowedWorkspaceIds: teamMatch?.allowedWorkspaceIds ?? s.allowedWorkspaceIds,
+            isDemo: false,
+            provider: 'session-cookie',
+          };
+          setUser(restoredServerUser);
+          persistFounderSession({
+            email: restoredServerUser.email,
+            fullName: restoredServerUser.fullName,
+            company: restoredServerUser.company,
+            id: restoredServerUser.id,
+            isDemo: false,
+          });
+          await refreshWorkspaces(restoredServerUser.workspaceId);
+          return;
+        }
+      }
+    } catch {}
+
+    // 2. Fallback to active Supabase founder session
     const sb = getBrowserSupabase();
     if (sb) {
       try {
         const { data } = await sb.auth.getSession();
         if (data.session?.user?.email && isFounderEmail(data.session.user.email)) {
+          if (data.session.access_token) {
+            await syncServerSessionWithSupabaseToken(data.session.access_token);
+          }
           const teamMatch = await lookupTeamMemberByEmail(data.session.user.email);
           const mapped: AuthUser = {
             ...mapSupabaseUser(data.session.user, teamMatch),
@@ -1423,6 +1460,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
       } catch {}
+    }
+
+    if (IS_PRODUCTION_BUILD) {
+      clearFounderSession();
+      setUser(null);
+      return;
     }
 
     const restored = activateDemoUser(
@@ -1443,7 +1486,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isDemo: true,
     });
     await refreshWorkspaces();
-  }, [activateDemoUser, persistFounderSession, refreshWorkspaces]);
+  }, [activateDemoUser, clearFounderSession, persistFounderSession, refreshWorkspaces]);
 
   const signOut = useCallback(async () => {
     try {
@@ -1458,8 +1501,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.removeItem(DEMO_USER_STORAGE_KEY);
       localStorage.removeItem(ROLE_OVERRIDE_STORAGE_KEY);
+      localStorage.removeItem(WORKSPACES_STORAGE_KEY);
+      localStorage.removeItem(CURRENT_WORKSPACE_STORAGE_KEY);
+      localStorage.removeItem(ADMIN_PROFILE_STORAGE_KEY);
     } catch {}
     clearFounderSession();
+    setWorkspaces([]);
+    setCurrentWorkspace(EMPTY_WORKSPACE);
     setUser(null);
   }, [clearFounderSession]);
 

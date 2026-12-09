@@ -3,7 +3,13 @@ import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '@/core/supabase/client';
 import { Workspace, SAAS_PLANS, TRIAL_QUOTA_CAPS, normalizePlan, SubscriptionStatus } from '@/types';
 import { checkWorkspaceCreationQuota } from '@/core/services/WorkspaceQuotaService';
-import { SESSION_COOKIE_NAME, verifySessionToken } from '@/core/security/session';
+import {
+  CallerIdentity,
+  NO_STORE_HEADERS,
+  isSessionAuthEnforced,
+  readSessionCookieFromRequest,
+  resolveCallerIdentity,
+} from '@/core/security/session';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -180,63 +186,154 @@ function filterWorkspaces(list: Workspace[], ownerId: string | null, agencyId: s
     result = result.filter((w) => w.agencyId === agencyId);
   }
   if (ownerId) {
-    result = result.filter((w) => !w.ownerId || w.ownerId === ownerId);
+    result = result.filter((w) => w.ownerId === ownerId);
   }
   return result;
 }
 
+function hasInvalidSessionCookie(req: NextRequest, caller: CallerIdentity | null): boolean {
+  return Boolean(readSessionCookieFromRequest(req) && !caller);
+}
+
+function isWorkspaceOwnedOrAllowed(ws: Workspace, caller: CallerIdentity): boolean {
+  if (caller.role === 'super_admin') return true;
+  if (caller.allowedWorkspaceIds.includes(ws.id)) return true;
+  if (caller.userId && ws.ownerId && ws.ownerId === caller.userId) return true;
+  if (caller.email && ws.ownerEmail && ws.ownerEmail.trim().toLowerCase() === caller.email) {
+    return true;
+  }
+  if (caller.role === 'admin' && caller.agencyId && ws.agencyId && ws.agencyId === caller.agencyId) {
+    return true;
+  }
+  return false;
+}
+
+function scopeWorkspacesForCaller(list: Workspace[], caller: CallerIdentity | null): Workspace[] {
+  if (!caller || caller.role === 'super_admin') {
+    return list;
+  }
+  if (!caller.hasWorkspaceScope && !isSessionAuthEnforced()) {
+    return list;
+  }
+  return list.filter((ws) => isWorkspaceOwnedOrAllowed(ws, caller));
+}
+
 export async function GET(req: NextRequest) {
   try {
+    const caller = resolveCallerIdentity(req);
+    if (hasInvalidSessionCookie(req, caller)) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Invalid or expired session', code: 'UNAUTHORIZED' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+    if (!caller && isSessionAuthEnforced()) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Authentication required', code: 'UNAUTHORIZED' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const ownerId = searchParams.get('ownerId');
     const agencyId = searchParams.get('agencyId');
 
+    const respond = (list: Workspace[]) => {
+      const scoped = scopeWorkspacesForCaller(list, caller);
+      return NextResponse.json(filterWorkspaces(scoped, ownerId, agencyId), {
+        headers: NO_STORE_HEADERS,
+      });
+    };
+
     if (!shouldUseSupabase()) {
-      return NextResponse.json(filterWorkspaces(getFallbackStore(), ownerId, agencyId));
+      return respond(getFallbackStore());
     }
 
     const { rows, error } = await fetchWorkspacesFromDb();
     if (error) {
       console.warn('GET /api/workspaces Supabase error, using fallback:', error.message || error);
-      return NextResponse.json(filterWorkspaces(getFallbackStore(), ownerId, agencyId));
+      return respond(getFallbackStore());
     }
 
-    return NextResponse.json(filterWorkspaces(rows, ownerId, agencyId));
+    return respond(rows);
   } catch (err: unknown) {
     console.warn('GET /api/workspaces unexpected error, using fallback:', getErrorMessage(err));
-    return NextResponse.json(getFallbackStore());
+    const caller = resolveCallerIdentity(req);
+    if (!caller && isSessionAuthEnforced()) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Authentication required', code: 'UNAUTHORIZED' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+    return NextResponse.json(scopeWorkspacesForCaller(getFallbackStore(), caller), {
+      headers: NO_STORE_HEADERS,
+    });
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
+    const caller = resolveCallerIdentity(req);
+    if (hasInvalidSessionCookie(req, caller)) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Invalid or expired session', code: 'UNAUTHORIZED' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+    if (!caller && isSessionAuthEnforced()) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Authentication required', code: 'UNAUTHORIZED' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+    if (caller && caller.role !== 'super_admin' && caller.role !== 'admin') {
+      return NextResponse.json(
+        { error: 'Forbidden: Only Admin or Super Admin can create workspaces', code: 'FORBIDDEN_ROLE' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
     const body = (await req.json()) as Partial<Workspace>;
 
     if (typeof body?.name === 'string' && body.name.trim() === '') {
-      return NextResponse.json({ error: 'Workspace name cannot be empty' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Workspace name cannot be empty' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
     }
 
     if (!body || (!body.name && !body.clientName)) {
-      return NextResponse.json({ error: 'Workspace name is required' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Workspace name is required' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
     }
 
-    const callerRole = req.headers.get('x-user-role')?.trim() || '';
+    const callerRole = caller?.role || '';
     const isSuperAdmin = callerRole === 'super_admin';
+
+    const effectiveOwnerId =
+      !isSuperAdmin && caller?.userId ? caller.userId : body.ownerId || undefined;
+    const effectiveOwnerEmail =
+      !isSuperAdmin && caller?.email ? caller.email : body.ownerEmail || undefined;
+    const requestedAgencyId =
+      typeof body.agencyId === 'string' && body.agencyId.trim() ? body.agencyId.trim() : undefined;
+    const agencyId =
+      !isSuperAdmin && caller?.agencyId
+        ? caller.agencyId
+        : requestedAgencyId || `ag-${uuidv4().slice(0, 8)}`;
+
     const quota = await checkWorkspaceCreationQuota({
-      agencyId: body.agencyId,
-      ownerId: body.ownerId,
-      ownerEmail: body.ownerEmail,
+      agencyId: !isSuperAdmin && caller?.agencyId ? caller.agencyId : requestedAgencyId,
+      ownerId: effectiveOwnerId,
+      ownerEmail: effectiveOwnerEmail,
       callerRole,
     });
     if (!quota.allowed) {
-      return NextResponse.json(quota, { status: quota.status });
+      return NextResponse.json(quota, { status: quota.status, headers: NO_STORE_HEADERS });
     }
 
     const nowIso = new Date().toISOString();
-    const agencyId =
-      typeof body.agencyId === 'string' && body.agencyId.trim()
-        ? body.agencyId.trim()
-        : `ag-${uuidv4().slice(0, 8)}`;
 
     let plan = normalizePlan(body.plan);
     let planConfig = SAAS_PLANS[plan];
@@ -272,13 +369,13 @@ export async function POST(req: NextRequest) {
     }
 
     const newWorkspace: Workspace = {
-      id: body.id || `ws-${uuidv4()}`,
+      id: (isSuperAdmin && body.id) ? body.id : `ws-${uuidv4()}`,
       name: (body.name || body.clientName || 'Nuevo Workspace').trim(),
       clientName: (body.clientName || 'Internal').trim(),
       credits,
       agencyId,
-      ownerId: body.ownerId || undefined,
-      ownerEmail: body.ownerEmail || undefined,
+      ownerId: effectiveOwnerId,
+      ownerEmail: effectiveOwnerEmail,
       plan,
       subscriptionStatus,
       trialEndsAt,
@@ -293,7 +390,7 @@ export async function POST(req: NextRequest) {
     setFallbackStore([...store.filter((w) => w.id !== newWorkspace.id), newWorkspace]);
 
     if (!shouldUseSupabase()) {
-      return NextResponse.json(newWorkspace, { status: 201 });
+      return NextResponse.json(newWorkspace, { status: 201, headers: NO_STORE_HEADERS });
     }
 
     const { error } = await upsertWorkspaceToSupabase(newWorkspace);
@@ -301,25 +398,36 @@ export async function POST(req: NextRequest) {
       console.warn('POST /api/workspaces Supabase error, stored in fallback:', error.message);
     }
 
-    return NextResponse.json(newWorkspace, { status: 201 });
+    return NextResponse.json(newWorkspace, { status: 201, headers: NO_STORE_HEADERS });
   } catch (err: unknown) {
-    return NextResponse.json({ error: getErrorMessage(err) || 'Failed to create workspace' }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(err) || 'Failed to create workspace' },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
 export async function PUT(req: NextRequest) {
   try {
+    const caller = resolveCallerIdentity(req);
+    if (hasInvalidSessionCookie(req, caller)) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Invalid or expired session', code: 'UNAUTHORIZED' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
     const body = (await req.json()) as Partial<Workspace> & { workspaceId?: string };
     const id = body?.id || body?.workspaceId;
 
     if (!id || typeof id !== 'string') {
-      return NextResponse.json({ error: 'Workspace id is required' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Workspace id is required' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
     }
 
-    const sessionCookie = req.cookies?.get?.(SESSION_COOKIE_NAME)?.value;
-    const session = verifySessionToken(sessionCookie);
-    const callerRole = req.headers.get('x-user-role')?.trim() || '';
-    const effectiveRole = session?.role || callerRole;
+    const effectiveRole = caller?.role || '';
     if (effectiveRole !== 'super_admin') {
       const privilegedFields = [
         'plan',
@@ -346,9 +454,23 @@ export async function PUT(req: NextRequest) {
               'Forbidden: Only super_admin can modify workspace plan, credits, or subscription entitlements',
             code: 'FORBIDDEN_BILLING_MUTATION',
           },
-          { status: 403 }
+          { status: 403, headers: NO_STORE_HEADERS }
         );
       }
+    }
+
+    if (!caller) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Authenticated Admin or Super Admin session required', code: 'UNAUTHORIZED' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (caller.role !== 'super_admin' && caller.role !== 'admin') {
+      return NextResponse.json(
+        { error: 'Forbidden: Only Admin or Super Admin can update workspaces', code: 'FORBIDDEN_ROLE' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
     }
 
     const store = getFallbackStore();
@@ -361,6 +483,30 @@ export async function PUT(req: NextRequest) {
 
     if (!existing) {
       existing = store.find((w) => w.id === id);
+    }
+
+    if (caller.role !== 'super_admin') {
+      if (!existing) {
+        return NextResponse.json(
+          { error: 'Workspace not found' },
+          { status: 404, headers: NO_STORE_HEADERS }
+        );
+      }
+      if (
+        (caller.hasWorkspaceScope || isSessionAuthEnforced()) &&
+        !isWorkspaceOwnedOrAllowed(existing, caller)
+      ) {
+        return NextResponse.json(
+          { error: 'Forbidden: Workspace access denied', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403, headers: NO_STORE_HEADERS }
+        );
+      }
+      if (body.agencyId !== undefined && body.agencyId !== existing.agencyId) {
+        return NextResponse.json(
+          { error: 'Forbidden: Cannot reassign workspace agency', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403, headers: NO_STORE_HEADERS }
+        );
+      }
     }
 
     const base: Workspace = existing || {
@@ -429,19 +575,72 @@ export async function PUT(req: NextRequest) {
       }
     }
 
-    return NextResponse.json(updatedWorkspace);
+    return NextResponse.json(updatedWorkspace, { headers: NO_STORE_HEADERS });
   } catch (err: unknown) {
-    return NextResponse.json({ error: getErrorMessage(err) || 'Failed to update workspace' }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(err) || 'Failed to update workspace' },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
 export async function DELETE(req: NextRequest) {
   try {
+    const caller = resolveCallerIdentity(req);
+    if (!caller) {
+      return NextResponse.json(
+        { error: 'Unauthorized: Authenticated Admin or Super Admin session required', code: 'UNAUTHORIZED' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (caller.role !== 'super_admin' && caller.role !== 'admin') {
+      return NextResponse.json(
+        { error: 'Forbidden: Only Admin or Super Admin can delete workspaces', code: 'FORBIDDEN_ROLE' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
 
     if (!id) {
-      return NextResponse.json({ error: 'Workspace id is required' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Workspace id is required' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (caller.role !== 'super_admin') {
+      const store = getFallbackStore();
+      let existing: Workspace | undefined;
+      if (shouldUseSupabase()) {
+        const { rows } = await fetchWorkspacesFromDb();
+        existing = rows.find((w) => w.id === id);
+      }
+      if (!existing) {
+        existing = store.find((w) => w.id === id);
+      }
+
+      if (existing) {
+        if (
+          (caller.hasWorkspaceScope || isSessionAuthEnforced()) &&
+          !isWorkspaceOwnedOrAllowed(existing, caller)
+        ) {
+          return NextResponse.json(
+            { error: 'Forbidden: Workspace access denied', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+            { status: 403, headers: NO_STORE_HEADERS }
+          );
+        }
+      } else if (
+        (caller.hasWorkspaceScope || isSessionAuthEnforced()) &&
+        !caller.allowedWorkspaceIds.includes(id)
+      ) {
+        return NextResponse.json(
+          { error: 'Forbidden: Workspace access denied', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403, headers: NO_STORE_HEADERS }
+        );
+      }
     }
 
     const store = getFallbackStore();
@@ -450,12 +649,15 @@ export async function DELETE(req: NextRequest) {
     if (shouldUseSupabase()) {
       const { error } = await supabase.from('workspaces').delete().eq('id', id);
       if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: error.message }, { status: 500, headers: NO_STORE_HEADERS });
       }
     }
 
-    return NextResponse.json({ success: true, id });
+    return NextResponse.json({ success: true, id }, { headers: NO_STORE_HEADERS });
   } catch (err: unknown) {
-    return NextResponse.json({ error: getErrorMessage(err) || 'Failed to delete workspace' }, { status: 500 });
+    return NextResponse.json(
+      { error: getErrorMessage(err) || 'Failed to delete workspace' },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }

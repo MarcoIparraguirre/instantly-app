@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { SESSION_COOKIE_NAME, verifySessionToken } from '@/core/security/session';
+import {
+  NO_STORE_HEADERS,
+  resolveCallerIdentity,
+} from '@/core/security/session';
 
-export const NO_STORE_HEADERS = {
-  'Cache-Control': 'no-store, no-cache, must-revalidate, private',
-  Pragma: 'no-cache',
-} as const;
+export { NO_STORE_HEADERS };
 
 export interface SuperAdminActor {
   userId?: string;
@@ -22,13 +22,9 @@ export type SuperAdminAuthResult =
  * verified x-user-* headers injected by src/proxy.ts (which strips client-spoofed values).
  */
 export function requireSuperAdminRequest(req: NextRequest): SuperAdminAuthResult {
-  const sessionCookie = req.cookies?.get?.(SESSION_COOKIE_NAME)?.value;
-  const session = verifySessionToken(sessionCookie);
+  const caller = resolveCallerIdentity(req);
 
-  const headerRole = req.headers.get('x-user-role')?.trim() || '';
-  const effectiveRole = session?.role || headerRole;
-
-  if (!effectiveRole) {
+  if (!caller) {
     return {
       ok: false,
       response: NextResponse.json(
@@ -42,7 +38,7 @@ export function requireSuperAdminRequest(req: NextRequest): SuperAdminAuthResult
     };
   }
 
-  if (effectiveRole !== 'super_admin') {
+  if (caller.role !== 'super_admin') {
     return {
       ok: false,
       response: NextResponse.json(
@@ -58,8 +54,8 @@ export function requireSuperAdminRequest(req: NextRequest): SuperAdminAuthResult
   return {
     ok: true,
     actor: {
-      userId: session?.userId || req.headers.get('x-user-id')?.trim() || undefined,
-      email: session?.email || req.headers.get('x-user-email')?.trim() || undefined,
+      userId: caller.userId,
+      email: caller.email,
       role: 'super_admin',
     },
   };

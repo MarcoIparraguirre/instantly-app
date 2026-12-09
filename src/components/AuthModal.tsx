@@ -133,6 +133,13 @@ export default function AuthModal() {
 
     if (res.error) {
       setErrorMsg(res.error);
+    } else if (res.needsEmailConfirmation) {
+      setSuccessMsg(
+        isEs
+          ? 'Cuenta creada. Revisa tu bandeja de entrada para confirmar tu correo y luego inicia sesión.'
+          : 'Account created. Check your inbox to confirm your email address, then sign in.'
+      );
+      setAuthModalTab('signin');
     }
   };
 

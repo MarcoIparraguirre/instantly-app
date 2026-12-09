@@ -313,7 +313,7 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
     it('hashes accessCode on POST/PUT while returning creation code once on POST and stripping on GET/PUT', async () => {
       const postReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           workspaceId: 'ws-alpha',
           allowedWorkspaceIds: ['ws-beta'],
@@ -348,7 +348,7 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
       const putRes = await putTeam(
         new NextRequest('http://localhost:3000/api/team', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
           body: JSON.stringify({
             id: created.id,
             accessCode: 'RotatedCode-88',
@@ -431,7 +431,7 @@ describe('Wave 1 Track 1: Session, Crypto, Proxy, Audit Logs & GDPR Compliance',
       await postTeam(
         new NextRequest('http://localhost:3000/api/team', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
           body: JSON.stringify({
             workspaceId: 'ws-client-7',
             fullName: 'Sdr Member',

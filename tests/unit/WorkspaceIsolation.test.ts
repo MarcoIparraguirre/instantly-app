@@ -534,7 +534,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
     it('POST & PUT store/update allowedWorkspaceIds and GET returns multi-workspace member under all assigned workspaces', async () => {
       const postReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           workspaceId: 'ws-primary',
           allowedWorkspaceIds: ['ws-client-2', 'ws-client-3', 'ws-client-2'],
@@ -566,7 +566,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
       // PUT updates allowedWorkspaceIds removing ws-client-3 and adding ws-client-4
       const putReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           id: created.id,
           allowedWorkspaceIds: ['ws-client-4'],
@@ -593,7 +593,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
 
       const postReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           workspaceId: 'ws-primary',
           allowedWorkspaceIds: ['ws-client-2'],
@@ -617,7 +617,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
 
       const putReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           id: created.id,
           allowedWorkspaceIds: ['ws-client-5'],
