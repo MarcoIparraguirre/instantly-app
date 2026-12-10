@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
-import { WorkspacePlan } from '@/types';
+import { TRIAL_DAYS, WorkspacePlan } from '@/types';
 import LanguageToggle from './LanguageToggle';
 import { BrandMark, BrandWordmark } from '@/components/ui/BrandMark';
 import { DismissibleBanner } from '@/components/ui/Notice';
@@ -124,8 +124,8 @@ export default function LoginGateView() {
               <p className="text-xs text-[#94A6B8] mt-0.5">
                 {showSignUp
                   ? isEs
-                    ? 'Activa tu espacio de trabajo con 7 días de prueba gratis'
-                    : 'Activate your workspace with a 7-day free trial'
+                    ? `Activa tu espacio de trabajo con ${TRIAL_DAYS} días de prueba gratis`
+                    : `Activate your workspace with a ${TRIAL_DAYS}-day free trial`
                   : isEs
                     ? 'Accede a tu plataforma de prospección y entregabilidad'
                     : 'Access your B2B outreach & deliverability workspace'}
@@ -277,7 +277,7 @@ export default function LoginGateView() {
               <form onSubmit={handleSignUp} className="space-y-3.5">
                 <div className="bg-[#E6F6EE] border border-[#B3E2CA] rounded-xl p-3 text-[11px] text-[#143326] leading-snug">
                   <span className="font-bold">
-                    {isEs ? 'Prueba gratis de 7 días:' : '7-day free trial:'}
+                    {isEs ? `Prueba gratis de ${TRIAL_DAYS} días:` : `${TRIAL_DAYS}-day free trial:`}
                   </span>{' '}
                   {isEs
                     ? 'Crea tu cuenta y activamos tu espacio de trabajo principal automáticamente.'

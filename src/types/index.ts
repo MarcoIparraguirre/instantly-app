@@ -215,6 +215,8 @@ export function normalizePlan(plan?: string | null): WorkspacePlan {
   return 'growth';
 }
 
+export const TRIAL_DAYS = 12;
+
 export const TRIAL_QUOTA_CAPS = {
   maxAccounts: 2,
   maxLeads: 150,

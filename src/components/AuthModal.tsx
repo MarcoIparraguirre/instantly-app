@@ -24,6 +24,7 @@ import {
   getEffectiveWorkspaceLimits,
   normalizePlan,
   normalizeRole,
+  TRIAL_DAYS,
 } from '@/types';
 import { BrandMark } from '@/components/ui/BrandMark';
 
@@ -247,8 +248,8 @@ export default function AuthModal() {
                       ? `Sesión activa: ${user.email}`
                       : `Signed in as ${user.email}`
                     : isEs
-                      ? 'Accede a tu cuenta o crea tu cuenta de agencia (7 días gratis)'
-                      : 'Sign in or create your agency account (7-day free trial)'}
+                      ? `Accede a tu cuenta o crea tu cuenta de agencia (${TRIAL_DAYS} días gratis)`
+                      : `Sign in or create your agency account (${TRIAL_DAYS}-day free trial)`}
               </p>
             </div>
           </div>
@@ -433,7 +434,7 @@ export default function AuthModal() {
             </div>
           )}
 
-          {/* TAB 2: CREATE SAAS ACCOUNT (7 DAYS FREE) */}
+          {/* TAB 2: CREATE SAAS ACCOUNT */}
           {authModalTab === 'signup' && (
             <form onSubmit={handleSignUp} className="space-y-3.5">
               <div className="bg-[#E6F6EE]/45 border border-[#B3E2CA] rounded-xl p-3 flex items-center gap-3">
@@ -441,8 +442,8 @@ export default function AuthModal() {
                 <div className="text-[11px] text-[#475D54] leading-snug">
                   <span className="font-bold text-[#14213D]">
                     {isEs
-                      ? 'Crear Cuenta de Agencia (7 días gratis):'
-                      : 'Create Agency Account (7 days free):'}
+                      ? `Crear Cuenta de Agencia (${TRIAL_DAYS} días gratis):`
+                      : `Create Agency Account (${TRIAL_DAYS} days free):`}
                   </span>{' '}
                   {isEs
                     ? 'Tu primer Workspace principal se crea automáticamente al finalizar el registro.'
@@ -541,7 +542,7 @@ export default function AuthModal() {
 
                 <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg px-3 py-2 flex flex-col justify-center">
                   <span className="text-[11px] font-semibold text-[#14213D]">
-                    {isEs ? 'Prueba Gratis 7 días (Base Starter)' : '7-Day Free Trial (Starter Base)'}
+                    {isEs ? `Prueba Gratis ${TRIAL_DAYS} días (Base Starter)` : `${TRIAL_DAYS}-Day Free Trial (Starter Base)`}
                   </span>
                   <span className="text-[10px] text-[#475D54] font-mono tabular-nums mt-0.5">
                     {isEs
@@ -562,8 +563,8 @@ export default function AuthModal() {
                       ? 'Creando Cuenta...'
                       : 'Creating Account...'
                     : isEs
-                      ? 'Comenzar Prueba Gratis (7 días)'
-                      : 'Start 7-Day Free Trial'}
+                      ? `Comenzar Prueba Gratis (${TRIAL_DAYS} días)`
+                      : `Start ${TRIAL_DAYS}-Day Free Trial`}
                 </span>
               </button>
             </form>

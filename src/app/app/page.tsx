@@ -133,6 +133,7 @@ function HomeContent() {
       try {
         const params = new URLSearchParams(window.location.search);
         if (params.get('tab') === 'accounts') setCurrentTab('accounts');
+        if (params.get('tab') === 'billing') setCurrentTab('billing');
         const billingStatus = params.get('billing');
         if (billingStatus === 'success' || billingStatus === 'pending' || billingStatus === 'canceled') {
           setCurrentTab('billing');

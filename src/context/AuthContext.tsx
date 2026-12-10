@@ -24,6 +24,7 @@ import {
 export type AuthModalTab = 'signin' | 'signup' | 'workspace';
 
 export interface SignUpMetadata {
+  landingChoice?: WorkspacePlan | 'trial';
   fullName?: string;
   company?: string;
   workspaceName?: string;
@@ -1061,6 +1062,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             email: cleanEmail,
             password,
             options: {
+              ...(metadata?.landingChoice && {
+                emailRedirectTo: window.location.origin + '/?registro=' + encodeURIComponent(metadata.landingChoice),
+              }),
               data: {
                 full_name: fullName,
                 company,
@@ -1112,7 +1116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearFounderSession();
       }
 
-      // Provision initial SaaS 7-day trial workspace for the new account
+      // Provision initial SaaS trial workspace for the new account
       const wsRes = await createWorkspace({
         name: workspaceName,
         clientName: company,
@@ -1122,7 +1126,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ownerEmail: cleanEmail,
       });
 
-      const assignedWorkspaceId = wsRes.workspace?.id || currentWorkspaceIdRef.current;
+      if (!wsRes.workspace) return { error: wsRes.error || 'Workspace creation failed' };
+      const assignedWorkspaceId = wsRes.workspace.id;
+      const assignedAgencyId = wsRes.workspace.agencyId || signupAgencyId;
 
       // Register agency owner as admin in /api/team before re-syncing server session cookie
       try {
@@ -1132,7 +1138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           body: JSON.stringify({
             workspaceId: assignedWorkspaceId,
             allowedWorkspaceIds: assignedWorkspaceId ? [assignedWorkspaceId] : undefined,
-            agencyId: signupAgencyId,
+            agencyId: assignedAgencyId,
             fullName,
             email: cleanEmail,
             company,
@@ -1152,7 +1158,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           ? {
               ...prev,
               role: signupRole,
-              agencyId: signupAgencyId,
+              agencyId: assignedAgencyId,
               workspaceId: assignedWorkspaceId,
               allowedWorkspaceIds: assignedWorkspaceId ? [assignedWorkspaceId] : prev.allowedWorkspaceIds,
             }
