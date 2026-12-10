@@ -604,11 +604,13 @@ describe('Automations Engine, Crons & Public API v1', () => {
         path.resolve(process.cwd(), '.github/workflows/cron-jobs.yml'),
         'utf8'
       );
-      expect(workflowRaw).toContain("cron: '*/15 * * * *'");
-      expect(workflowRaw).toContain('task: [dispatch, unibox-sync]');
-      expect(workflowRaw).toContain('/api/cron/$TASK');
-      expect(workflowRaw).toContain("cron: '7 */2 * * *'");
-      expect(workflowRaw).toContain('/api/cron/warmup');
+      expect(workflowRaw).not.toContain('schedule:');
+      const sql = fs.readFileSync(path.resolve(process.cwd(), 'supabase/operations/production-cron.sql'), 'utf8');
+      expect(sql).toContain("'*/15 * * * *'");
+      expect(sql).toContain("'7 */2 * * *'");
+      expect(sql).toContain("'unibox-sync'");
+      expect(sql).toContain("'dispatch'");
+      expect(sql).toContain("'heartbeat'");
     });
 
     it('dispatch cron returns { skipped: true, reason: "already_running" } on overlapping invocations within 60s', async () => {

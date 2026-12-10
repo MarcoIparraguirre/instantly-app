@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { authorizeCronRequest } from '@/core/security/cronAuth';
 import {
   SESSION_COOKIE_NAME,
   isSessionAuthEnforced,
@@ -97,26 +98,11 @@ export async function proxy(req: NextRequest) {
     ? req.nextUrl.searchParams.get('id')?.trim() || ''
     : '';
 
-  // 2b. Allow authorized /api/cron/ requests when CRON_SECRET matches
-  const cronSecret = process.env.CRON_SECRET;
-  if (pathname.startsWith('/api/cron/') && cronSecret) {
-    const authHeader = req.headers.get('authorization') || '';
-    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
-    const xCronSecret = req.headers.get('x-cron-secret');
-
-    if (
-      (bearerMatch && safeSecretEqual(bearerMatch[1].trim(), cronSecret)) ||
-      (xCronSecret && safeSecretEqual(xCronSecret.trim(), cronSecret))
-    ) {
-      if (!headerWorkspace) {
-        reqHeaders.set('x-workspace-id', queryWorkspace || 'ws-primary');
-      }
-      return NextResponse.next({
-        request: {
-          headers: reqHeaders,
-        },
-      });
+  if (pathname.startsWith('/api/cron/') && authorizeCronRequest(req).authorized) {
+    if (!headerWorkspace) {
+      reqHeaders.set('x-workspace-id', queryWorkspace || 'ws-primary');
     }
+    return NextResponse.next({ request: { headers: reqHeaders } });
   }
 
   // 3. Verify misender_session cookie whenever present (even in dev/unconfigured mode)
