@@ -1,0 +1,55 @@
+name: Monitor de staging
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      verify_mail:
+        description: Verificar el acceso al proveedor de correo sin enviar un mensaje
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: staging-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Recuperar el último estado y consultar staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_STAGING_JOBS: ${{ vars.STAGING_JOBS_SCHEDULED }}
+        run: python3 .github/monitor/staging.py probe
+      - name: Guardar la sonda y los avisos pendientes
+        id: snapshot
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: staging-monitor-observed
+          path: monitor-output/state.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Enviar avisos pendientes y verificar correo si se solicitó
+        env:
+          MONITOR_SMTP: ${{ secrets.STAGING_MONITOR_SMTP }}
+          VERIFY_MAIL: ${{ inputs.verify_mail }}
+        run: python3 .github/monitor/staging.py notify
+      - name: Guardar los acuses de envío
+        if: always() && steps.snapshot.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: staging-monitor-state
+          path: monitor-output/state.json
+          if-no-files-found: error
+          retention-days: 30
