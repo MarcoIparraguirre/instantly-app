@@ -16,6 +16,9 @@
 }
 
 :root {
+  --font-outfit: "Outfit Variable";
+  --font-jakarta: "Plus Jakarta Sans Variable";
+  --font-jetbrains: "JetBrains Mono Variable";
   --prussian-blue: #14213D;
   --evergreen: #143326;
   --shamrock: #0D9E59;

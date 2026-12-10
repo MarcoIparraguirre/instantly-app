@@ -7,7 +7,6 @@ import {
   Lock,
   User,
   ArrowRight,
-  AlertCircle,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -16,6 +15,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { WorkspacePlan } from '@/types';
 import LanguageToggle from './LanguageToggle';
 import { BrandMark, BrandWordmark } from '@/components/ui/BrandMark';
+import { DismissibleBanner } from '@/components/ui/Notice';
 
 export default function LoginGateView() {
   const { signIn, signUp, signInWithGoogle } = useAuth();
@@ -39,11 +39,13 @@ export default function LoginGateView() {
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     setErrorMsg(null);
+    setInfoMsg(null);
     const res = await signIn(loginEmail, loginPassword);
     setSubmitting(false);
     if (res.error) {
@@ -55,6 +57,7 @@ export default function LoginGateView() {
     e.preventDefault();
     setSubmitting(true);
     setErrorMsg(null);
+    setInfoMsg(null);
     const res = await signUp(signupEmail, signupPassword, {
       fullName,
       company,
@@ -64,6 +67,13 @@ export default function LoginGateView() {
     setSubmitting(false);
     if (res.error) {
       setErrorMsg(res.error);
+    } else if (res.needsEmailConfirmation) {
+      setInfoMsg(
+        isEs
+          ? 'Cuenta creada. Revisa tu bandeja de entrada para confirmar tu correo y luego inicia sesión.'
+          : 'Account created. Check your inbox to confirm your email address, then sign in.'
+      );
+      setShowSignUp(false);
     }
   };
 
@@ -125,10 +135,23 @@ export default function LoginGateView() {
 
           <div className="p-6 space-y-4">
             {errorMsg && (
-              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-                <span>{errorMsg}</span>
-              </div>
+              <DismissibleBanner
+                variant="error"
+                onDismiss={() => setErrorMsg(null)}
+                closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+              >
+                {errorMsg}
+              </DismissibleBanner>
+            )}
+
+            {infoMsg && (
+              <DismissibleBanner
+                variant="success"
+                onDismiss={() => setInfoMsg(null)}
+                closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
+              >
+                {infoMsg}
+              </DismissibleBanner>
             )}
 
             {!showSignUp ? (
@@ -410,6 +433,7 @@ export default function LoginGateView() {
                 type="button"
                 onClick={() => {
                   setErrorMsg(null);
+                  setInfoMsg(null);
                   setShowSignUp((prev) => !prev);
                 }}
                 className="min-h-[44px] px-3 py-2 text-xs text-[#475D54] hover:text-[#14213D] transition cursor-pointer"

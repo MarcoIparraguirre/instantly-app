@@ -1,3 +1,4 @@
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   aiOutreachService,
@@ -18,10 +19,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 });
     }
 
-    const workspaceId =
-      (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      undefined;
+    const auth = await authorizeWorkspaceRequest(req, { bodyWorkspaceId: body?.workspaceId, fallbackWorkspaceId: 'ws-primary' });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId || 'ws-primary';
     const access = await checkFeatureAccess(workspaceId, 'uniboxAi');
     if (!access.allowed) {
       return NextResponse.json(access, { status: access.status });

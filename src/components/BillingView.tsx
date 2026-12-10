@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import { countLeads } from '@/core/services/leadOverview';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Check,
   Server,
@@ -15,6 +16,7 @@ import {
   Copy,
   Repeat,
   Settings2,
+  AlertCircle,
 } from 'lucide-react';
 import { CollapsibleNotice, DismissibleBanner } from '@/components/ui/Notice';
 import { useAuth } from '@/context/AuthContext';
@@ -40,10 +42,16 @@ interface PlanFeatureMeta {
 }
 
 interface GatewayConfigState {
+  loaded: boolean;
   usdToArsRate: number | null;
   mercadopagoConfigured: boolean;
+  mercadopagoMode: 'test' | 'live';
+  mercadopagoRecurringEnabled: boolean;
+  mercadopagoWebhookConfigured: boolean;
   lemonsqueezyConfigured: boolean;
+  lemonsqueezyMode: 'test' | 'live';
   stripeConfigured: boolean;
+  stripeMode: 'test' | 'live';
   webhookUrl: string;
 }
 
@@ -152,31 +160,38 @@ export default function BillingView() {
   const [loadingUsage, setLoadingUsage] = useState<boolean>(true);
   const [daysLeft, setDaysLeft] = useState<number | null>(null);
   const [processingPlan, setProcessingPlan] = useState<WorkspacePlan | null>(null);
-  const [simulatingWebhook, setSimulatingWebhook] = useState<boolean>(false);
   const [isSetupOpen, setIsSetupOpen] = useState<boolean>(false);
   const [copiedWebhook, setCopiedWebhook] = useState<boolean>(false);
+  const [verifyingReturn, setVerifyingReturn] = useState<boolean>(false);
+  const returnProcessedRef = useRef<boolean>(false);
   const [gatewayConfig, setGatewayConfig] = useState<GatewayConfigState>({
+    loaded: false,
     usdToArsRate: null,
     mercadopagoConfigured: false,
+    mercadopagoMode: 'test',
+    mercadopagoRecurringEnabled: false,
+    mercadopagoWebhookConfigured: false,
     lemonsqueezyConfigured: false,
+    lemonsqueezyMode: 'test',
     stripeConfigured: false,
+    stripeMode: 'test',
     webhookUrl: '/api/billing/webhook',
   });
   const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
+    type: 'success' | 'error' | 'warning' | 'info';
     text: string;
   } | null>(null);
 
+  // 1. Load live gateway availability and USD->ARS rate for all users
   useEffect(() => {
-    if (!isSuperAdmin && provider !== 'mercadopago') {
-      return;
-    }
-
     let active = true;
     const loadGatewayConfig = async () => {
       try {
         const res = await fetch('/api/billing/checkout', { cache: 'no-store' });
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (active) setGatewayConfig((prev) => ({ ...prev, loaded: true }));
+          return;
+        }
         const data = (await res.json()) as Partial<GatewayConfigState>;
         if (!active) return;
 
@@ -185,26 +200,50 @@ export default function BillingView() {
             ? `${window.location.origin}/api/billing/webhook`
             : '/api/billing/webhook';
 
+        const mpOk = Boolean(data.mercadopagoConfigured);
+        const lsOk = Boolean(data.lemonsqueezyConfigured);
+        const stripeOk = Boolean(data.stripeConfigured);
+
         setGatewayConfig((prev) => ({
+          loaded: true,
           usdToArsRate:
             Number(data.usdToArsRate) > 0 ? Number(data.usdToArsRate) : prev.usdToArsRate,
-          mercadopagoConfigured: isSuperAdmin ? Boolean(data.mercadopagoConfigured) : false,
-          lemonsqueezyConfigured: isSuperAdmin ? Boolean(data.lemonsqueezyConfigured) : false,
-          stripeConfigured: isSuperAdmin ? Boolean(data.stripeConfigured) : false,
+          mercadopagoConfigured: mpOk,
+          mercadopagoMode: data.mercadopagoMode === 'live' ? 'live' : 'test',
+          mercadopagoRecurringEnabled: Boolean(data.mercadopagoRecurringEnabled),
+          mercadopagoWebhookConfigured: Boolean(data.mercadopagoWebhookConfigured),
+          lemonsqueezyConfigured: lsOk,
+          lemonsqueezyMode: data.lemonsqueezyMode === 'live' ? 'live' : 'test',
+          stripeConfigured: stripeOk,
+          stripeMode: data.stripeMode === 'live' ? 'live' : 'test',
           webhookUrl: isSuperAdmin
             ? typeof data.webhookUrl === 'string' && data.webhookUrl
               ? data.webhookUrl
               : fallbackWebhookUrl
             : prev.webhookUrl,
         }));
+
+        // Automatically pick the first available payment gateway
+        setProvider((current) => {
+          const isCurrentOk =
+            (current === 'mercadopago' && mpOk) ||
+            (current === 'lemonsqueezy' && lsOk) ||
+            (current === 'stripe' && stripeOk);
+          if (isCurrentOk) return current;
+          if (mpOk) return 'mercadopago';
+          if (lsOk) return 'lemonsqueezy';
+          if (stripeOk) return 'stripe';
+          return current;
+        });
       } catch {
-        if (!active || !isSuperAdmin) return;
-        if (typeof window !== 'undefined') {
-          setGatewayConfig((prev) => ({
-            ...prev,
-            webhookUrl: `${window.location.origin}/api/billing/webhook`,
-          }));
-        }
+        if (!active) return;
+        setGatewayConfig((prev) => ({
+          ...prev,
+          loaded: true,
+          ...(isSuperAdmin && typeof window !== 'undefined'
+            ? { webhookUrl: `${window.location.origin}/api/billing/webhook` }
+            : {}),
+        }));
       }
     };
 
@@ -212,7 +251,123 @@ export default function BillingView() {
     return () => {
       active = false;
     };
-  }, [isSuperAdmin, provider]);
+  }, [isSuperAdmin]);
+
+  // 2. Verify payment return parameters (?billing=success|pending|canceled)
+  useEffect(() => {
+    if (typeof window === 'undefined' || returnProcessedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const billingStatus = params.get('billing');
+    if (!billingStatus) return;
+
+    returnProcessedRef.current = true;
+    const paramProvider = params.get('provider');
+    const paymentId = params.get('payment_id') || params.get('collection_id') || '';
+    const collectionStatus = params.get('collection_status') || '';
+    const targetWorkspaceId = params.get('workspaceId') || currentWorkspace.id;
+
+    const cleanUrl = `${window.location.pathname}`;
+    window.history.replaceState({}, '', cleanUrl);
+
+    if (billingStatus === 'canceled' || collectionStatus === 'rejected') {
+      const msg = isEs
+        ? 'El pago fue cancelado o rechazado. Tu plan actual no fue modificado.'
+        : 'Payment was canceled or declined. Your current plan was not changed.';
+      const timer = setTimeout(() => {
+        setFeedback({ type: 'error', text: msg });
+        showToast(msg, 'error');
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+
+    if (billingStatus === 'pending' || collectionStatus === 'pending' || collectionStatus === 'in_process') {
+      const msg = isEs
+        ? 'Tu pago quedó pendiente de acreditación. Activaremos el plan automáticamente apenas se confirme.'
+        : 'Your payment is pending confirmation. Your plan will activate automatically once cleared.';
+      const timer = setTimeout(() => {
+        setFeedback({ type: 'warning', text: msg });
+        showToast(msg, 'info');
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+
+    if (billingStatus === 'success') {
+      if (paramProvider === 'mercadopago' && paymentId && targetWorkspaceId) {
+        let active = true;
+        const startTimer = setTimeout(() => {
+          if (active) setVerifyingReturn(true);
+        }, 0);
+        fetch('/api/billing/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: 'mercadopago',
+            paymentId,
+            workspaceId: targetWorkspaceId,
+          }),
+        })
+          .then(async (res) => ({ ok: res.ok, data: await res.json().catch(() => ({})) }))
+          .then(async ({ ok, data }) => {
+            if (!active) return;
+            if (ok && data.verified) {
+              await refreshWorkspaces(targetWorkspaceId);
+              const msg = isEs
+                ? 'Pago confirmado en MercadoPago. Los límites de tu plan ya están activos.'
+                : 'MercadoPago payment confirmed. Your plan limits are now active.';
+              setFeedback({ type: 'success', text: msg });
+              showToast(msg, 'success');
+            } else if (ok && !data.verified) {
+              const statusText = String(data.status || 'pending');
+              const msg = isEs
+                ? `Tu pago figura en estado "${statusText}". El plan se activará apenas MercadoPago lo apruebe.`
+                : `Your payment status is "${statusText}". Your plan will activate once approved.`;
+              setFeedback({ type: 'warning', text: msg });
+              showToast(msg, 'info');
+            } else {
+              const msg =
+                data?.error ||
+                (isEs
+                  ? 'No se pudo confirmar el pago en MercadoPago.'
+                  : 'Could not verify payment with MercadoPago.');
+              setFeedback({ type: 'error', text: msg });
+              showToast(msg, 'error');
+            }
+          })
+          .catch(() => {
+            if (!active) return;
+            const msg = isEs
+              ? 'Error de red al confirmar el pago con MercadoPago.'
+              : 'Network error verifying MercadoPago payment.';
+            setFeedback({ type: 'error', text: msg });
+            showToast(msg, 'error');
+          })
+          .finally(() => {
+            if (active) setVerifyingReturn(false);
+          });
+
+        return () => {
+          active = false;
+          clearTimeout(startTimer);
+        };
+      }
+
+      // Stripe / Lemon Squeezy webhook confirmation refresh
+      const msg = isEs
+        ? 'Confirmando tu pago con la pasarela...'
+        : 'Confirming your payment with the gateway...';
+      const initialTimer = setTimeout(() => {
+        setFeedback({ type: 'info', text: msg });
+        void refreshWorkspaces(targetWorkspaceId);
+      }, 0);
+      const retryTimer = setTimeout(() => {
+        void refreshWorkspaces(targetWorkspaceId);
+      }, 2500);
+      return () => {
+        clearTimeout(initialTimer);
+        clearTimeout(retryTimer);
+      };
+    }
+  }, [currentWorkspace.id, isEs, refreshWorkspaces, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -221,14 +376,14 @@ export default function BillingView() {
         const wsQuery = encodeURIComponent(currentWorkspace.id);
         const [accRes, leadsRes] = await Promise.all([
           fetch(`/api/accounts?workspaceId=${wsQuery}`),
-          fetch(`/api/leads?workspaceId=${wsQuery}`),
+          fetch(`/api/leads?view=overview&workspaceId=${wsQuery}`),
         ]);
         const accData = await accRes.json().catch(() => []);
         const leadsData = await leadsRes.json().catch(() => []);
 
         if (!active) return;
         if (Array.isArray(accData)) setAccountsCount(accData.length);
-        if (Array.isArray(leadsData)) setLeadsCount(leadsData.length);
+        if (Array.isArray(leadsData)) setLeadsCount(countLeads(leadsData));
         setDaysLeft(computeDaysRemaining(currentWorkspace.trialEndsAt));
       } catch {
         // Keep fallback gracefully
@@ -259,7 +414,30 @@ export default function BillingView() {
       : Math.min(100, Math.round((accountsCount / Math.max(1, maxAccounts)) * 100));
   const leadsPct = Math.min(100, Math.round((leadsCount / Math.max(1, maxLeads)) * 100));
 
+  const isSelectedGatewayConfigured =
+    provider === 'mercadopago'
+      ? gatewayConfig.mercadopagoConfigured
+      : provider === 'lemonsqueezy'
+        ? gatewayConfig.lemonsqueezyConfigured
+        : gatewayConfig.stripeConfigured;
+
+  const hasActivePaidSub =
+    subStatus === 'active' &&
+    Boolean(currentWorkspace.billingSubscriptionId) &&
+    (currentWorkspace.billingProvider === 'mercadopago' ||
+      currentWorkspace.billingProvider === 'stripe' ||
+      currentWorkspace.billingProvider === 'lemonsqueezy');
+
   const handleCheckout = async (planId: WorkspacePlan) => {
+    if (!isSelectedGatewayConfigured) {
+      const msg = isEs
+        ? 'Selecciona una pasarela de pago habilitada para continuar.'
+        : 'Select an enabled payment gateway to continue.';
+      setFeedback({ type: 'error', text: msg });
+      showToast(msg, 'error');
+      return;
+    }
+
     setProcessingPlan(planId);
     setFeedback(null);
 
@@ -272,36 +450,33 @@ export default function BillingView() {
           planId,
           billingCycle,
           provider,
-          recurring: provider === 'mercadopago' ? mpRecurring : undefined,
+          recurring:
+            provider === 'mercadopago' && gatewayConfig.mercadopagoRecurringEnabled
+              ? mpRecurring
+              : false,
+          payerEmail: user?.email,
         }),
       });
 
       const data = await res.json();
       if (!res.ok) {
         const msg =
-          data?.error || (isEs ? 'Error al procesar el cambio de plan' : 'Checkout failed');
+          data?.error || (isEs ? 'Error al iniciar el proceso de pago' : 'Checkout failed');
         setFeedback({ type: 'error', text: msg });
         showToast(msg, 'error');
         return;
       }
 
-      if (data.url) {
-        window.location.assign(data.url);
+      if (!data?.url || typeof data.url !== 'string') {
+        const msg = isEs
+          ? 'La pasarela no devolvió una URL de pago válida. No se realizaron cambios en tu plan.'
+          : 'Gateway did not return a valid checkout URL. Your plan was not changed.';
+        setFeedback({ type: 'error', text: msg });
+        showToast(msg, 'error');
         return;
       }
 
-      await refreshWorkspaces();
-      const planLabel = SAAS_PLANS[planId].name;
-      const providerLabel = getProviderDisplayName(provider, isSuperAdmin, isEs);
-      const successText = isSuperAdmin
-        ? isEs
-          ? `Workspace "${currentWorkspace.name}" actualizado al plan ${planLabel} (${providerLabel} • Sandbox activo).`
-          : `Workspace "${currentWorkspace.name}" upgraded to ${planLabel} plan (${providerLabel} • Sandbox active).`
-        : isEs
-          ? `Workspace "${currentWorkspace.name}" actualizado al plan ${planLabel} (${providerLabel}).`
-          : `Workspace "${currentWorkspace.name}" upgraded to ${planLabel} plan (${providerLabel}).`;
-      setFeedback({ type: 'success', text: successText });
-      showToast(successText, 'success');
+      window.location.assign(data.url);
     } catch (err: unknown) {
       const errText =
         err instanceof Error
@@ -335,54 +510,6 @@ export default function BillingView() {
     }
   };
 
-  const handleSimulateWebhook = async () => {
-    if (!isSuperAdmin) return;
-
-    setSimulatingWebhook(true);
-    setFeedback(null);
-
-    try {
-      const res = await fetch('/api/billing/webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'payment',
-          external_reference: `${currentWorkspace.id}:agency:monthly`,
-          status: 'approved',
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data?.handled) {
-        const msg =
-          data?.error ||
-          data?.message ||
-          (isEs ? 'No se pudo simular el webhook de pago' : 'Webhook simulation failed');
-        setFeedback({ type: 'error', text: msg });
-        showToast(msg, 'error');
-        return;
-      }
-
-      await refreshWorkspaces();
-      const successMsg = isEs
-        ? `Webhook MercadoPago aprobado simulado para "${currentWorkspace.name}": Plan Agency activado en vivo.`
-        : `Simulated approved MercadoPago webhook for "${currentWorkspace.name}": Agency plan activated live.`;
-      setFeedback({ type: 'success', text: successMsg });
-      showToast(successMsg, 'success');
-    } catch (err: unknown) {
-      const errMsg =
-        err instanceof Error
-          ? err.message
-          : isEs
-            ? 'Error al simular webhook'
-            : 'Webhook simulation error';
-      setFeedback({ type: 'error', text: errMsg });
-      showToast(errMsg, 'error');
-    } finally {
-      setSimulatingWebhook(false);
-    }
-  };
-
   const formatPrice = (monthlyUsd: number): string => {
     if (billingCycle === 'monthly') return `$${monthlyUsd}`;
     const discounted = Number((monthlyUsd * 0.85).toFixed(2));
@@ -393,7 +520,7 @@ export default function BillingView() {
     if (subStatus === 'active') {
       return {
         label: isEs ? 'Suscripción Activa' : 'Active Subscription',
-        classes: 'bg-[#E6F6EE] text-[#14213D] border-[#B3E2CA]',
+        classes: 'bg-[#E6F6EE] text-[#143326] border-[#B3E2CA]',
       };
     }
     if (subStatus === 'past_due') {
@@ -427,6 +554,13 @@ export default function BillingView() {
     gatewayConfig.stripeConfigured,
   ].filter(Boolean).length;
 
+  const enabledGatewaysList: string[] = [];
+  if (gatewayConfig.mercadopagoConfigured) enabledGatewaysList.push('MercadoPago (ARS)');
+  if (gatewayConfig.lemonsqueezyConfigured) enabledGatewaysList.push('Lemon Squeezy (USD)');
+  if (gatewayConfig.stripeConfigured) {
+    enabledGatewaysList.push(isEs ? 'Stripe Internacional (USD)' : 'Stripe International (USD)');
+  }
+
   return (
     <div className="flex-1 h-full overflow-y-auto bg-[#F5F8F6] text-[#14213D] p-6 lg:p-8 space-y-6">
       <div className="max-w-6xl mx-auto space-y-6">
@@ -448,7 +582,7 @@ export default function BillingView() {
               <Building2 className="w-3.5 h-3.5 text-[#14213D]" />
               <span className="text-[#14213D] font-semibold">{currentWorkspace.name}</span>
               <span className="text-[#6E8279]">/</span>
-              <span className="bg-[#E6F6EE] text-[#14213D] px-1.5 py-0.5 rounded font-bold text-[11px]">
+              <span className="bg-[#E6F6EE] text-[#143326] px-1.5 py-0.5 rounded font-bold text-[11px]">
                 {effectiveLimits.isTrial
                   ? isEs
                     ? 'Prueba (Starter)'
@@ -477,14 +611,25 @@ export default function BillingView() {
         </div>
 
         {/* Inline Dismissible Feedback Banner */}
-        {feedback && (
+        {(feedback || verifyingReturn) && (
           <DismissibleBanner
-            variant={feedback.type}
-            onDismiss={() => setFeedback(null)}
-            autoDismissMs={feedback.type === 'success' ? 6000 : undefined}
+            variant={verifyingReturn ? 'info' : feedback?.type || 'info'}
+            onDismiss={() => {
+              setFeedback(null);
+              setVerifyingReturn(false);
+            }}
+            autoDismissMs={
+              !verifyingReturn && (feedback?.type === 'success' || feedback?.type === 'info')
+                ? 7000
+                : undefined
+            }
             closeLabel={isEs ? 'Cerrar aviso' : 'Dismiss'}
           >
-            {feedback.text}
+            {verifyingReturn
+              ? isEs
+                ? 'Verificando tu comprobante de pago con MercadoPago...'
+                : 'Verifying your payment receipt with MercadoPago...'
+              : feedback?.text}
           </DismissibleBanner>
         )}
 
@@ -606,7 +751,7 @@ export default function BillingView() {
               </span>
             </div>
             <div className="w-full h-2 bg-[#ECF2EF] border border-[#D6E2DC] rounded-full overflow-hidden">
-              <div className="h-full rounded-full bg-[#14213D]" style={{ width: '100%' }} />
+              <div className="h-full rounded-full bg-[#0D9E59]" style={{ width: '100%' }} />
             </div>
             <div className="text-[11px] text-[#475D54]">
               {effectiveLimits.isTrial
@@ -620,7 +765,7 @@ export default function BillingView() {
           </div>
         </div>
 
-        {/* Billing Controls: Cycle Toggle + 3-Gateway Selector + MercadoPago ARS/Recurring Bar */}
+        {/* Billing Controls: Cycle Toggle + Real Gateway Availability Selector */}
         <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-4 space-y-4">
           <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4">
             {/* Monthly vs Annual (15% Off) */}
@@ -654,7 +799,7 @@ export default function BillingView() {
                     className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-lg border ${
                       billingCycle === 'annual'
                         ? 'bg-white/15 text-[#5EE8A5] border-white/25'
-                        : 'bg-[#E6F6EE] text-[#14213D] border-[#B3E2CA]'
+                        : 'bg-[#E6F6EE] text-[#143326] border-[#B3E2CA]'
                     }`}
                   >
                     -15%
@@ -663,7 +808,7 @@ export default function BillingView() {
               </div>
             </div>
 
-            {/* 3-Gateway Selector */}
+            {/* 3-Gateway Selector with live availability gating */}
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs font-semibold text-[#475D54]">
                 {isEs ? 'Pasarela:' : 'Payment Gateway:'}
@@ -671,11 +816,14 @@ export default function BillingView() {
 
               <button
                 type="button"
+                disabled={gatewayConfig.loaded && !gatewayConfig.mercadopagoConfigured}
                 onClick={() => setProvider('mercadopago')}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer flex items-center gap-2 ${
-                  provider === 'mercadopago'
-                    ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
-                    : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:text-[#14213D] hover:border-[#6E8279]'
+                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition flex items-center gap-2 ${
+                  gatewayConfig.loaded && !gatewayConfig.mercadopagoConfigured
+                    ? 'bg-[#F5F8F6] border-[#D6E2DC] text-[#6E8279] opacity-65 cursor-not-allowed'
+                    : provider === 'mercadopago'
+                      ? 'bg-[#E6F6EE] border-[#0D9E59] text-[#143326] cursor-pointer'
+                      : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:text-[#14213D] hover:border-[#6E8279] cursor-pointer'
                 }`}
               >
                 <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#14213D]">
@@ -686,15 +834,34 @@ export default function BillingView() {
                     ? 'MercadoPago (Saldo MP, Débito, Crédito)'
                     : 'MercadoPago (MP Wallet, Debit, Credit)'}
                 </span>
+                {gatewayConfig.loaded && gatewayConfig.mercadopagoConfigured && gatewayConfig.mercadopagoMode === 'test' && (
+                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                    {isEs ? 'Modo Prueba' : 'Test Mode'}
+                  </span>
+                )}
+                {gatewayConfig.loaded && !gatewayConfig.mercadopagoConfigured && (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#ECF2EF] text-[#475D54] border border-[#D6E2DC]">
+                    {isSuperAdmin
+                      ? isEs
+                        ? 'Sin configurar'
+                        : 'Not configured'
+                      : isEs
+                        ? 'Próximamente'
+                        : 'Soon'}
+                  </span>
+                )}
               </button>
 
               <button
                 type="button"
+                disabled={gatewayConfig.loaded && !gatewayConfig.lemonsqueezyConfigured}
                 onClick={() => setProvider('lemonsqueezy')}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer flex items-center gap-2 ${
-                  provider === 'lemonsqueezy'
-                    ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
-                    : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:text-[#14213D] hover:border-[#6E8279]'
+                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition flex items-center gap-2 ${
+                  gatewayConfig.loaded && !gatewayConfig.lemonsqueezyConfigured
+                    ? 'bg-[#F5F8F6] border-[#D6E2DC] text-[#6E8279] opacity-65 cursor-not-allowed'
+                    : provider === 'lemonsqueezy'
+                      ? 'bg-[#E6F6EE] border-[#0D9E59] text-[#143326] cursor-pointer'
+                      : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:text-[#14213D] hover:border-[#6E8279] cursor-pointer'
                 }`}
               >
                 <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-amber-700">
@@ -705,15 +872,34 @@ export default function BillingView() {
                     ? 'Lemon Squeezy (Global sin LLC)'
                     : 'Lemon Squeezy (Global Merchant of Record)'}
                 </span>
+                {gatewayConfig.loaded && gatewayConfig.lemonsqueezyConfigured && gatewayConfig.lemonsqueezyMode === 'test' && (
+                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                    {isEs ? 'Modo Prueba' : 'Test Mode'}
+                  </span>
+                )}
+                {gatewayConfig.loaded && !gatewayConfig.lemonsqueezyConfigured && (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#ECF2EF] text-[#475D54] border border-[#D6E2DC]">
+                    {isSuperAdmin
+                      ? isEs
+                        ? 'Sin configurar'
+                        : 'Not configured'
+                      : isEs
+                        ? 'Próximamente'
+                        : 'Soon'}
+                  </span>
+                )}
               </button>
 
               <button
                 type="button"
+                disabled={gatewayConfig.loaded && !gatewayConfig.stripeConfigured}
                 onClick={() => setProvider('stripe')}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer flex items-center gap-2 ${
-                  provider === 'stripe'
-                    ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
-                    : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:text-[#14213D] hover:border-[#6E8279]'
+                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition flex items-center gap-2 ${
+                  gatewayConfig.loaded && !gatewayConfig.stripeConfigured
+                    ? 'bg-[#F5F8F6] border-[#D6E2DC] text-[#6E8279] opacity-65 cursor-not-allowed'
+                    : provider === 'stripe'
+                      ? 'bg-[#E6F6EE] border-[#0D9E59] text-[#143326] cursor-pointer'
+                      : 'bg-[#F5F8F6] border-[#D6E2DC] text-[#475D54] hover:text-[#14213D] hover:border-[#6E8279] cursor-pointer'
                 }`}
               >
                 <span className="font-mono tabular-nums text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-[#D6E2DC] text-[#14213D]">
@@ -722,11 +908,47 @@ export default function BillingView() {
                 <span>
                   {isEs ? 'Stripe Internacional' : 'Stripe International'}
                 </span>
+                {gatewayConfig.loaded && gatewayConfig.stripeConfigured && gatewayConfig.stripeMode === 'test' && (
+                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                    {isEs ? 'Modo Prueba' : 'Test Mode'}
+                  </span>
+                )}
+                {gatewayConfig.loaded && !gatewayConfig.stripeConfigured && (
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#ECF2EF] text-[#475D54] border border-[#D6E2DC]">
+                    {isSuperAdmin
+                      ? isEs
+                        ? 'Sin configurar'
+                        : 'Not configured'
+                      : isEs
+                        ? 'Próximamente'
+                        : 'Soon'}
+                  </span>
+                )}
               </button>
             </div>
           </div>
 
-          {/* MercadoPago General Conversion Bar & Recurring Preapproval Toggle */}
+          {gatewayConfig.loaded && configuredCount === 0 && (
+            <CollapsibleNotice
+              title={
+                isEs
+                  ? 'Pasarelas de pago en proceso de habilitación'
+                  : 'Payment gateways being enabled'
+              }
+              variant="warning"
+              defaultOpen={true}
+              storageKey="sendipides_notice_billing_unconfigured"
+              icon={<AlertCircle className="w-4 h-4 text-amber-700" aria-hidden="true" />}
+              collapseLabel={isEs ? 'Ocultar' : 'Hide'}
+              expandLabel={isEs ? 'Mostrar' : 'Show'}
+            >
+              {isEs
+                ? 'Las pasarelas de pago online se encuentran en proceso de habilitación. Ningún plan puede activarse sin completar el pago correspondiente.'
+                : 'Online payment gateways are currently being enabled. No plan can be activated without a confirmed payment.'}
+            </CollapsibleNotice>
+          )}
+
+          {/* MercadoPago Exchange Rate Bar & Optional Recurring Preapproval Toggle */}
           {provider === 'mercadopago' && (
             <div className="pt-3 border-t border-[#D6E2DC] flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="flex items-center flex-wrap gap-2 text-xs text-[#475D54] bg-[#F5F8F6] border border-[#D6E2DC] px-3 py-2 rounded-lg">
@@ -740,8 +962,8 @@ export default function BillingView() {
                       ? 'Consultando cotización...'
                       : 'Fetching rate...'}
                 </span>
-                <span className="text-[10px] text-[#14213D] bg-[#E6F6EE] border border-[#B3E2CA] px-2 py-0.5 rounded font-semibold">
-                  {mpRecurring
+                <span className="text-[10px] text-[#143326] bg-[#E6F6EE] border border-[#B3E2CA] px-2 py-0.5 rounded font-semibold">
+                  {mpRecurring && gatewayConfig.mercadopagoRecurringEnabled
                     ? isEs
                       ? 'Débito Automático'
                       : 'Auto-Debit'
@@ -749,20 +971,22 @@ export default function BillingView() {
                 </span>
               </div>
 
-              <label className="flex items-center gap-2.5 text-xs text-[#14213D] bg-[#F5F8F6] border border-[#D6E2DC] px-3.5 py-2 rounded-lg cursor-pointer hover:border-[#14213D] transition select-none">
-                <input
-                  type="checkbox"
-                  checked={mpRecurring}
-                  onChange={(e) => setMpRecurring(e.target.checked)}
-                  className="w-4 h-4 rounded border-[#6E8279] bg-white accent-[#14213D] cursor-pointer"
-                />
-                <Repeat className="w-3.5 h-3.5 text-[#14213D] shrink-0" />
-                <span className="font-medium">
-                  {isEs
-                    ? 'Adherir a débito automático mensual (/preapproval)'
-                    : 'Subscribe to automatic monthly debit (/preapproval)'}
-                </span>
-              </label>
+              {gatewayConfig.mercadopagoRecurringEnabled && (
+                <label className="flex items-center gap-2.5 text-xs text-[#14213D] bg-[#F5F8F6] border border-[#D6E2DC] px-3.5 py-2 rounded-lg cursor-pointer hover:border-[#14213D] transition select-none">
+                  <input
+                    type="checkbox"
+                    checked={mpRecurring}
+                    onChange={(e) => setMpRecurring(e.target.checked)}
+                    className="w-4 h-4 rounded border-[#6E8279] bg-white accent-[#14213D] cursor-pointer"
+                  />
+                  <Repeat className="w-3.5 h-3.5 text-[#14213D] shrink-0" />
+                  <span className="font-medium">
+                    {isEs
+                      ? 'Adherir a débito automático mensual (/preapproval)'
+                      : 'Subscribe to automatic monthly debit (/preapproval)'}
+                  </span>
+                </label>
+              )}
             </div>
           )}
         </div>
@@ -773,6 +997,14 @@ export default function BillingView() {
             const cfg = SAAS_PLANS[meta.id];
             const isCurrent = activePlanId === meta.id && subStatus === 'active';
             const isTrialingThis = effectiveLimits.isTrial && effectiveLimits.effectivePlan === meta.id;
+            const isBlockedByOtherSub =
+              hasActivePaidSub && !isCurrent && currentWorkspace.billingProvider !== 'mercadopago';
+            const isButtonDisabled =
+              processingPlan !== null ||
+              isCurrent ||
+              !gatewayConfig.loaded ||
+              !isSelectedGatewayConfigured ||
+              isBlockedByOtherSub;
             const features = isEs ? meta.featuresEs : meta.featuresEn;
             const tagline = isEs ? meta.taglineEs : meta.taglineEn;
             const discountMultiplier = billingCycle === 'annual' ? 0.85 : 1;
@@ -805,7 +1037,7 @@ export default function BillingView() {
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-base font-bold text-[#14213D]">{cfg.name}</h2>
                     {isCurrent && (
-                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]">
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-lg bg-[#E6F6EE] text-[#143326] border border-[#B3E2CA]">
                         {isEs ? 'Plan Actual' : 'Current Plan'}
                       </span>
                     )}
@@ -881,29 +1113,47 @@ export default function BillingView() {
 
                 <button
                   type="button"
-                  disabled={processingPlan !== null || isCurrent}
+                  disabled={isButtonDisabled}
                   onClick={() => handleCheckout(meta.id)}
-                  className={`w-full py-2.5 px-4 rounded-lg text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                  className={`w-full py-2.5 px-4 rounded-lg text-xs font-bold transition flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed ${
                     isCurrent
-                      ? 'bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]'
-                      : meta.popular
-                        ? 'bg-[#14213D] hover:bg-[#1D2F54] text-white shadow-sm'
-                        : 'bg-[#ECF2EF] hover:bg-[#14213D] text-[#14213D] hover:text-white border border-[#D6E2DC] hover:border-[#14213D]'
+                      ? 'bg-[#E6F6EE] text-[#143326] border border-[#B3E2CA]'
+                      : isButtonDisabled
+                        ? 'bg-[#ECF2EF] text-[#475D54] border border-[#D6E2DC]'
+                        : meta.popular
+                          ? 'bg-[#0D9E59] hover:bg-[#0A844A] text-white shadow-sm cursor-pointer'
+                          : 'bg-[#14213D] hover:bg-[#1D2F54] text-white shadow-sm cursor-pointer'
                   }`}
                 >
                   {processingPlan === meta.id ? (
-                    <span>{isEs ? 'Procesando...' : 'Processing...'}</span>
+                    <span>{isEs ? 'Redirigiendo al pago...' : 'Redirecting to checkout...'}</span>
                   ) : isCurrent ? (
                     <span>{isEs ? 'Plan Activo' : 'Active Plan'}</span>
+                  ) : !gatewayConfig.loaded ? (
+                    <span>
+                      {isEs ? 'Verificando medios de pago...' : 'Checking payment methods...'}
+                    </span>
+                  ) : !isSelectedGatewayConfigured ? (
+                    <span>
+                      {isEs ? 'Medio de pago no disponible' : 'Payment method unavailable'}
+                    </span>
+                  ) : isBlockedByOtherSub ? (
+                    <span>
+                      {isEs
+                        ? 'Suscripción activa en otro plan'
+                        : 'Active subscription on another plan'}
+                    </span>
                   ) : isTrialingThis ? (
                     <>
-                      <span>{isEs ? `Activar ${cfg.name}` : `Activate ${cfg.name}`}</span>
+                      <span>
+                        {isEs ? `Activar ${cfg.name} con pago` : `Pay & Activate ${cfg.name}`}
+                      </span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </>
                   ) : (
                     <>
                       <span>
-                        {isEs ? `Elegir Plan ${cfg.name}` : `Upgrade to ${cfg.name}`}
+                        {isEs ? `Pagar Plan ${cfg.name}` : `Pay & Upgrade to ${cfg.name}`}
                       </span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </>
@@ -932,8 +1182,8 @@ export default function BillingView() {
                   </h2>
                   <p className="text-[11px] text-[#475D54] mt-0.5 font-mono tabular-nums">
                     {isEs
-                      ? `${configuredCount}/3 pasarelas en vivo configuradas • Copia tu Webhook URL o prueba activaciones al instante`
-                      : `${configuredCount}/3 live gateways configured • Copy your Webhook URL or test instant plan activation`}
+                      ? `${configuredCount}/3 pasarelas en vivo configuradas • Las asignaciones sin cobro se gestionan únicamente desde Backoffice`
+                      : `${configuredCount}/3 live gateways configured • Complimentary plan overrides are managed exclusively in Backoffice`}
                   </p>
                 </div>
               </div>
@@ -944,8 +1194,8 @@ export default function BillingView() {
                       ? `${configuredCount} Activa(s)`
                       : `${configuredCount} Active`
                     : isEs
-                      ? 'Modo Sandbox'
-                      : 'Sandbox Mode'}
+                      ? 'Sin configurar'
+                      : 'Unconfigured'}
                 </span>
                 {isSetupOpen ? (
                   <ChevronUp className="w-4 h-4 text-[#475D54]" />
@@ -957,7 +1207,7 @@ export default function BillingView() {
 
             {isSetupOpen && (
               <div className="px-5 pb-5 pt-3 border-t border-[#D6E2DC] space-y-5">
-                {/* Webhook Endpoint Copy & Live Simulator Bar */}
+                {/* Webhook Endpoint Copy Bar */}
                 <div className="bg-[#F5F8F6] border border-[#D6E2DC] rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-[#475D54]">
@@ -987,24 +1237,6 @@ export default function BillingView() {
                             : 'Copy Webhook URL'}
                       </span>
                     </button>
-
-                    <button
-                      type="button"
-                      disabled={simulatingWebhook}
-                      onClick={handleSimulateWebhook}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-60 text-xs font-bold text-white transition cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      <Zap className="w-3.5 h-3.5 text-[#5EE8A5]" />
-                      <span>
-                        {simulatingWebhook
-                          ? isEs
-                            ? 'Simulando pago...'
-                            : 'Simulating...'
-                          : isEs
-                            ? 'Simular Webhook de Pago Aprobado'
-                            : 'Simulate Approved Payment Webhook'}
-                      </span>
-                    </button>
                   </div>
                 </div>
 
@@ -1022,7 +1254,7 @@ export default function BillingView() {
                       <span
                         className={`text-[10px] font-bold px-2.5 py-0.5 rounded-lg border ${
                           gatewayConfig.mercadopagoConfigured
-                            ? 'bg-[#E6F6EE] text-[#14213D] border-[#B3E2CA]'
+                            ? 'bg-[#E6F6EE] text-[#143326] border-[#B3E2CA]'
                             : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}
                       >
@@ -1031,26 +1263,26 @@ export default function BillingView() {
                             ? 'Configurada'
                             : 'Configured'
                           : isEs
-                            ? 'Modo Sandbox'
-                            : 'Sandbox Mode'}
+                            ? 'Sin configurar'
+                            : 'Unconfigured'}
                       </span>
                     </div>
 
                     <ol className="space-y-2 text-[11px] text-[#475D54] list-decimal list-inside leading-relaxed">
                       <li>
                         {isEs
-                          ? 'Ingresa a mercadopago.com.ar/developers/panel/app y crea tu aplicación Checkout Pro / Suscripciones.'
-                          : 'Go to mercadopago.com.ar/developers/panel/app and create your Checkout Pro / Subscriptions app.'}
+                          ? 'En MercadoPago Developers → Credenciales de prueba (o Producción), copia tu Access Token y guárdalo en MERCADOPAGO_ACCESS_TOKEN.'
+                          : 'In MercadoPago Developers → Test (or Production) Credentials, copy your Access Token into MERCADOPAGO_ACCESS_TOKEN.'}
                       </li>
                       <li>
                         {isEs
-                          ? 'Agrega en Vercel tu Access Token de Producción en MERCADOPAGO_ACCESS_TOKEN (y opcionalmente MP_USD_TO_ARS_RATE como tarifa base de respaldo).'
-                          : 'Add your Production Access Token in Vercel as MERCADOPAGO_ACCESS_TOKEN (plus optional MP_USD_TO_ARS_RATE fallback base rate).'}
+                          ? 'Para entornos HTTPS públicos (Vercel), pega la URL de webhook con ?provider=mercadopago, marca Pagos (payment) y guarda la clave secreta en MERCADOPAGO_WEBHOOK_SECRET.'
+                          : 'For public HTTPS environments (Vercel), register the webhook URL with ?provider=mercadopago for payment events and save MERCADOPAGO_WEBHOOK_SECRET.'}
                       </li>
                       <li>
                         {isEs
-                          ? 'En Webhooks de MercadoPago pega la URL de arriba (eventos payment y subscription_preapproval).'
-                          : 'Paste the Webhook URL above in MercadoPago Webhooks (subscribe to payment and subscription_preapproval).'}
+                          ? 'Prueba Checkout Pro en una ventana de incógnito usando la tarjeta de prueba de MercadoPago (titular APRO para aprobar pago).'
+                          : 'Test Checkout Pro in an incognito browser window using MercadoPago test cards (holder name APRO to approve payment).'}
                       </li>
                     </ol>
                   </div>
@@ -1067,7 +1299,7 @@ export default function BillingView() {
                       <span
                         className={`text-[10px] font-bold px-2.5 py-0.5 rounded-lg border ${
                           gatewayConfig.lemonsqueezyConfigured
-                            ? 'bg-[#E6F6EE] text-[#14213D] border-[#B3E2CA]'
+                            ? 'bg-[#E6F6EE] text-[#143326] border-[#B3E2CA]'
                             : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}
                       >
@@ -1076,21 +1308,21 @@ export default function BillingView() {
                             ? 'Configurada'
                             : 'Configured'
                           : isEs
-                            ? 'Modo Sandbox'
-                            : 'Sandbox Mode'}
+                            ? 'Sin configurar'
+                            : 'Unconfigured'}
                       </span>
                     </div>
 
                     <ol className="space-y-2 text-[11px] text-[#475D54] list-decimal list-inside leading-relaxed">
                       <li>
                         {isEs
-                          ? 'Crea tu tienda en app.lemonsqueezy.com (cobra en USD global sin LLC) y define variantes Starter, Growth y Agency.'
-                          : 'Create your store on app.lemonsqueezy.com (global USD Merchant of Record) with Starter, Growth & Agency variants.'}
+                          ? 'Crea tu tienda en app.lemonsqueezy.com (cobra en USD global sin LLC) y define variantes mensuales y anuales para Starter, Growth y Agency.'
+                          : 'Create your store on app.lemonsqueezy.com (global USD Merchant of Record) with monthly & annual variants for Starter, Growth & Agency.'}
                       </li>
                       <li>
                         {isEs
-                          ? 'Configura en Vercel LEMONSQUEEZY_API_KEY, LEMONSQUEEZY_STORE_ID y LEMONSQUEEZY_VARIANT_STARTER / GROWTH / AGENCY.'
-                          : 'Set LEMONSQUEEZY_API_KEY, LEMONSQUEEZY_STORE_ID, and LEMONSQUEEZY_VARIANT_STARTER / GROWTH / AGENCY in Vercel.'}
+                          ? 'Configura en Vercel LEMONSQUEEZY_API_KEY, LEMONSQUEEZY_STORE_ID y los Variant IDs mensuales y _ANNUAL.'
+                          : 'Set LEMONSQUEEZY_API_KEY, LEMONSQUEEZY_STORE_ID, and monthly + _ANNUAL Variant IDs in Vercel.'}
                       </li>
                       <li>
                         {isEs
@@ -1112,7 +1344,7 @@ export default function BillingView() {
                       <span
                         className={`text-[10px] font-bold px-2.5 py-0.5 rounded-lg border ${
                           gatewayConfig.stripeConfigured
-                            ? 'bg-[#E6F6EE] text-[#14213D] border-[#B3E2CA]'
+                            ? 'bg-[#E6F6EE] text-[#143326] border-[#B3E2CA]'
                             : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}
                       >
@@ -1121,8 +1353,8 @@ export default function BillingView() {
                             ? 'Configurada'
                             : 'Configured'
                           : isEs
-                            ? 'Modo Sandbox'
-                            : 'Sandbox Mode'}
+                            ? 'Sin configurar'
+                            : 'Unconfigured'}
                       </span>
                     </div>
 
@@ -1139,8 +1371,8 @@ export default function BillingView() {
                       </li>
                       <li>
                         {isEs
-                          ? 'En Developers → Webhooks apunta a la URL de arriba con checkout.session.completed y customer.subscription.* (STRIPE_WEBHOOK_SECRET).'
-                          : 'Under Developers → Webhooks point to the URL above for checkout.session.completed & customer.subscription.* (STRIPE_WEBHOOK_SECRET).'}
+                          ? 'En Developers → Webhooks apunta a la URL de arriba con checkout.session.completed, invoice.paid y customer.subscription.* (STRIPE_WEBHOOK_SECRET).'
+                          : 'Under Developers → Webhooks point to the URL above for checkout.session.completed, invoice.paid & customer.subscription.* (STRIPE_WEBHOOK_SECRET).'}
                       </li>
                     </ol>
                   </div>
@@ -1150,7 +1382,7 @@ export default function BillingView() {
           </div>
         )}
 
-        {/* Collapsible Commercial / SuperAdmin Footer Note */}
+        {/* Collapsible Commercial Footer Note — Reflects only active gateways */}
         <CollapsibleNotice
           title={isEs ? 'Medios de pago y activación automática' : 'Payment methods & instant activation'}
           icon={<ShieldCheck className="w-4 h-4 text-[#14213D]" aria-hidden="true" />}
@@ -1158,13 +1390,13 @@ export default function BillingView() {
           collapseLabel={isEs ? 'Ocultar' : 'Hide'}
           expandLabel={isEs ? 'Mostrar' : 'Show'}
         >
-          {isSuperAdmin
+          {enabledGatewaysList.length > 0
             ? isEs
-              ? 'Los pagos soportan MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. En Modo Sandbox los cambios de plan y webhooks simulados activan los límites de inmediato.'
-              : 'Payments support MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. In Sandbox Mode, plan changes and simulated webhooks activate workspace limits immediately.'
+              ? `Medios de pago habilitados actualmente: ${enabledGatewaysList.join(', ')}. Los límites y créditos del plan se activan automáticamente únicamente al confirmarse el pago.`
+              : `Currently enabled payment methods: ${enabledGatewaysList.join(', ')}. Plan limits and credits activate automatically only after payment confirmation.`
             : isEs
-              ? 'Los pagos se procesan de forma segura con MercadoPago (ARS), Lemon Squeezy (USD Global) y Stripe Internacional. Los límites del plan se activan automáticamente al confirmarse el pago.'
-              : 'Payments are securely processed via MercadoPago (ARS), Lemon Squeezy (Global USD), and Stripe International. Plan limits activate automatically upon payment confirmation.'}
+              ? 'Actualmente las pasarelas de pago online se encuentran en configuración. Ningún plan se activa sin confirmación de pago.'
+              : 'Online payment gateways are currently being configured. No plan activates without confirmed payment.'}
         </CollapsibleNotice>
       </div>
     </div>

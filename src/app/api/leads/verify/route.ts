@@ -1,3 +1,4 @@
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { checkAndConsumeVerificationCredits } from '@/core/services/WorkspaceQuotaService';
@@ -7,12 +8,9 @@ const MAX_VERIFY_BATCH = 100;
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { searchParams } = new URL(req.url);
-    const workspaceId =
-      (typeof body?.workspaceId === 'string' && body.workspaceId.trim()) ||
-      searchParams.get('workspaceId')?.trim() ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      undefined;
+    const auth = await authorizeWorkspaceRequest(req, { bodyWorkspaceId: body?.workspaceId, fallbackWorkspaceId: 'ws-primary' });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId || 'ws-primary';
 
     if (Array.isArray(body.emails)) {
       if (body.emails.length > MAX_VERIFY_BATCH) {

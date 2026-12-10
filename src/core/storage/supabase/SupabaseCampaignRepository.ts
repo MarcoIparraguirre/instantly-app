@@ -1,3 +1,4 @@
+import { readPages } from './readPages';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { Campaign, CampaignOptions } from '@/types';
 import { ICampaignRepository } from '../../interfaces/storage';
@@ -26,24 +27,21 @@ export class SupabaseCampaignRepository implements ICampaignRepository {
     this.client = client;
   }
 
-  async getCampaigns(workspaceId?: string): Promise<Campaign[]> {
-    let query = this.client
-      .from('campaigns')
-      .select('*')
-      .order('created_at', { ascending: false });
+  async getCampaigns(workspaceId?: string, status?: Campaign['status']): Promise<Campaign[]> {
+    return readPages(async (offset, size) => {
+      let query = this.client
+        .from('campaigns')
+        .select('*')
+        .order('created_at', { ascending: false });
 
-    if (workspaceId) {
-      query = query.eq('workspace_id', workspaceId);
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      console.error('SupabaseCampaignRepository getCampaigns error:', error);
-      return [];
-    }
-
-    return (data || []).map(this.mapToDomain);
+      if (status) query = query.eq('status', status);
+      if (workspaceId) {
+        query = query.eq('workspace_id', workspaceId);
+      }
+      const { data, error } = await query.order('id').range(offset, offset + size - 1);
+      if (error) throw error;
+      return (data || []).map(this.mapToDomain);
+    });
   }
 
   async getCampaignById(id: string): Promise<Campaign | undefined> {
@@ -53,9 +51,8 @@ export class SupabaseCampaignRepository implements ICampaignRepository {
       .eq('id', id)
       .maybeSingle();
 
-    if (error || !data) {
-      return undefined;
-    }
+    if (error) throw error;
+    if (!data) return undefined;
 
     return this.mapToDomain(data);
   }

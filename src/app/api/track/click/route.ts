@@ -18,9 +18,17 @@ export async function GET(req: NextRequest) {
   const signature = req.nextUrl.searchParams.get('sig');
 
   try {
-    if (leadId) {
+    if (targetUrl && leadId && signature && verifyTrackingSignature(signature, targetUrl, leadId)) {
       const lead = await container.leadRepo.getLeadById(leadId);
-      if (lead) {
+      if (lead && campaignId === lead.campaignId) {
+        let firstClick = true;
+        const targetCampId = lead.campaignId;
+        if (process.env.NODE_ENV === 'production') {
+          const { supabase } = await import('@/core/supabase/client');
+          const { data, error } = await supabase.rpc('track_contact', { p_campaign: targetCampId, p_lead: leadId, p_click: true });
+          if (error) throw error;
+          firstClick = data === true;
+        } else {
         // If lead was only sent, clicking proves they opened the email
         if (lead.status === 'sent') {
           lead.status = 'opened';
@@ -30,7 +38,6 @@ export async function GET(req: NextRequest) {
           await container.leadRepo.updateLead(lead);
         }
 
-        const targetCampId = campaignId || lead.campaignId;
         if (targetCampId) {
           const camp = await container.campaignRepo.getCampaignById(targetCampId);
           if (camp) {
@@ -39,13 +46,14 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        // Dispatch Webhook event
-        container.webhookDispatcher.trigger('lead.clicked', {
+        }
+        // Dispatch the first measured click
+        if (firstClick) await container.webhookDispatcher.trigger('lead.clicked', {
           leadId: lead.id,
           leadEmail: lead.email,
           campaignId: targetCampId,
           targetUrl
-        }).catch(() => {});
+        }, lead.workspaceId || 'ws-primary').catch(() => {});
       }
     }
   } catch (err) {

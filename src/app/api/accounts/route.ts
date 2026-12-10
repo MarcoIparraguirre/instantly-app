@@ -5,6 +5,10 @@ import { DnsAuditResult, DnsCheckItem, SenderAccount } from '@/types';
 import { maskCredential } from '@/core/security/crypto';
 import { checkAccountQuota } from '@/core/services/WorkspaceQuotaService';
 import { buildDnsChecksFromAudit } from '@/core/services/DnsCheckerService';
+import {
+  authorizeWorkspaceRequest,
+  isResourceWorkspaceAuthorized,
+} from '@/core/security/workspaceAuth';
 
 const ALLOWED_ACCOUNT_STATUSES = new Set<SenderAccount['status']>([
   'active',
@@ -52,9 +56,12 @@ function resolveRequestedWorkspaceId(
 }
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const workspaceId = searchParams.get('workspaceId') || undefined;
-  const accounts = await Promise.resolve(container.accountRepo.getAccounts(workspaceId));
+  const auth = await authorizeWorkspaceRequest(req, {
+    allowUnscopedForSuperAdmin: true,
+  });
+  if (!auth.ok) return auth.response;
+
+  const accounts = await Promise.resolve(container.accountRepo.getAccounts(auth.workspaceId));
   const safeAccounts = accounts.map((a) => ({
     ...a,
     smtpPass: maskCredential(a.smtpPass),
@@ -65,16 +72,19 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
     const rawEmail = typeof body.email === 'string' ? body.email : '';
 
     if (!rawEmail.trim()) {
       return NextResponse.json({ error: 'Email is required' }, { status: 400 });
     }
 
-    const targetWorkspaceId =
-      typeof body.workspaceId === 'string' && body.workspaceId.trim()
-        ? body.workspaceId.trim()
-        : 'ws-primary';
+    const targetWorkspaceId = auth.workspaceId || 'ws-primary';
     const cleanEmail = rawEmail.trim().toLowerCase();
     const existingAccounts = await Promise.resolve(
       container.accountRepo.getAccounts(targetWorkspaceId)
@@ -128,7 +138,6 @@ export async function POST(req: NextRequest) {
 
     const newAccount: SenderAccount = {
       id:
-        (typeof body.id === 'string' && body.id.trim()) ||
         existingAccount?.id ||
         uuidv4(),
       workspaceId: targetWorkspaceId,
@@ -187,12 +196,18 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body.workspaceId,
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     const id = typeof body.id === 'string' ? body.id.trim() : '';
     if (!id) {
       return NextResponse.json({ error: 'Account ID required' }, { status: 400 });
     }
 
-    const requestedWorkspaceId = resolveRequestedWorkspaceId(req, body);
+    const requestedWorkspaceId = resolveRequestedWorkspaceId(req, body) || auth.workspaceId;
     const byId =
       typeof container.accountRepo.getAccountById === 'function'
         ? await Promise.resolve(container.accountRepo.getAccountById(id))
@@ -205,6 +220,13 @@ export async function PATCH(req: NextRequest) {
 
     if (!existing) {
       return NextResponse.json({ error: 'Sender account not found' }, { status: 404 });
+    }
+
+    if (!isResourceWorkspaceAuthorized(auth.caller, existing.workspaceId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Sender account belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+        { status: 403 }
+      );
     }
 
     if (
@@ -301,13 +323,18 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id')?.trim();
     if (!id) {
       return NextResponse.json({ error: 'Account ID required' }, { status: 400 });
     }
 
-    const requestedWorkspaceId = resolveRequestedWorkspaceId(req);
+    const requestedWorkspaceId = resolveRequestedWorkspaceId(req) || auth.workspaceId;
     const force = searchParams.get('force') === 'true';
 
     const byId =
@@ -322,6 +349,13 @@ export async function DELETE(req: NextRequest) {
 
     if (!existing) {
       return NextResponse.json({ error: 'Sender account not found' }, { status: 404 });
+    }
+
+    if (!isResourceWorkspaceAuthorized(auth.caller, existing.workspaceId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Sender account belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+        { status: 403 }
+      );
     }
 
     if (

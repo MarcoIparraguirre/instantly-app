@@ -3,6 +3,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { supabase } from '@/core/supabase/client';
 import { recordAuditLog } from '@/core/security/auditLog';
+import {
+  authorizeWorkspaceRequest,
+  isResourceWorkspaceAuthorized,
+} from '@/core/security/workspaceAuth';
 
 interface GdprEraseParams {
   email?: string;
@@ -80,11 +84,36 @@ async function handleGdprErase(req: NextRequest) {
   try {
     const { email, leadId, workspaceId: explicitWorkspaceId } = await parseEraseParams(req);
 
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: explicitWorkspaceId,
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     if (!email && !leadId) {
       return NextResponse.json(
         { error: 'email or leadId is required for GDPR erasure' },
         { status: 400 }
       );
+    }
+
+    if (process.env.NODE_ENV === 'production') {
+      const workspaceId = explicitWorkspaceId || auth.workspaceId;
+      if (!workspaceId) return NextResponse.json({ error: 'Workspace required' }, { status: 400 });
+      let address = email?.trim().toLowerCase();
+      if (leadId) {
+        const { data, error } = await supabase.from('leads').select('email').eq('workspace_id', workspaceId).eq('id', leadId).maybeSingle();
+        if (error) throw error;
+        if (!data || (address && address !== data.email.trim().toLowerCase())) return NextResponse.json({ error: 'Lead not found' }, { status: 404 });
+        address = data.email.trim().toLowerCase();
+      }
+      const blocklistHash = address ? 'sha256:' + crypto.createHash('sha256').update(address).digest('hex') : null;
+      const { data: erased, error } = await supabase.rpc('erase_contact', {
+        p_workspace: workspaceId, p_email: address || null, p_lead: leadId || null, p_hash: blocklistHash,
+      });
+      if (error) throw error;
+      await recordAuditLog({ workspaceId, actorId: auth.caller?.userId, action: 'gdpr.erase', resourceType: 'lead', resourceId: blocklistHash || leadId, metadata: erased });
+      return NextResponse.json({ success: true, workspaceId, blocklistHash, erased });
     }
 
     // Load leads once to resolve email/workspaceId when only leadId is provided
@@ -102,6 +131,15 @@ async function handleGdprErase(req: NextRequest) {
           ? await container.leadRepo.getLeadById(leadId)
           : undefined);
       if (matchedById) {
+        if (!isResourceWorkspaceAuthorized(auth.caller, matchedById.workspaceId)) {
+          return NextResponse.json(
+            {
+              error: 'Forbidden: Lead belongs to an unauthorized workspace',
+              code: 'FORBIDDEN_WORKSPACE_ACCESS',
+            },
+            { status: 403 }
+          );
+        }
         if (!resolvedEmail && matchedById.email) {
           resolvedEmail = matchedById.email.trim().toLowerCase();
         }
@@ -109,7 +147,18 @@ async function handleGdprErase(req: NextRequest) {
       }
     }
 
-    const effectiveWorkspaceId = explicitWorkspaceId || resolvedLeadWorkspaceId || 'ws-primary';
+    const effectiveWorkspaceId =
+      explicitWorkspaceId || resolvedLeadWorkspaceId || auth.workspaceId || 'ws-primary';
+
+    if (!isResourceWorkspaceAuthorized(auth.caller, effectiveWorkspaceId)) {
+      return NextResponse.json(
+        {
+          error: 'Forbidden: Workspace access denied for GDPR erasure',
+          code: 'FORBIDDEN_WORKSPACE_ACCESS',
+        },
+        { status: 403 }
+      );
+    }
 
     // 1. Erase Leads
     const leadsToErase = allLeads.filter((l) => {

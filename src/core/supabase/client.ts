@@ -17,24 +17,24 @@ export function getSupabaseClient(): ServerClient {
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
+  if (process.env.NODE_ENV === 'production' && (!url || !process.env.SUPABASE_SERVICE_ROLE_KEY)) {
+    throw new Error('Server database credentials are required');
+  }
   if (!url || !key) {
     if (process.env.NODE_ENV !== 'production') {
       console.warn('⚠️ Supabase credentials not found in environment variables. Falling back to placeholder client.');
     }
-    return createClient('https://placeholder.supabase.co', 'placeholder-key', {
-      db: { schema }
-    });
+    return createSchemaClient('https://placeholder.supabase.co', 'placeholder-key');
   }
 
   clientInstance = createSchemaClient(url, key);
-
   return clientInstance;
 }
 
 export const supabase = new Proxy({} as ServerClient, {
   get(_target, prop) {
     const client = getSupabaseClient();
-    const val = Reflect.get(client, prop);
+    const val = Reflect.get(client, prop, client);
     return typeof val === 'function' ? val.bind(client) : val;
   }
 });

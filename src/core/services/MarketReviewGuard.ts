@@ -44,7 +44,10 @@ export function collectCampaignCountryCodes(leads: Lead[]): string[] {
  * Returns country codes present among leads that are not yet covered by a market review acknowledgement.
  */
 export function getMissingMarketReviewCountries(campaign: Campaign, leads: Lead[]): string[] {
-  const countries = collectCampaignCountryCodes(leads);
+  return missingReviewCountries(campaign, collectCampaignCountryCodes(leads));
+}
+
+export function missingReviewCountries(campaign: Campaign, countries: string[]): string[] {
   if (countries.length === 0) return [];
 
   const ack = campaign.options?.marketReviewAck;

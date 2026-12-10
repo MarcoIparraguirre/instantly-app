@@ -1,117 +1,102 @@
+import { mercadoPagoReference } from '@/core/billing/billingActivation';
 import { NextRequest, NextResponse } from 'next/server';
-import { supabase } from '@/core/supabase/client';
 import {
   BillingCycle,
   BillingProvider,
   SAAS_PLANS,
-  SubscriptionStatus,
-  Workspace,
   WorkspacePlan,
   normalizePlan,
 } from '@/types';
 import { getUsdToArsRate } from '@/core/billing/exchangeRate';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
+import {
+  getBillingErrorMessage,
+  resolveWorkspaceContext,
+} from '@/core/billing/billingActivation';
+import {
+  getAllResolvedGatewayConfigs,
+  getResolvedLemonSqueezyConfig,
+  getResolvedMercadoPagoConfig,
+  getResolvedStripeConfig,
+  ResolvedLemonSqueezyConfig,
+} from '@/core/billing/paymentGatewayConfig';
 
-interface WorkspaceRow {
-  id: string;
-  name?: string;
-  client_name?: string;
-  credits?: number;
-  owner_id?: string | null;
-  owner_email?: string | null;
-  plan?: string | null;
-  subscription_status?: string | null;
-  trial_ends_at?: string | null;
-  max_accounts?: number | null;
-  max_leads?: number | null;
-  billing_provider?: string | null;
-}
-
-interface WorkspaceTableLike {
-  select: (cols: string) => Promise<{ data?: WorkspaceRow[] | null; error?: { message?: string } | null }>;
-  upsert?: (row: Record<string, unknown>, opts?: { onConflict?: string }) => Promise<{ error?: { message?: string } | null }>;
-  update?: (row: Record<string, unknown>) => {
-    eq: (col: string, val: string) => Promise<{ error?: { message?: string } | null }>;
-  };
-}
-
-function getErrorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === 'object' && err !== null && 'message' in err) {
-    return String((err as { message: unknown }).message);
-  }
-  return String(err);
-}
-
-function shouldUseSupabase(): boolean {
-  const hasEnv = Boolean(
-    (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL) &&
-    (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+function isPublicHttpsUrl(url: string): boolean {
+  const clean = url.trim().toLowerCase();
+  return (
+    clean.startsWith('https://') &&
+    !clean.includes('localhost') &&
+    !clean.includes('127.0.0.1')
   );
-  if (hasEnv) return true;
-
-  const clientUrl = (supabase as unknown as { supabaseUrl?: string })?.supabaseUrl;
-  const hasFrom = typeof (supabase as unknown as { from?: unknown })?.from === 'function';
-  return hasFrom && clientUrl !== 'https://placeholder.supabase.co';
-}
-
-function getFallbackStore(): Workspace[] {
-  const g = globalThis as unknown as { __misenderWorkspacesStore?: Workspace[] };
-  if (!g.__misenderWorkspacesStore || g.__misenderWorkspacesStore.length === 0) {
-    g.__misenderWorkspacesStore = [
-      {
-        id: 'ws-primary',
-        name: 'Espacio Principal',
-        clientName: 'Vectra Systems',
-        credits: SAAS_PLANS.growth.credits,
-        plan: 'growth',
-        subscriptionStatus: 'trialing',
-        trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-        maxAccounts: SAAS_PLANS.growth.maxAccounts,
-        maxLeads: SAAS_PLANS.growth.maxLeads,
-        billingProvider: 'sandbox',
-      },
-    ];
-  }
-  return g.__misenderWorkspacesStore;
-}
-
-function setFallbackStore(next: Workspace[]): void {
-  const g = globalThis as unknown as { __misenderWorkspacesStore?: Workspace[] };
-  g.__misenderWorkspacesStore = next;
 }
 
 function getRequestOrigin(req: NextRequest): string {
   const nextOrigin = req.nextUrl?.origin;
   if (nextOrigin && nextOrigin !== 'null') return nextOrigin;
   try {
-    return new URL(req.url).origin || 'https://misender.app';
+    const parsed = new URL(req.url).origin;
+    if (parsed && parsed !== 'null') return parsed;
   } catch {
-    return 'https://misender.app';
+    // Fall back to NEXT_PUBLIC_APP_URL below
   }
+  const envUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, '');
+  return envUrl || 'https://sendipides.com';
 }
 
-function resolveLemonSqueezyVariantId(planId: WorkspacePlan): string | undefined {
-  const variantMap: Record<WorkspacePlan, string | undefined> = {
-    starter: process.env.LEMONSQUEEZY_VARIANT_STARTER,
-    growth: process.env.LEMONSQUEEZY_VARIANT_GROWTH,
-    agency: process.env.LEMONSQUEEZY_VARIANT_AGENCY,
+function resolveWebhookOrigin(requestOrigin: string): string {
+  if (isPublicHttpsUrl(requestOrigin)) {
+    return requestOrigin;
+  }
+  const envUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, '') || '';
+  if (isPublicHttpsUrl(envUrl)) {
+    return envUrl;
+  }
+  return requestOrigin;
+}
+
+function resolveLemonSqueezyVariantId(
+  variants: ResolvedLemonSqueezyConfig['variants'],
+  planId: WorkspacePlan,
+  billingCycle: BillingCycle
+): string | undefined {
+  if (billingCycle === 'annual') {
+    const annualMap: Record<WorkspacePlan, string | undefined> = {
+      starter: variants.starterAnnual,
+      growth: variants.growthAnnual,
+      agency: variants.agencyAnnual,
+    };
+    return annualMap[planId] || undefined;
+  }
+
+  const monthlyMap: Record<WorkspacePlan, string | undefined> = {
+    starter: variants.starter,
+    growth: variants.growth,
+    agency: variants.agency,
   };
-  return variantMap[planId] || process.env.LEMONSQUEEZY_VARIANT_ID;
+  return monthlyMap[planId] || variants.fallback || undefined;
 }
 
 export async function GET(req: NextRequest) {
-  const { usdToArsRate, rateSource } = await getUsdToArsRate();
+  const configs = await getAllResolvedGatewayConfigs();
+  const { usdToArsRate, rateSource } = await getUsdToArsRate({
+    fallbackBaseRateOverride: configs.mercadopago.fallbackUsdToArsRate,
+  });
   const origin = getRequestOrigin(req);
+  const webhookOrigin = resolveWebhookOrigin(origin);
 
   return NextResponse.json({
     usdToArsRate,
     rateSource,
-    mercadopagoConfigured: Boolean(process.env.MERCADOPAGO_ACCESS_TOKEN),
-    lemonsqueezyConfigured: Boolean(
-      process.env.LEMONSQUEEZY_API_KEY && process.env.LEMONSQUEEZY_STORE_ID
-    ),
-    stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
-    webhookUrl: `${origin}/api/billing/webhook`,
+    mercadopagoConfigured: configs.mercadopago.isReady,
+    mercadopagoMode: configs.mercadopago.mode,
+    mercadopagoRecurringEnabled:
+      configs.mercadopago.isReady && configs.mercadopago.enableRecurring,
+    mercadopagoWebhookConfigured: Boolean(configs.mercadopago.webhookSecret),
+    lemonsqueezyConfigured: configs.lemonsqueezy.isReady,
+    lemonsqueezyMode: configs.lemonsqueezy.mode,
+    stripeConfigured: configs.stripe.isReady,
+    stripeMode: configs.stripe.mode,
+    webhookUrl: `${webhookOrigin}/api/billing/webhook`,
   });
 }
 
@@ -123,8 +108,23 @@ export async function POST(req: NextRequest) {
       billingCycle?: string;
       provider?: string;
       recurring?: boolean;
+      payerEmail?: string;
     };
-    const workspaceId: string = body?.workspaceId || 'ws-primary';
+
+    // 1. Authentication, Session Revocation, RBAC & Workspace Ownership Enforcement
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+      allowedRoles: ['super_admin', 'admin'],
+      allowViewerWrite: true,
+      roleErrorCode: 'FORBIDDEN_BILLING_ROLE',
+      roleErrorMessage:
+        'Solo los administradores del workspace pueden gestionar suscripciones y pagos.',
+    });
+    if (!auth.ok) {
+      return auth.response;
+    }
+    const workspaceId = auth.workspaceId || 'ws-primary';
     const rawPlanId = body?.planId;
     const billingCycle: BillingCycle = body?.billingCycle === 'annual' ? 'annual' : 'monthly';
     const provider: BillingProvider =
@@ -146,6 +146,43 @@ export async function POST(req: NextRequest) {
 
     const planId = rawPlanId as WorkspacePlan;
     const planConfig = SAAS_PLANS[planId];
+
+    // 2. Prevent duplicate paid subscriptions or redundant same-plan purchases
+    const { existing, foundInSupabase, foundInStore } = await resolveWorkspaceContext(workspaceId);
+    if (foundInSupabase || foundInStore) {
+      const isPaidProvider =
+        existing.billingProvider === 'mercadopago' ||
+        existing.billingProvider === 'stripe' ||
+        existing.billingProvider === 'lemonsqueezy';
+
+      if (
+        existing.subscriptionStatus === 'active' &&
+        Boolean(existing.billingSubscriptionId) &&
+        isPaidProvider
+      ) {
+        if (normalizePlan(existing.plan) === planId) {
+          return NextResponse.json(
+            {
+              error: 'Este workspace ya tiene este plan activo.',
+              code: 'ALREADY_ON_PLAN',
+            },
+            { status: 409 }
+          );
+        }
+
+        if (existing.billingProvider !== 'mercadopago') {
+          return NextResponse.json(
+            {
+              error:
+                'Ya tienes una suscripción paga activa en otro plan. Cancela o gestiona tu suscripción actual antes de cambiar de plan para evitar cobros duplicados.',
+              code: 'ACTIVE_SUBSCRIPTION_EXISTS',
+            },
+            { status: 409 }
+          );
+        }
+      }
+    }
+
     const discountMultiplier = billingCycle === 'annual' ? 0.85 : 1;
     const monthlyEquivalent = Number((planConfig.monthlyPriceUsd * discountMultiplier).toFixed(2));
     const totalUsd =
@@ -153,7 +190,11 @@ export async function POST(req: NextRequest) {
         ? Number((monthlyEquivalent * 12).toFixed(2))
         : monthlyEquivalent;
 
-    const { usdToArsRate, rateSource } = await getUsdToArsRate();
+    const mpConfig =
+      provider === 'mercadopago' ? await getResolvedMercadoPagoConfig() : null;
+    const { usdToArsRate, rateSource } = await getUsdToArsRate({
+      fallbackBaseRateOverride: mpConfig?.fallbackUsdToArsRate,
+    });
     const totalArs = Math.round(totalUsd * usdToArsRate);
 
     const pricing = {
@@ -169,75 +210,97 @@ export async function POST(req: NextRequest) {
     };
 
     const origin = getRequestOrigin(req);
+    const webhookOrigin = resolveWebhookOrigin(origin);
 
-    // Optional live Stripe Checkout Session when STRIPE_SECRET_KEY is configured
-    if (provider === 'stripe' && process.env.STRIPE_SECRET_KEY) {
-      const params = new URLSearchParams({
-        mode: 'subscription',
-        success_url: `${origin}/app?billing=success&plan=${planId}&workspaceId=${encodeURIComponent(workspaceId)}`,
-        cancel_url: `${origin}/app?billing=canceled`,
-        client_reference_id: workspaceId,
-        'metadata[workspaceId]': workspaceId,
-        'metadata[planId]': planId,
-        'metadata[billingCycle]': billingCycle,
-        'line_items[0][price_data][currency]': 'usd',
-        'line_items[0][price_data][product_data][name]': `Sendípides ${planConfig.name} (${billingCycle})`,
-        'line_items[0][price_data][unit_amount]': String(Math.round(totalUsd * 100)),
-        'line_items[0][price_data][recurring][interval]': billingCycle === 'annual' ? 'year' : 'month',
-        'line_items[0][quantity]': '1',
-      });
+    // 3. Live Stripe Checkout Session
+    if (provider === 'stripe') {
+      const stripeConfig = await getResolvedStripeConfig();
+      if (stripeConfig.isReady) {
+        const params = new URLSearchParams({
+          mode: 'subscription',
+          success_url: `${origin}/app?billing=success&provider=stripe&plan=${planId}&workspaceId=${encodeURIComponent(workspaceId)}`,
+          cancel_url: `${origin}/app?billing=canceled&provider=stripe`,
+          client_reference_id: workspaceId,
+          'metadata[workspaceId]': workspaceId,
+          'metadata[planId]': planId,
+          'metadata[billingCycle]': billingCycle,
+          'subscription_data[metadata][workspaceId]': workspaceId,
+          'subscription_data[metadata][planId]': planId,
+          'subscription_data[metadata][billingCycle]': billingCycle,
+          'line_items[0][price_data][currency]': 'usd',
+          'line_items[0][price_data][product_data][name]': `Sendípides ${planConfig.name} (${billingCycle})`,
+          'line_items[0][price_data][unit_amount]': String(Math.round(totalUsd * 100)),
+          'line_items[0][price_data][recurring][interval]': billingCycle === 'annual' ? 'year' : 'month',
+          'line_items[0][quantity]': '1',
+        });
 
-      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`,
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: params.toString(),
-      });
+        const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${stripeConfig.secretKey}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: params.toString(),
+        });
 
-      const stripeData = (await stripeRes.json()) as {
-        id?: string;
-        url?: string;
-        error?: { message?: string };
-      };
-      if (!stripeRes.ok) {
-        return NextResponse.json(
-          { error: stripeData?.error?.message || 'Stripe checkout session creation failed' },
-          { status: 502 }
-        );
+        const stripeData = (await stripeRes.json()) as {
+          id?: string;
+          url?: string;
+          error?: { message?: string };
+        };
+        if (!stripeRes.ok || !stripeData.url) {
+          return NextResponse.json(
+            { error: stripeData?.error?.message || 'Stripe checkout session creation failed' },
+            { status: 502 }
+          );
+        }
+
+        return NextResponse.json({
+          success: true,
+          mode: 'stripe',
+          gatewayMode: stripeConfig.mode,
+          url: stripeData.url,
+          sessionId: stripeData.id,
+          pricing,
+        });
       }
-
-      return NextResponse.json({
-        success: true,
-        mode: 'stripe',
-        url: stripeData.url,
-        sessionId: stripeData.id,
-        pricing,
-      });
     }
 
-    // Optional live MercadoPago Checkout (Preapproval recurring OR Checkout Pro ARS)
-    if (provider === 'mercadopago' && process.env.MERCADOPAGO_ACCESS_TOKEN) {
+    // 4. Live MercadoPago Checkout (Preapproval recurring OR Checkout Pro ARS)
+    if (provider === 'mercadopago' && mpConfig?.isReady) {
+      const mpToken = mpConfig.accessToken;
+      const useSandboxUrl = mpConfig.useSandboxUrl;
+
       if (recurring) {
+        const payerEmail =
+          (typeof body?.payerEmail === 'string' && body.payerEmail.trim()) ||
+          req.headers.get('x-user-email')?.trim() ||
+          auth.caller?.email ||
+          undefined;
+
+        const preapprovalBody: Record<string, unknown> = {
+          reason: `Sendípides ${planConfig.name} (${billingCycle})`,
+          external_reference: await mercadoPagoReference(workspaceId, planId, billingCycle, totalArs),
+          auto_recurring: {
+            frequency: billingCycle === 'annual' ? 12 : 1,
+            frequency_type: 'months',
+            transaction_amount: totalArs,
+            currency_id: 'ARS',
+          },
+          back_url: `${origin}/app?billing=success&provider=mercadopago&plan=${planId}&workspaceId=${encodeURIComponent(workspaceId)}`,
+          status: 'pending',
+        };
+        if (payerEmail) {
+          preapprovalBody.payer_email = payerEmail;
+        }
+
         const mpPreRes = await fetch('https://api.mercadopago.com/preapproval', {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${process.env.MERCADOPAGO_ACCESS_TOKEN}`,
+            Authorization: `Bearer ${mpToken}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            reason: `Sendípides ${planConfig.name} (${billingCycle})`,
-            external_reference: `${workspaceId}:${planId}:${billingCycle}`,
-            auto_recurring: {
-              frequency: billingCycle === 'annual' ? 12 : 1,
-              frequency_type: 'months',
-              transaction_amount: totalArs,
-              currency_id: 'ARS',
-            },
-            back_url: `${origin}/app?billing=success&plan=${planId}&workspaceId=${encodeURIComponent(workspaceId)}`,
-            status: 'pending',
-          }),
+          body: JSON.stringify(preapprovalBody),
         });
 
         const mpPreData = (await mpPreRes.json()) as {
@@ -248,7 +311,11 @@ export async function POST(req: NextRequest) {
           error?: string;
         };
 
-        if (!mpPreRes.ok || (!mpPreData.init_point && !mpPreData.sandbox_init_point)) {
+        const checkoutUrl = useSandboxUrl
+          ? mpPreData.sandbox_init_point || mpPreData.init_point
+          : mpPreData.init_point || mpPreData.sandbox_init_point;
+
+        if (!mpPreRes.ok || !checkoutUrl) {
           return NextResponse.json(
             { error: mpPreData?.message || mpPreData?.error || 'MercadoPago preapproval creation failed' },
             { status: 502 }
@@ -259,36 +326,52 @@ export async function POST(req: NextRequest) {
           success: true,
           mode: 'mercadopago',
           recurring: true,
-          url: mpPreData.init_point || mpPreData.sandbox_init_point,
+          url: checkoutUrl,
           preapprovalId: mpPreData.id,
           pricing,
         });
       }
 
+      const preferenceBody: Record<string, unknown> = {
+        items: [
+          {
+            id: `sendipides-${planId}-${billingCycle}`,
+            title: `Sendípides ${planConfig.name} (${billingCycle === 'annual' ? 'Anual -15%' : 'Mensual'})`,
+            quantity: 1,
+            currency_id: 'ARS',
+            unit_price: totalArs,
+          },
+        ],
+        external_reference: await mercadoPagoReference(workspaceId, planId, billingCycle, totalArs),
+        statement_descriptor: 'SENDIPIDES',
+        metadata: {
+          workspace_id: workspaceId,
+          plan_id: planId,
+          billing_cycle: billingCycle,
+          total_usd: totalUsd,
+          total_ars: totalArs,
+        },
+        back_urls: {
+          success: `${origin}/app?billing=success&provider=mercadopago&plan=${planId}&workspaceId=${encodeURIComponent(workspaceId)}`,
+          failure: `${origin}/app?billing=canceled&provider=mercadopago`,
+          pending: `${origin}/app?billing=pending&provider=mercadopago`,
+        },
+      };
+
+      if (isPublicHttpsUrl(origin)) {
+        preferenceBody.auto_return = 'approved';
+      }
+      if (isPublicHttpsUrl(webhookOrigin)) {
+        preferenceBody.notification_url = `${webhookOrigin}/api/billing/webhook?provider=mercadopago`;
+      }
+
       const mpRes = await fetch('https://api.mercadopago.com/checkout/preferences', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${process.env.MERCADOPAGO_ACCESS_TOKEN}`,
+          Authorization: `Bearer ${mpToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          items: [
-            {
-              title: `Sendípides ${planConfig.name} (${billingCycle})`,
-              quantity: 1,
-              currency_id: 'ARS',
-              unit_price: totalArs,
-            },
-          ],
-          external_reference: `${workspaceId}:${planId}:${billingCycle}`,
-          notification_url: `${origin}/api/billing/webhook?provider=mercadopago`,
-          back_urls: {
-            success: `${origin}/app?billing=success&plan=${planId}&workspaceId=${encodeURIComponent(workspaceId)}`,
-            failure: `${origin}/app?billing=canceled`,
-            pending: `${origin}/app?billing=pending`,
-          },
-          auto_return: 'approved',
-        }),
+        body: JSON.stringify(preferenceBody),
       });
 
       const mpData = (await mpRes.json()) as {
@@ -299,7 +382,11 @@ export async function POST(req: NextRequest) {
         error?: string;
       };
 
-      if (!mpRes.ok || (!mpData.init_point && !mpData.sandbox_init_point)) {
+      const checkoutUrl = useSandboxUrl
+        ? mpData.sandbox_init_point || mpData.init_point
+        : mpData.init_point || mpData.sandbox_init_point;
+
+      if (!mpRes.ok || !checkoutUrl) {
         return NextResponse.json(
           { error: mpData?.message || mpData?.error || 'MercadoPago checkout preference creation failed' },
           { status: 502 }
@@ -310,24 +397,36 @@ export async function POST(req: NextRequest) {
         success: true,
         mode: 'mercadopago',
         recurring: false,
-        url: mpData.init_point || mpData.sandbox_init_point,
+        url: checkoutUrl,
         preferenceId: mpData.id,
         pricing,
       });
     }
 
-    // Optional live Lemon Squeezy Checkout when API key, Store ID, and Variant ID are configured
-    if (
-      provider === 'lemonsqueezy' &&
-      process.env.LEMONSQUEEZY_API_KEY &&
-      process.env.LEMONSQUEEZY_STORE_ID
-    ) {
-      const variantId = resolveLemonSqueezyVariantId(planId);
-      if (variantId) {
+    // 5. Live Lemon Squeezy Checkout
+    if (provider === 'lemonsqueezy') {
+      const lsConfig = await getResolvedLemonSqueezyConfig();
+      if (lsConfig.enabled && lsConfig.apiKey && lsConfig.storeId) {
+        const variantId = resolveLemonSqueezyVariantId(
+          lsConfig.variants,
+          planId,
+          billingCycle
+        );
+        if (!variantId) {
+          return NextResponse.json(
+            {
+              error: `La variante de Lemon Squeezy para ${planConfig.name} (${billingCycle}) no está configurada.`,
+              code: 'BILLING_VARIANT_UNCONFIGURED',
+              provider,
+            },
+            { status: 503 }
+          );
+        }
+
         const lsRes = await fetch('https://api.lemonsqueezy.com/v1/checkouts', {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${process.env.LEMONSQUEEZY_API_KEY}`,
+            Authorization: `Bearer ${lsConfig.apiKey}`,
             Accept: 'application/vnd.api+json',
             'Content-Type': 'application/vnd.api+json',
           },
@@ -343,14 +442,14 @@ export async function POST(req: NextRequest) {
                   },
                 },
                 product_options: {
-                  redirect_url: `${origin}/app?billing=success&plan=${planId}&workspaceId=${encodeURIComponent(workspaceId)}`,
+                  redirect_url: `${origin}/app?billing=success&provider=lemonsqueezy&plan=${planId}&workspaceId=${encodeURIComponent(workspaceId)}`,
                 },
               },
               relationships: {
                 store: {
                   data: {
                     type: 'stores',
-                    id: String(process.env.LEMONSQUEEZY_STORE_ID),
+                    id: String(lsConfig.storeId),
                   },
                 },
                 variant: {
@@ -387,6 +486,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           success: true,
           mode: 'lemonsqueezy',
+          gatewayMode: lsConfig.mode,
           url: checkoutUrl,
           checkoutId: lsData?.data?.id,
           pricing,
@@ -394,111 +494,19 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const isProduction =
-      process.env.VERCEL_ENV === 'production' &&
-      process.env.ALLOW_BILLING_SANDBOX !== 'true';
-    const callerRole = req.headers.get('x-user-role')?.trim() || '';
-
-    if (isProduction && callerRole !== 'super_admin') {
-      return NextResponse.json(
-        {
-          error:
-            'La pasarela de pago seleccionada no está disponible en este momento. Elige otro medio de pago o contáctanos.',
-          code: 'BILLING_PROVIDER_UNCONFIGURED',
-          provider,
-        },
-        { status: 503 }
-      );
-    }
-
-    // Staging / Sandbox mode: update workspace entitlements immediately
-    const store = getFallbackStore();
-    let existing: Workspace | undefined = store.find((w) => w.id === workspaceId);
-
-    if (shouldUseSupabase()) {
-      try {
-        const table = supabase.from('workspaces') as unknown as WorkspaceTableLike;
-        const selectRes = await table.select('*');
-        if (Array.isArray(selectRes?.data)) {
-          const found = selectRes.data.find((r) => r.id === workspaceId);
-          if (found) {
-            existing = {
-              id: found.id,
-              name: found.name || 'Workspace',
-              clientName: found.client_name || 'Internal',
-              credits: Number(found.credits ?? planConfig.credits),
-              ownerId: found.owner_id ?? undefined,
-              ownerEmail: found.owner_email ?? undefined,
-              plan: normalizePlan(found.plan),
-              subscriptionStatus: (found.subscription_status || 'trialing') as SubscriptionStatus,
-              trialEndsAt: found.trial_ends_at ?? undefined,
-              maxAccounts: found.max_accounts ?? planConfig.maxAccounts,
-              maxLeads: found.max_leads ?? planConfig.maxLeads,
-              billingProvider: found.billing_provider ?? undefined,
-            };
-          }
-        }
-      } catch {
-        // Ignore read error and fall back gracefully
-      }
-    }
-
-    const nowIso = new Date().toISOString();
-    const updatedWorkspace: Workspace = {
-      ...(existing || {
-        id: workspaceId,
-        name: workspaceId === 'ws-primary' ? 'Espacio Principal' : 'Workspace',
-        clientName: workspaceId === 'ws-primary' ? 'Vectra Systems' : 'Internal',
-      }),
-      plan: planId,
-      subscriptionStatus: 'active',
-      maxAccounts: planConfig.maxAccounts,
-      maxLeads: planConfig.maxLeads,
-      credits: planConfig.credits,
-      billingProvider: provider,
-      updatedAt: nowIso,
-    };
-
-    const nextStore = store.some((w) => w.id === workspaceId)
-      ? store.map((w) => (w.id === workspaceId ? updatedWorkspace : w))
-      : [...store, updatedWorkspace];
-    setFallbackStore(nextStore);
-
-    if (shouldUseSupabase()) {
-      try {
-        const table = supabase.from('workspaces') as unknown as WorkspaceTableLike;
-        const dbRow: Record<string, unknown> = {
-          id: updatedWorkspace.id,
-          name: updatedWorkspace.name,
-          client_name: updatedWorkspace.clientName,
-          plan: updatedWorkspace.plan,
-          subscription_status: updatedWorkspace.subscriptionStatus,
-          max_accounts: updatedWorkspace.maxAccounts,
-          max_leads: updatedWorkspace.maxLeads,
-          credits: updatedWorkspace.credits,
-          billing_provider: updatedWorkspace.billingProvider,
-          updated_at: nowIso,
-        };
-
-        if (typeof table.upsert === 'function') {
-          await table.upsert(dbRow, { onConflict: 'id' });
-        } else if (typeof table.update === 'function') {
-          await table.update(dbRow).eq('id', workspaceId);
-        }
-      } catch (err: unknown) {
-        console.warn('POST /api/billing/checkout Supabase persistence fallback:', getErrorMessage(err));
-      }
-    }
-
-    return NextResponse.json({
-      success: true,
-      mode: 'sandbox',
-      workspace: updatedWorkspace,
-      pricing,
-    });
+    // 6. Fail closed: NEVER activate or change a plan without a configured payment gateway
+    return NextResponse.json(
+      {
+        error:
+          'La pasarela de pago seleccionada no está configurada o habilitada en este momento. No es posible activar un plan sin completar el pago.',
+        code: 'BILLING_PROVIDER_UNCONFIGURED',
+        provider,
+      },
+      { status: 503 }
+    );
   } catch (err: unknown) {
     return NextResponse.json(
-      { error: getErrorMessage(err) || 'Billing checkout failed' },
+      { error: getBillingErrorMessage(err) || 'Billing checkout failed' },
       { status: 500 }
     );
   }

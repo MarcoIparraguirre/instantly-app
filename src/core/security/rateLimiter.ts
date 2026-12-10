@@ -151,6 +151,7 @@ export async function checkDistributedRateLimit(
       // Fall back to in-memory limiter if Upstash is unreachable or errors
     }
 
+    if (process.env.NODE_ENV === 'production') return { allowed: false, remaining: 0, resetAt: Date.now() + safeWindowMs, backend: 'upstash' };
     const fallback = checkRateLimit(bucket, key, limit, safeWindowMs);
     return { ...fallback, backend: 'memory' };
   }
@@ -158,80 +159,18 @@ export async function checkDistributedRateLimit(
   // 2. Supabase `rate_limits` table (outside VITEST)
   if (!process.env.VITEST && isSupabaseConfigured()) {
     const compositeKey = `${bucket}:${key}`;
-    const now = Date.now();
-    const nowIso = new Date(now).toISOString();
-
     try {
-      const { data: existing, error: selectError } = await supabase
-        .from('rate_limits')
-        .select('key, count, reset_at')
-        .eq('key', compositeKey)
-        .maybeSingle();
-
-      if (selectError) {
-        throw selectError;
-      }
-
-      const existingResetMs = existing?.reset_at ? new Date(existing.reset_at).getTime() : 0;
-
-      if (!existing || !Number.isFinite(existingResetMs) || existingResetMs <= now) {
-        const nextResetAtMs = now + safeWindowMs;
-        const { error: upsertError } = await supabase
-          .from('rate_limits')
-          .upsert(
-            {
-              key: compositeKey,
-              bucket,
-              count: 1,
-              reset_at: new Date(nextResetAtMs).toISOString(),
-              updated_at: nowIso,
-            },
-            { onConflict: 'key' }
-          );
-
-        if (upsertError) {
-          throw upsertError;
-        }
-
-        return {
-          allowed: limit >= 1,
-          remaining: Math.max(0, limit - 1),
-          resetAt: nextResetAtMs,
-          backend: 'supabase',
-        };
-      }
-
-      const currentCount = Number(existing.count) || 0;
-      if (currentCount >= limit) {
-        return {
-          allowed: false,
-          remaining: 0,
-          resetAt: existingResetMs,
-          backend: 'supabase',
-        };
-      }
-
-      const nextCount = currentCount + 1;
-      const { error: updateError } = await supabase
-        .from('rate_limits')
-        .update({ count: nextCount, updated_at: nowIso })
-        .eq('key', compositeKey);
-
-      if (updateError) {
-        throw updateError;
-      }
-
-      return {
-        allowed: true,
-        remaining: Math.max(0, limit - nextCount),
-        resetAt: existingResetMs,
-        backend: 'supabase',
-      };
+      const { data, error } = await supabase.rpc('take_rate_limit', { p_key: compositeKey, p_bucket: bucket, p_window_ms: safeWindowMs }).single();
+      if (error || !data) throw new Error('Rate limit storage unavailable');
+      const { hits, until_at } = data as { hits: number; until_at: string };
+      return { allowed: hits <= limit, remaining: Math.max(0, limit - hits), resetAt: Date.parse(until_at), backend: 'supabase' };
     } catch {
+      if (process.env.NODE_ENV === 'production') return { allowed: false, remaining: 0, resetAt: Date.now() + safeWindowMs, backend: 'supabase' };
       // Graceful fallback to in-memory limiter on any DB error
     }
   }
 
+  if (process.env.NODE_ENV === 'production') return { allowed: false, remaining: 0, resetAt: Date.now() + safeWindowMs, backend: 'supabase' };
   // 3. In-memory fallback
   const memoryResult = checkRateLimit(bucket, key, limit, safeWindowMs);
   return { ...memoryResult, backend: 'memory' };

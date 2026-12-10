@@ -27,9 +27,9 @@ export class BlocklistRepository implements IBlocklistRepository {
     return items.filter(item => (item.workspaceId || 'ws-primary') === workspaceId);
   }
 
-  async isBlocked(email: string): Promise<boolean> {
+  async isBlocked(email: string, workspaceId = 'ws-primary'): Promise<boolean> {
     if (!email) return false;
-    const matcher = buildBlocklistMatcher(this.readAll());
+    const matcher = buildBlocklistMatcher(await this.getBlocklist(workspaceId));
     return matcher(email);
   }
 

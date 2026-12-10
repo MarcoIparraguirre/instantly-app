@@ -1,10 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { paged } from '../helpers/paged';
 import { describe, it, expect, vi } from 'vitest';
 import { SupabaseCampaignRepository } from '@/core/storage/supabase/SupabaseCampaignRepository';
 import { SupabaseLeadRepository } from '@/core/storage/supabase/SupabaseLeadRepository';
 import { SupabaseAccountRepository } from '@/core/storage/supabase/SupabaseAccountRepository';
 import { SupabaseThreadRepository } from '@/core/storage/supabase/SupabaseThreadRepository';
-import { Campaign, Lead, SenderAccount, EmailThread } from '@/types';
+import { Lead } from '@/types';
 
 describe('Supabase Repositories (SOLID Storage Layer)', () => {
   it('SupabaseCampaignRepository maps DB rows to domain models and back correctly', async () => {
@@ -25,7 +26,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
     const mockClient = {
       from: vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
-          order: vi.fn().mockResolvedValue({ data: [mockDbRow], error: null }),
+          order: vi.fn().mockReturnValue(paged({ data: [mockDbRow], error: null })),
           eq: vi.fn().mockReturnValue({
             maybeSingle: vi.fn().mockResolvedValue({ data: mockDbRow, error: null })
           })
@@ -70,7 +71,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
       from: vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
           order: vi.fn().mockReturnValue({
-            eq: vi.fn().mockResolvedValue({ data: [mockLeadRow], error: null })
+            eq: vi.fn().mockReturnValue(paged({ data: [mockLeadRow], error: null }))
           })
         }),
         upsert: vi.fn().mockResolvedValue({ error: null }),
@@ -129,7 +130,7 @@ describe('Supabase Repositories (SOLID Storage Layer)', () => {
     const mockClient = {
       from: vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
-          order: vi.fn().mockResolvedValue({ data: [mockAccountRow], error: null })
+          order: vi.fn().mockReturnValue(paged({ data: [mockAccountRow], error: null }))
         }),
         upsert: vi.fn().mockResolvedValue({ error: null }),
         delete: vi.fn().mockReturnValue({

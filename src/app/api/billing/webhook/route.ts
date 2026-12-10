@@ -1,12 +1,31 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { supabase } from '@/core/supabase/client';
 import {
+  BillingCycle,
   normalizePlan,
   SAAS_PLANS,
   SubscriptionStatus,
   Workspace,
 } from '@/types';
+import {
+  applyVerifiedMercadoPagoPayment,
+  applyBillingEvent,
+  computePeriodEndIso,
+  getBillingErrorMessage,
+  isEventAlreadyProcessed,
+  resolveWorkspaceContext,
+  verifyAndFetchMercadoPagoResource,
+} from '@/core/billing/billingActivation';
+import {
+  getResolvedLemonSqueezyConfig,
+  getResolvedMercadoPagoConfig,
+  getResolvedStripeConfig,
+} from '@/core/billing/paymentGatewayConfig';
+import { recordAuditLog } from '@/core/security/auditLog';
+
+interface StripeLineItemLike {
+  metadata?: Record<string, string | undefined>;
+}
 
 interface WebhookEventPayload {
   id?: string | number;
@@ -36,36 +55,19 @@ interface WebhookEventPayload {
     object?: {
       id?: string;
       status?: string;
+      customer?: string;
       subscription?: string;
       client_reference_id?: string;
       external_reference?: string;
       metadata?: Record<string, string | undefined>;
+      subscription_details?: {
+        metadata?: Record<string, string | undefined>;
+      };
+      lines?: {
+        data?: StripeLineItemLike[];
+      };
     };
   };
-}
-
-interface WorkspaceRow {
-  id: string;
-  name?: string;
-  client_name?: string;
-  agency_id?: string | null;
-  credits?: number;
-  owner_id?: string | null;
-  owner_email?: string | null;
-  plan?: string | null;
-  subscription_status?: string | null;
-  trial_ends_at?: string | null;
-  max_accounts?: number | null;
-  max_leads?: number | null;
-  billing_provider?: string | null;
-}
-
-interface WorkspaceTableLike {
-  select?: (cols: string) => Promise<{ data?: WorkspaceRow[] | null; error?: { message?: string } | null }>;
-  update?: (row: Record<string, unknown>) => {
-    eq: (col: string, val: string) => Promise<{ error?: { message?: string } | null }>;
-  };
-  upsert?: (row: Record<string, unknown>, opts?: { onConflict?: string }) => Promise<{ error?: { message?: string } | null }>;
 }
 
 const LEMON_SQUEEZY_EVENTS = new Set([
@@ -75,52 +77,6 @@ const LEMON_SQUEEZY_EVENTS = new Set([
   'subscription_cancelled',
   'subscription_payment_success',
 ]);
-
-function getErrorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === 'object' && err !== null && 'message' in err) {
-    return String((err as { message: unknown }).message);
-  }
-  return String(err);
-}
-
-function shouldUseSupabase(): boolean {
-  const hasEnv = Boolean(
-    (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL) &&
-    (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
-  );
-  if (hasEnv) return true;
-
-  const clientUrl = (supabase as unknown as { supabaseUrl?: string })?.supabaseUrl;
-  const hasFrom = typeof (supabase as unknown as { from?: unknown })?.from === 'function';
-  return hasFrom && clientUrl !== 'https://placeholder.supabase.co';
-}
-
-function getFallbackStore(): Workspace[] {
-  const g = globalThis as unknown as { __misenderWorkspacesStore?: Workspace[] };
-  if (!g.__misenderWorkspacesStore || g.__misenderWorkspacesStore.length === 0) {
-    g.__misenderWorkspacesStore = [
-      {
-        id: 'ws-primary',
-        name: 'Espacio Principal',
-        clientName: 'Vectra Systems',
-        credits: SAAS_PLANS.growth.credits,
-        plan: 'growth',
-        subscriptionStatus: 'trialing',
-        trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-        maxAccounts: SAAS_PLANS.growth.maxAccounts,
-        maxLeads: SAAS_PLANS.growth.maxLeads,
-        billingProvider: 'sandbox',
-      },
-    ];
-  }
-  return g.__misenderWorkspacesStore;
-}
-
-function setFallbackStore(next: Workspace[]): void {
-  const g = globalThis as unknown as { __misenderWorkspacesStore?: Workspace[] };
-  g.__misenderWorkspacesStore = next;
-}
 
 function safeTimingEqualHex(a: string, b: string): boolean {
   if (!a || !b || a.length !== b.length) return false;
@@ -168,6 +124,47 @@ function verifyLemonSqueezyHmac(rawBody: string, req: NextRequest, secret: strin
   return safeTimingEqualHex(sig, expected);
 }
 
+function verifyMercadoPagoHmac(
+  req: NextRequest,
+  event: WebhookEventPayload,
+  secret: string
+): boolean {
+  const xSig = req.headers.get('x-signature')?.trim();
+  if (!xSig) return false;
+
+  let ts = '';
+  let v1 = '';
+  for (const part of xSig.split(',')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim().toLowerCase();
+    const val = part.slice(idx + 1).trim();
+    if (key === 'ts') ts = val;
+    if (key === 'v1') v1 = val;
+  }
+
+  if (!ts || !v1) return false;
+
+  const searchParams = req.nextUrl?.searchParams;
+  const queryId = searchParams?.get('data.id') || searchParams?.get('id') || '';
+  const bodyId = event?.data?.id !== undefined ? String(event.data.id) : '';
+  const rawDataId = (queryId || bodyId).trim();
+  const xRequestId = req.headers.get('x-request-id')?.trim() || '';
+
+  const segments: string[] = [];
+  if (rawDataId) {
+    segments.push(`id:${rawDataId.toLowerCase()};`);
+  }
+  if (xRequestId) {
+    segments.push(`request-id:${xRequestId};`);
+  }
+  segments.push(`ts:${ts};`);
+
+  const manifest = segments.join('');
+  const expected = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+  return safeTimingEqualHex(v1.toLowerCase(), expected);
+}
+
 function mapStripeSubStatus(rawStatus?: string): SubscriptionStatus {
   switch (rawStatus) {
     case 'active':
@@ -200,184 +197,8 @@ function mapLemonSqueezyStatus(rawStatus?: string, eventName?: string): Subscrip
   return 'active';
 }
 
-function parseExternalReference(externalRef?: string): {
-  workspaceId?: string;
-  planId?: string;
-  billingCycle?: string;
-} {
-  if (!externalRef || typeof externalRef !== 'string') return {};
-  const [wsId, planId, billingCycle] = externalRef.split(':');
-  return {
-    workspaceId: wsId?.trim() || undefined,
-    planId: planId?.trim() || undefined,
-    billingCycle: billingCycle?.trim() || undefined,
-  };
-}
-
-async function resolveWorkspaceContext(workspaceId: string): Promise<{
-  store: Workspace[];
-  existing: Workspace;
-  foundInSupabase: boolean;
-  allDbRows: WorkspaceRow[];
-}> {
-  const store = getFallbackStore();
-  let existing: Workspace | undefined = store.find((w) => w.id === workspaceId);
-  let foundInSupabase = false;
-  let allDbRows: WorkspaceRow[] = [];
-
-  if (shouldUseSupabase()) {
-    try {
-      const table = supabase.from('workspaces') as unknown as WorkspaceTableLike;
-      if (typeof table.select === 'function') {
-        const selectRes = await table.select('*');
-        if (Array.isArray(selectRes?.data)) {
-          allDbRows = selectRes.data;
-          const found = selectRes.data.find((r) => r.id === workspaceId);
-          if (found) {
-            foundInSupabase = true;
-            existing = {
-              id: found.id,
-              name: found.name || 'Espacio Principal',
-              clientName: found.client_name || 'Internal',
-              agencyId: found.agency_id ?? undefined,
-              credits: Number(found.credits ?? SAAS_PLANS.growth.credits),
-              ownerId: found.owner_id ?? undefined,
-              ownerEmail: found.owner_email ?? undefined,
-              plan: normalizePlan(found.plan),
-              subscriptionStatus: (found.subscription_status || 'trialing') as SubscriptionStatus,
-              trialEndsAt: found.trial_ends_at ?? undefined,
-              maxAccounts: found.max_accounts ?? SAAS_PLANS.growth.maxAccounts,
-              maxLeads: found.max_leads ?? SAAS_PLANS.growth.maxLeads,
-              billingProvider: found.billing_provider ?? undefined,
-            };
-          }
-        }
-      }
-    } catch {
-      // Ignore read error and fall back gracefully
-    }
-  }
-
-  const base: Workspace = existing || {
-    id: workspaceId,
-    name: workspaceId === 'ws-primary' ? 'Espacio Principal' : 'Workspace',
-    clientName: workspaceId === 'ws-primary' ? 'Vectra Systems' : 'Internal',
-    credits: SAAS_PLANS.growth.credits,
-    plan: 'growth',
-    subscriptionStatus: 'trialing',
-    maxAccounts: SAAS_PLANS.growth.maxAccounts,
-    maxLeads: SAAS_PLANS.growth.maxLeads,
-    billingProvider: 'sandbox',
-  };
-
-  return { store, existing: base, foundInSupabase, allDbRows };
-}
-
-async function applyWorkspaceUpdate(
-  workspaceId: string,
-  patch: Partial<Workspace>,
-  nowIso: string
-): Promise<Workspace> {
-  const { store, existing, foundInSupabase, allDbRows } = await resolveWorkspaceContext(workspaceId);
-
-  const updatedWorkspace: Workspace = {
-    ...existing,
-    id: workspaceId,
-    ...patch,
-  };
-
-  const agencyId = updatedWorkspace.agencyId;
-  const shouldSyncSiblings = Boolean(
-    agencyId && (patch.plan !== undefined || patch.subscriptionStatus !== undefined)
-  );
-  const siblingPatch: Partial<Workspace> = {
-    ...(patch.plan !== undefined ? { plan: patch.plan } : {}),
-    ...(patch.subscriptionStatus !== undefined ? { subscriptionStatus: patch.subscriptionStatus } : {}),
-    ...(patch.maxAccounts !== undefined ? { maxAccounts: patch.maxAccounts } : {}),
-    ...(patch.maxLeads !== undefined ? { maxLeads: patch.maxLeads } : {}),
-    ...(patch.credits !== undefined && updatedWorkspace.subscriptionStatus === 'active'
-      ? { credits: patch.credits }
-      : {}),
-    ...(patch.billingProvider ? { billingProvider: patch.billingProvider } : {}),
-    updatedAt: nowIso,
-  };
-
-  let nextStore = store.some((w) => w.id === workspaceId)
-    ? store.map((w) => (w.id === workspaceId ? updatedWorkspace : w))
-    : [...store, updatedWorkspace];
-
-  if (shouldSyncSiblings) {
-    nextStore = nextStore.map((w) =>
-      w.id !== workspaceId && w.agencyId === agencyId ? { ...w, ...siblingPatch } : w
-    );
-  }
-  setFallbackStore(nextStore);
-
-  if (shouldUseSupabase()) {
-    try {
-      const table = supabase.from('workspaces') as unknown as WorkspaceTableLike;
-      const dbPatch: Record<string, unknown> = {
-        subscription_status: updatedWorkspace.subscriptionStatus,
-        updated_at: nowIso,
-      };
-      if (patch.plan) dbPatch.plan = patch.plan;
-      if (patch.maxAccounts !== undefined) dbPatch.max_accounts = patch.maxAccounts;
-      if (patch.maxLeads !== undefined) dbPatch.max_leads = patch.maxLeads;
-      if (patch.credits !== undefined) dbPatch.credits = patch.credits;
-      if (patch.billingProvider) dbPatch.billing_provider = patch.billingProvider;
-      if (patch.billingSubscriptionId) dbPatch.billing_subscription_id = patch.billingSubscriptionId;
-
-      if (foundInSupabase && typeof table.update === 'function') {
-        await table.update(dbPatch).eq('id', workspaceId);
-      } else if (typeof table.upsert === 'function') {
-        await table.upsert(
-          {
-            id: updatedWorkspace.id,
-            name: updatedWorkspace.name,
-            client_name: updatedWorkspace.clientName,
-            ...dbPatch,
-          },
-          { onConflict: 'id' }
-        );
-      } else if (typeof table.update === 'function') {
-        await table.update(dbPatch).eq('id', workspaceId);
-      }
-
-      if (shouldSyncSiblings && typeof table.update === 'function') {
-        const siblingDbPatch: Record<string, unknown> = {
-          updated_at: nowIso,
-        };
-        if (siblingPatch.plan) siblingDbPatch.plan = siblingPatch.plan;
-        if (siblingPatch.subscriptionStatus) {
-          siblingDbPatch.subscription_status = siblingPatch.subscriptionStatus;
-        }
-        if (siblingPatch.maxAccounts !== undefined) {
-          siblingDbPatch.max_accounts = siblingPatch.maxAccounts;
-        }
-        if (siblingPatch.maxLeads !== undefined) {
-          siblingDbPatch.max_leads = siblingPatch.maxLeads;
-        }
-        if (siblingPatch.credits !== undefined) {
-          siblingDbPatch.credits = siblingPatch.credits;
-        }
-        if (siblingPatch.billingProvider) {
-          siblingDbPatch.billing_provider = siblingPatch.billingProvider;
-        }
-
-        const siblingIds = allDbRows
-          .filter((r) => r.id !== workspaceId && r.agency_id === agencyId)
-          .map((r) => r.id);
-
-        for (const sibId of siblingIds) {
-          await table.update(siblingDbPatch).eq('id', sibId);
-        }
-      }
-    } catch (err: unknown) {
-      console.warn('POST /api/billing/webhook Supabase update warning:', getErrorMessage(err));
-    }
-  }
-
-  return updatedWorkspace;
+function normalizeCycle(raw?: string): BillingCycle {
+  return raw === 'annual' ? 'annual' : 'monthly';
 }
 
 export async function POST(req: NextRequest) {
@@ -414,23 +235,27 @@ export async function POST(req: NextRequest) {
         queryProvider === 'mercadopago' ||
         event?.provider === 'mercadopago');
 
-    // Verify provider-specific HMAC signatures
-    if (isLemonSqueezy) {
-      const lsSecret = process.env.LEMONSQUEEZY_WEBHOOK_SECRET;
-      if (lsSecret && !verifyLemonSqueezyHmac(rawBody, req, lsSecret)) {
-        return NextResponse.json({ error: 'Invalid Lemon Squeezy webhook signature' }, { status: 401 });
-      }
-    } else if (!isMercadoPago) {
-      const secret = process.env.STRIPE_WEBHOOK_SECRET || process.env.BILLING_WEBHOOK_SECRET;
-      if (secret && !verifyWebhookHmac(rawBody, req, secret)) {
-        return NextResponse.json({ error: 'Invalid webhook signature' }, { status: 401 });
-      }
-    }
+    const nowDate = new Date();
+    const nowIso = nowDate.toISOString();
 
-    const nowIso = new Date().toISOString();
-
-    // 1. Lemon Squeezy webhook handling
+    // 1. Lemon Squeezy webhook handling (Fail-closed signature check)
     if (isLemonSqueezy) {
+      const lsConfig = await getResolvedLemonSqueezyConfig();
+      const lsSecret = lsConfig.webhookSecret.trim();
+      if (!lsSecret) {
+        return NextResponse.json(
+          { error: 'Lemon Squeezy webhook secret is not configured' },
+          { status: 503 }
+        );
+      }
+
+      if (!verifyLemonSqueezyHmac(rawBody, req, lsSecret)) {
+        return NextResponse.json(
+          { error: 'Invalid Lemon Squeezy webhook signature' },
+          { status: 401 }
+        );
+      }
+
       if (!LEMON_SQUEEZY_EVENTS.has(lsEventName)) {
         return NextResponse.json({
           received: true,
@@ -441,15 +266,24 @@ export async function POST(req: NextRequest) {
       }
 
       const customData = event?.meta?.custom_data || {};
-      const workspaceId =
+      const workspaceId = (
         customData.workspace_id ||
         customData.workspaceId ||
         event?.workspaceId ||
-        'ws-primary';
-      const requestedPlan =
-        customData.plan_id ||
-        customData.planId ||
-        event?.planId;
+        ''
+      ).trim();
+
+      if (!workspaceId) {
+        return NextResponse.json({
+          received: true,
+          handled: false,
+          eventType: lsEventName,
+          message: 'Missing workspace_id in Lemon Squeezy webhook metadata',
+        });
+      }
+
+      const requestedPlan = customData.plan_id || customData.planId || event?.planId;
+      const billingCycle = normalizeCycle(customData.billing_cycle || customData.billingCycle);
       const subscriptionId =
         event?.data?.id !== undefined ? String(event.data.id) : event?.subscriptionId;
       const nextStatus = mapLemonSqueezyStatus(
@@ -457,7 +291,22 @@ export async function POST(req: NextRequest) {
         lsEventName
       );
 
+      const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex');
+      const eventKey = `lemonsqueezy:${lsEventName}:${bodyHash}`;
+      if (await isEventAlreadyProcessed(eventKey)) {
+        const { existing } = await resolveWorkspaceContext(workspaceId);
+        return NextResponse.json({
+          received: true,
+          handled: true,
+          duplicate: true,
+          eventType: lsEventName,
+          workspaceId,
+          workspace: existing,
+        });
+      }
+
       let patch: Partial<Workspace>;
+      let resolvedPlan: string | undefined;
       if (nextStatus === 'canceled') {
         patch = {
           subscriptionStatus: 'canceled',
@@ -468,6 +317,7 @@ export async function POST(req: NextRequest) {
       } else {
         const { existing } = await resolveWorkspaceContext(workspaceId);
         const plan = normalizePlan(requestedPlan || existing.plan);
+        resolvedPlan = plan;
         const planConfig = SAAS_PLANS[plan];
         patch = {
           plan,
@@ -477,11 +327,29 @@ export async function POST(req: NextRequest) {
           credits: planConfig.credits,
           billingProvider: 'lemonsqueezy',
           billingSubscriptionId: subscriptionId,
+          billingCycle,
+          currentPeriodEnd:
+            nextStatus === 'active' ? computePeriodEndIso(billingCycle, nowDate) : undefined,
           updatedAt: nowIso,
         };
       }
 
-      const updatedWorkspace = await applyWorkspaceUpdate(workspaceId, patch, nowIso);
+      const updatedWorkspace = await applyBillingEvent({
+        id: eventKey,
+        provider: 'lemonsqueezy',
+        eventType: lsEventName,
+        workspaceId,
+        plan: resolvedPlan,
+        status: nextStatus,
+      }, patch, nowIso);
+      await recordAuditLog({
+        workspaceId,
+        action: `billing.lemonsqueezy.${lsEventName}`,
+        resourceType: 'workspace',
+        resourceId: workspaceId,
+        metadata: { subscriptionId, plan: resolvedPlan, status: nextStatus },
+      }).catch(() => {});
+
       return NextResponse.json({
         received: true,
         handled: true,
@@ -491,159 +359,148 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 2. MercadoPago webhook handling (Checkout Pro payment & Preapproval recurring)
+    // 2. MercadoPago webhook handling (Strict server-to-server verification)
     if (isMercadoPago) {
-      const mpEventType = event?.type || event?.topic || queryType || queryTopic || 'payment';
-      let externalReference =
-        event?.external_reference ||
-        event?.data?.external_reference ||
-        event?.data?.object?.external_reference;
-      let mpStatus =
-        event?.status ||
-        event?.data?.status ||
-        event?.data?.object?.status;
+      const mpConfig = await getResolvedMercadoPagoConfig();
+      const mpWebhookSecret = mpConfig.webhookSecret.trim();
+      if (mpWebhookSecret) {
+        if (!verifyMercadoPagoHmac(req, event, mpWebhookSecret)) {
+          return NextResponse.json(
+            { error: 'Invalid MercadoPago webhook signature' },
+            { status: 401 }
+          );
+        }
+      } else if (process.env.VERCEL_ENV === 'production') {
+        return NextResponse.json(
+          { error: 'MercadoPago webhook secret is not configured' },
+          { status: 503 }
+        );
+      }
 
+      const mpEventType = event?.type || event?.topic || queryType || queryTopic || 'payment';
       const dataId =
         event?.data?.id !== undefined
           ? String(event.data.id)
           : queryDataId || (event?.data?.object?.id ? String(event.data.object.id) : undefined);
 
-      let mpResourceId = dataId || event?.subscriptionId;
-
-      // Enrich from MercadoPago API when token is configured and notification carries only ID
-      if (
-        process.env.MERCADOPAGO_ACCESS_TOKEN &&
-        dataId &&
-        (!externalReference || !mpStatus)
-      ) {
-        try {
-          const isPreapproval =
-            mpEventType === 'subscription_preapproval' ||
-            queryTopic === 'subscription_preapproval';
-          const endpoint = isPreapproval
-            ? `https://api.mercadopago.com/preapproval/${encodeURIComponent(dataId)}`
-            : `https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`;
-
-          const signal =
-            typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-              ? AbortSignal.timeout(3000)
-              : undefined;
-
-          const mpRes = await fetch(endpoint, {
-            method: 'GET',
-            headers: {
-              Authorization: `Bearer ${process.env.MERCADOPAGO_ACCESS_TOKEN}`,
-              Accept: 'application/json',
-            },
-            signal,
-          });
-
-          if (mpRes && mpRes.ok) {
-            const mpData = (await mpRes.json()) as {
-              id?: string | number;
-              external_reference?: string;
-              status?: string;
-            };
-            externalReference = externalReference || mpData.external_reference;
-            mpStatus = mpStatus || mpData.status;
-            if (mpData.id !== undefined) {
-              mpResourceId = String(mpData.id);
-            }
-          }
-        } catch {
-          // Ignore network failures cleanly and continue with available payload fields
-        }
-      }
-
-      const parsedRef = parseExternalReference(externalReference);
-      const workspaceId =
-        parsedRef.workspaceId ||
-        event?.workspaceId ||
-        event?.metadata?.workspaceId ||
-        'ws-primary';
-      const requestedPlan =
-        parsedRef.planId ||
-        event?.planId ||
-        event?.metadata?.planId;
-
-      const normalizedStatus = (mpStatus || '').toLowerCase();
-      const isApproved =
-        normalizedStatus === 'approved' || normalizedStatus === 'authorized';
-      const isCancelled =
-        normalizedStatus === 'cancelled' || normalizedStatus === 'canceled';
-      const isPastDue =
-        normalizedStatus === 'rejected' ||
-        normalizedStatus === 'charged_back' ||
-        normalizedStatus === 'paused';
-
-      if (!isApproved && !isCancelled && !isPastDue) {
+      if (!dataId) {
         return NextResponse.json({
           received: true,
           handled: false,
           eventType: mpEventType,
-          action: event?.action,
-          status: normalizedStatus || 'pending',
-          message: 'MercadoPago notification ignored (payment not approved/authorized)',
+          message: 'Missing MercadoPago resource ID',
         });
       }
 
-      let patch: Partial<Workspace>;
-      if (isApproved) {
-        const { existing } = await resolveWorkspaceContext(workspaceId);
-        const plan = normalizePlan(requestedPlan || existing.plan);
-        const planConfig = SAAS_PLANS[plan];
-        patch = {
-          plan,
-          subscriptionStatus: 'active',
-          maxAccounts: planConfig.maxAccounts,
-          maxLeads: planConfig.maxLeads,
-          credits: planConfig.credits,
-          billingProvider: 'mercadopago',
-          billingSubscriptionId: mpResourceId,
-          updatedAt: nowIso,
-        };
-      } else if (isCancelled) {
-        patch = {
-          subscriptionStatus: 'canceled',
-          billingProvider: 'mercadopago',
-          billingSubscriptionId: mpResourceId,
-          updatedAt: nowIso,
-        };
-      } else {
-        patch = {
-          subscriptionStatus: 'past_due',
-          billingProvider: 'mercadopago',
-          billingSubscriptionId: mpResourceId,
-          updatedAt: nowIso,
-        };
+      const isPreapproval =
+        mpEventType === 'subscription_preapproval' || queryTopic === 'subscription_preapproval';
+      const kind = isPreapproval ? 'subscription_preapproval' : 'payment';
+
+      // NEVER trust status or external_reference from the incoming webhook body;
+      // unconditionally fetch authoritative payment state from MercadoPago API.
+      const verified = await verifyAndFetchMercadoPagoResource(dataId, kind);
+      if (!verified.ok || !verified.data) {
+        return NextResponse.json(
+          { error: verified.error || 'MercadoPago verification failed' },
+          { status: verified.statusCode }
+        );
       }
 
-      const updatedWorkspace = await applyWorkspaceUpdate(workspaceId, patch, nowIso);
+      const applyResult = await applyVerifiedMercadoPagoPayment(
+        verified.data,
+        kind,
+        'webhook'
+      );
+
+      return NextResponse.json(
+        {
+          received: applyResult.received,
+          handled: applyResult.handled,
+          ...(applyResult.duplicate ? { duplicate: true } : {}),
+          ...(applyResult.status ? { status: applyResult.status } : {}),
+          eventType: mpEventType,
+          ...(applyResult.workspaceId ? { workspaceId: applyResult.workspaceId } : {}),
+          ...(applyResult.workspace ? { workspace: applyResult.workspace } : {}),
+          ...(applyResult.error ? { message: applyResult.error } : {}),
+        },
+        { status: applyResult.statusCode || 200 }
+      );
+    }
+
+    // 3. Stripe webhook handling (Fail-closed signature check)
+    const stripeConfig = await getResolvedStripeConfig();
+    const stripeSecret = stripeConfig.webhookSecret.trim();
+    if (!stripeSecret) {
+      return NextResponse.json(
+        { error: 'Stripe webhook secret is not configured' },
+        { status: 503 }
+      );
+    }
+
+    if (!verifyWebhookHmac(rawBody, req, stripeSecret)) {
+      return NextResponse.json({ error: 'Invalid webhook signature' }, { status: 401 });
+    }
+
+    const eventType: string = event?.type || '';
+    const dataObj = event?.data?.object;
+    const lineItemMeta = dataObj?.lines?.data?.[0]?.metadata;
+    const metadata = {
+      ...(lineItemMeta || {}),
+      ...(dataObj?.subscription_details?.metadata || {}),
+      ...(dataObj?.metadata || {}),
+      ...(event?.metadata || {}),
+    };
+    const workspaceId: string = (
+      metadata.workspaceId ||
+      dataObj?.client_reference_id ||
+      event?.workspaceId ||
+      ''
+    ).trim();
+
+    if (!workspaceId) {
       return NextResponse.json({
         received: true,
-        handled: true,
-        eventType: mpEventType,
-        workspaceId,
-        workspace: updatedWorkspace,
+        handled: false,
+        eventType,
+        message: 'Missing workspaceId in Stripe webhook metadata',
       });
     }
 
-    // 3. Stripe webhook handling
-    const eventType: string = event?.type || '';
-    const dataObj = event?.data?.object;
-    const metadata = dataObj?.metadata || event?.metadata || {};
-    const workspaceId: string =
-      metadata.workspaceId || dataObj?.client_reference_id || event?.workspaceId || 'ws-primary';
     const subscriptionId: string | undefined =
       typeof dataObj?.subscription === 'string'
         ? dataObj.subscription
         : dataObj?.id || event?.subscriptionId;
+    const billingCycle = normalizeCycle(metadata.billingCycle);
+
+    const stripeEventId =
+      event?.id !== undefined
+        ? String(event.id)
+        : `${eventType}:${subscriptionId || dataObj?.id || crypto.createHash('sha256').update(rawBody).digest('hex')}`;
+    const eventKey = `stripe:${stripeEventId}`;
+
+    if (await isEventAlreadyProcessed(eventKey)) {
+      const { existing } = await resolveWorkspaceContext(workspaceId);
+      return NextResponse.json({
+        received: true,
+        handled: true,
+        duplicate: true,
+        eventType,
+        workspaceId,
+        workspace: existing,
+      });
+    }
 
     const { existing } = await resolveWorkspaceContext(workspaceId);
     let patch: Partial<Workspace> | null = null;
+    let resolvedPlan: string | undefined;
 
-    if (eventType === 'checkout.session.completed' || eventType === 'invoice.paid' || eventType === 'invoice.payment_succeeded') {
+    if (
+      eventType === 'checkout.session.completed' ||
+      eventType === 'invoice.paid' ||
+      eventType === 'invoice.payment_succeeded'
+    ) {
       const plan = normalizePlan(metadata.planId || event?.planId || existing.plan);
+      resolvedPlan = plan;
       const planConfig = SAAS_PLANS[plan];
       patch = {
         plan,
@@ -653,6 +510,9 @@ export async function POST(req: NextRequest) {
         credits: planConfig.credits,
         billingProvider: metadata.provider || event?.provider || 'stripe',
         billingSubscriptionId: subscriptionId,
+        billingCustomerId: dataObj?.customer,
+        billingCycle,
+        currentPeriodEnd: computePeriodEndIso(billingCycle, nowDate),
         updatedAt: nowIso,
       };
     } else if (eventType === 'customer.subscription.updated') {
@@ -660,6 +520,7 @@ export async function POST(req: NextRequest) {
       const requestedPlan = metadata.planId || event?.planId;
       if (requestedPlan) {
         const plan = normalizePlan(requestedPlan);
+        resolvedPlan = plan;
         const planConfig = SAAS_PLANS[plan];
         patch = {
           plan,
@@ -668,12 +529,17 @@ export async function POST(req: NextRequest) {
           maxLeads: planConfig.maxLeads,
           credits: planConfig.credits,
           billingSubscriptionId: subscriptionId,
+          billingCustomerId: dataObj?.customer,
+          billingCycle,
+          currentPeriodEnd:
+            nextStatus === 'active' ? computePeriodEndIso(billingCycle, nowDate) : undefined,
           updatedAt: nowIso,
         };
       } else {
         patch = {
           subscriptionStatus: nextStatus,
           billingSubscriptionId: subscriptionId,
+          billingCustomerId: dataObj?.customer,
           updatedAt: nowIso,
         };
       }
@@ -692,7 +558,22 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const updatedWorkspace = await applyWorkspaceUpdate(workspaceId, patch, nowIso);
+    const updatedWorkspace = await applyBillingEvent({
+      id: eventKey,
+      provider: 'stripe',
+      eventType,
+      workspaceId,
+      plan: resolvedPlan,
+      status: patch.subscriptionStatus,
+    }, patch, nowIso);
+    await recordAuditLog({
+      workspaceId,
+      action: `billing.stripe.${eventType}`,
+      resourceType: 'workspace',
+      resourceId: workspaceId,
+      metadata: { subscriptionId, plan: resolvedPlan, status: updatedWorkspace.subscriptionStatus },
+    }).catch(() => {});
+
     return NextResponse.json({
       received: true,
       handled: true,
@@ -702,7 +583,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: unknown) {
     return NextResponse.json(
-      { error: getErrorMessage(err) || 'Webhook processing error' },
+      { error: getBillingErrorMessage(err) || 'Webhook processing error' },
       { status: 500 }
     );
   }

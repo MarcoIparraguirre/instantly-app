@@ -11,11 +11,12 @@ import {
   Copy,
   Eye,
 } from 'lucide-react';
-import { Campaign, Lead, SenderAccount, ROLE_PERMISSIONS, normalizeRole } from '@/types';
+import { Campaign, SenderAccount, ROLE_PERMISSIONS, normalizeRole } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
-import { buildMarketReviewConfirmOptions } from './MarketReviewNotice';
+import {countLeads, type LeadCount} from '@/core/services/leadOverview';
+import { loadReviewConfirmation } from './MarketReviewNotice';
 import { applyMarketReviewAckToOptions } from '@/core/services/MarketReviewGuard';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { MetricStrip } from '@/components/ui/MetricStrip';
@@ -24,7 +25,7 @@ import { Button } from '@/components/ui/Button';
 
 interface CampaignsListViewProps {
   campaigns: Campaign[];
-  leads: Lead[];
+  leadCounts: LeadCount[];
   accounts?: SenderAccount[];
   onSelectCampaign: (campaign: Campaign) => void;
   onCreateCampaign: () => void;
@@ -33,7 +34,7 @@ interface CampaignsListViewProps {
 
 export default function CampaignsListView({
   campaigns,
-  leads,
+  leadCounts,
   accounts = [],
   onSelectCampaign,
   onCreateCampaign,
@@ -70,9 +71,10 @@ export default function CampaignsListView({
     let acknowledged = false;
 
     if (nextStatus === 'active') {
-      const { eligibleLeads, countryCodes, confirmOptions } =
-        buildMarketReviewConfirmOptions(c, leads, isEs, 'activate');
-      if (eligibleLeads.length > 0) {
+      const review=await loadReviewConfirmation(c,c.workspaceId || currentWorkspace.id,isEs,'activate').catch(()=>null);
+      if (!review) { showToast({title:isEs?'Revisión de mercado no disponible':'Market review unavailable',variant:'error'}); return; }
+      const {count,countryCodes,confirmOptions}=review;
+      if (count > 0) {
         const confirmed = await confirm(confirmOptions);
         if (!confirmed) return;
         acknowledged = true;
@@ -377,7 +379,7 @@ export default function CampaignsListView({
                 </thead>
                 <tbody className="divide-y divide-[#D6E2DC] text-[#14213D]">
                   {filteredCampaigns.map((camp) => {
-                    const campLeads = leads.filter((l) => l.campaignId === camp.id);
+                    const leadTotal = countLeads(leadCounts,camp.id);
                     const stepsCount = camp.steps?.length || 0;
                     const sent = camp.stats?.sent || 0;
                     const opened = camp.stats?.opened || 0;
@@ -421,7 +423,7 @@ export default function CampaignsListView({
                             {camp.name}
                           </div>
                           <div className="text-[11px] text-[#475D54] font-mono tabular-nums mt-0.5">
-                            {stepsCount} {isEs ? 'pasos' : 'steps'} · {campLeads.length}{' '}
+                            {stepsCount} {isEs ? 'pasos' : 'steps'} · {leadTotal}{' '}
                             {isEs ? 'contactos' : 'contacts'}
                           </div>
                         </td>

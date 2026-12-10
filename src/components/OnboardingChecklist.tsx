@@ -13,13 +13,13 @@ import {
   FileEdit,
   Rocket,
 } from 'lucide-react';
-import { AppTab, Campaign, Lead, SenderAccount } from '@/types';
+import { AppTab, Campaign, SenderAccount } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 
 interface OnboardingChecklistProps {
   accounts: SenderAccount[];
   campaigns: Campaign[];
-  leads: Lead[];
+  hasLeads: boolean;
   onNavigate: (tab: AppTab) => void;
   onOpenTour?: () => void;
 }
@@ -29,7 +29,7 @@ const STORAGE_KEY = 'misender_onboarding_collapsed';
 export default function OnboardingChecklist({
   accounts,
   campaigns,
-  leads,
+  hasLeads,
   onNavigate,
   onOpenTour,
 }: OnboardingChecklistProps) {
@@ -70,7 +70,7 @@ export default function OnboardingChecklist({
     },
     {
       id: 'import-leads',
-      completed: leads.length > 0,
+      completed: hasLeads,
       targetTab: 'finder' as AppTab,
       icon: Users,
       titleEs: 'Importar lista de prospectos',

@@ -6,6 +6,10 @@ import { Lead, LeadProcessingContext } from '@/types';
 import { checkLeadQuota } from '@/core/services/WorkspaceQuotaService';
 import { buildBlocklistMatcher, normalizeEmail } from '@/core/security/suppression';
 import { normalizeCountryInput, parseProcessingContext } from '@/core/services/LeadContextValidator';
+import {
+  authorizeWorkspaceRequest,
+  isResourceWorkspaceAuthorized,
+} from '@/core/security/workspaceAuth';
 
 const EMAIL_VALIDATION_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -48,15 +52,33 @@ export async function POST(req: NextRequest) {
     }
 
     const targetCampaignId = campaignId || 'campaign-1';
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: workspaceId,
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     let resolvedWorkspaceId =
       typeof workspaceId === 'string' && workspaceId.trim() ? workspaceId.trim() : undefined;
     if (!resolvedWorkspaceId && typeof container.campaignRepo?.getCampaignById === 'function') {
       const targetCampaign = await container.campaignRepo.getCampaignById(targetCampaignId);
       if (targetCampaign?.workspaceId) {
+        if (!isResourceWorkspaceAuthorized(auth.caller, targetCampaign.workspaceId)) {
+          return NextResponse.json(
+            { error: 'Forbidden: Campaign belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+            { status: 403 }
+          );
+        }
         resolvedWorkspaceId = targetCampaign.workspaceId;
       }
     }
-    const targetWorkspaceId = resolvedWorkspaceId || 'ws-primary';
+    const targetWorkspaceId = resolvedWorkspaceId || auth.workspaceId || 'ws-primary';
+    if (!isResourceWorkspaceAuthorized(auth.caller, targetWorkspaceId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Workspace access denied', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+        { status: 403 }
+      );
+    }
     const sheetsService = new GoogleSheetsService();
     const detectedCols = sheetsService.getDetectedColumns(rows);
     const activeEmailCol = emailColumn || sheetsService.detectEmailColumn(detectedCols, rows);

@@ -1,5 +1,7 @@
 import dns from 'dns/promises';
 import { URL } from 'url';
+import { isIPv4 } from 'node:net';
+import https from 'node:https';
 
 /**
  * Checks if an IPv4 address belongs to a private, loopback, or cloud-metadata network.
@@ -21,7 +23,7 @@ export function isPrivateIp(ip: string): boolean {
     return true;
   }
 
-  const [p0, p1] = parts;
+  const [p0, p1, p2] = parts;
 
   // 127.0.0.0/8 - Loopback
   if (p0 === 127) return true;
@@ -41,7 +43,10 @@ export function isPrivateIp(ip: string): boolean {
   // 0.0.0.0/8 - Current network
   if (p0 === 0) return true;
 
-  return false;
+  return p0 >= 224 || (p0 === 100 && p1 >= 64 && p1 <= 127) ||
+    (p0 === 198 && ([18, 19].includes(p1) || (p1 === 51 && p2 === 100))) ||
+    (p0 === 192 && ((p1 === 0 && [0, 2].includes(p2)) || (p1 === 88 && p2 === 99))) ||
+    (p0 === 203 && p1 === 0 && p2 === 113);
 }
 
 /**
@@ -99,15 +104,49 @@ export async function validateWebhookUrl(
         }
       }
     } catch (dnsErr: unknown) {
-      // In offline/unit test environments, permit mock domains if not in local blocklist
-      if (process.env.NODE_ENV === 'test' || process.env.VITEST) {
-        return { valid: true };
-      }
-      return { valid: false, reason: `Failed to resolve webhook destination hostname: ${dnsErr instanceof Error ? dnsErr.message : String(dnsErr)}` };
+      return { valid: false, reason: `Failed to resolve webhook destination hostname: ${String(dnsErr)}` };
     }
 
     return { valid: true };
   } catch (err: unknown) {
-    return { valid: false, reason: `Invalid URL format: ${err instanceof Error ? err.message : String(err)}` };
+    return { valid: false, reason: `Invalid URL format: ${String(err)}` };
   }
+}
+
+/** Resolve once and connect to that address, preserving hostname verification for TLS. */
+export async function publicMailAddress(host: string): Promise<string> {
+  const addresses = isIPv4(host) ? [host] : await dns.resolve4(host);
+  if (!addresses.length || addresses.some(isPrivateIp)) throw new Error('Destination is not a public IPv4 host');
+  return addresses[0];
+}
+
+export async function requestPublicUrl(url: string, init: RequestInit): Promise<Response> {
+  if (process.env.NODE_ENV !== 'production') return fetch(url, { ...init, redirect: init.redirect === 'manual' ? 'manual' : 'error' });
+  const dest = new URL(url);
+  if (dest.protocol !== 'https:' || dest.username || dest.password) throw new Error('Invalid connector URL');
+  const address = await publicMailAddress(dest.hostname);
+  return new Promise<Response>((resolve, reject) => {
+    const request = https.request({
+      host: address, port: dest.port || 443, servername: dest.hostname,
+      method: init.method || 'POST', path: dest.pathname + dest.search,
+      headers: { ...Object.fromEntries(new Headers(init.headers)), host: dest.host },
+      rejectUnauthorized: true, signal: init.signal || AbortSignal.timeout(8000),
+    }, response => {
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      response.on('error', reject);
+      response.on('data', (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > 1024 * 1024) request.destroy(new Error('Connector response too large'));
+        else chunks.push(chunk);
+      });
+      response.on('end', () => {
+        const status = response.statusCode || 502;
+        if (init.redirect !== 'manual' && status >= 300 && status < 400) return reject(new Error('Connector redirect refused'));
+        resolve(new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status, headers: Object.fromEntries(Object.entries(response.headers).filter(([,v]) => v !== undefined).map(([k,v]) => [k, String(v)])) }));
+      });
+    });
+    request.on('error', reject);
+    request.end(init.body);
+  });
 }

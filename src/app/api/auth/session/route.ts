@@ -1,18 +1,32 @@
+import crypto from 'crypto';
 import { FOUNDER_EMAIL, isFounderEmail } from '@/core/security/founder';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/core/supabase/client';
 import {
+  NO_STORE_HEADERS,
   SESSION_COOKIE_NAME,
   SESSION_MAX_AGE_SECONDS,
   SessionPayload,
   createSessionToken,
-  verifyAccessCode,
+  isProductionSessionSecretConfigured,
+  isStrictProductionSessionMode,
+  isValidMutationOrigin,
+  readSessionCookieFromRequest,
+  verifyAccessCodeAsync,
   verifySessionToken,
 } from '@/core/security/session';
+import {
+  createServerSession,
+  revokeAllSessionsForUser,
+  revokeSessionById,
+  validateServerSession,
+} from '@/core/security/sessionStore';
+import { checkDistributedRateLimit } from '@/core/security/rateLimiter';
 import { recordAuditLog } from '@/core/security/auditLog';
 import {
   TeamMember,
   UserRole,
+  Workspace,
   ROLE_PERMISSIONS,
   normalizeRole,
 } from '@/types';
@@ -32,13 +46,17 @@ interface UserProfilesTableLike {
   } & Promise<QueryResult>;
 }
 
-
+const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_IP_LIMIT = 20;
+const LOGIN_EMAIL_LIMIT = 10;
+const JWT_EXCHANGE_IP_LIMIT = 40;
 
 interface SupabaseAuthUserLike {
   id: string;
   email?: string | null;
   email_confirmed_at?: string | null;
   user_metadata?: Record<string, unknown> | null;
+  app_metadata?: Record<string, unknown> | null;
 }
 
 interface SupabaseAuthLike {
@@ -99,6 +117,12 @@ function mapRowToTeamMember(row: Record<string, unknown>): TeamMember {
 }
 
 async function findMembersByEmail(cleanEmail: string): Promise<TeamMember[]> {
+  if (isStrictProductionSessionMode()) {
+    const { data, error } = await supabase.from('user_profiles').select('*')
+      .eq('email', cleanEmail).order('created_at').order('id');
+    if (error) throw new Error('Membership lookup unavailable');
+    return (data || []).map(mapRowToTeamMember);
+  }
   if (shouldUseSupabase()) {
     try {
       const table = supabase.from('user_profiles') as unknown as UserProfilesTableLike;
@@ -137,22 +161,63 @@ async function findMembersByEmail(cleanEmail: string): Promise<TeamMember[]> {
   return [];
 }
 
-function readCookieFromRequest(req: NextRequest, name: string): string | undefined {
-  const viaApi = req.cookies?.get?.(name)?.value;
-  if (viaApi) return viaApi;
+async function findOwnedWorkspacesForUser(
+  userId: string,
+  cleanEmail: string
+): Promise<{ workspaceIds: string[]; agencyId?: string }> {
+  const seenIds = new Set<string>();
+  let foundAgencyId: string | undefined;
 
-  const cookieHeader = req.headers?.get?.('cookie');
-  if (!cookieHeader) return undefined;
+  const inspectRow = (row: Record<string, unknown>) => {
+    const id = typeof row.id === 'string' ? row.id.trim() : '';
+    if (!id) return;
+    const ownerId = String(row.owner_id ?? row.ownerId ?? '').trim();
+    const ownerEmail = String(row.owner_email ?? row.ownerEmail ?? '').trim().toLowerCase();
+    if ((userId && ownerId === userId) || (cleanEmail && ownerEmail === cleanEmail)) {
+      seenIds.add(id);
+      if (!foundAgencyId) {
+        const rawAgency = String(row.agency_id ?? row.agencyId ?? '').trim();
+        if (rawAgency) foundAgencyId = rawAgency;
+      }
+    }
+  };
 
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const key = part.slice(0, idx).trim();
-    if (key === name) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+  if (isStrictProductionSessionMode()) {
+    const { data, error } = await supabase.from('workspaces')
+      .select('id,owner_id,agency_id').eq('owner_id', userId);
+    if (error) throw new Error('Workspace ownership lookup unavailable');
+    for (const row of data || []) inspectRow(row);
+    return { workspaceIds: Array.from(seenIds), agencyId: foundAgencyId };
+  }
+
+  if (shouldUseSupabase()) {
+    try {
+      const table = supabase.from('workspaces') as unknown as UserProfilesTableLike;
+      if (typeof table?.select === 'function') {
+        const query = table.select('*');
+        const res =
+          typeof query?.order === 'function'
+            ? await query.order('created_at', { ascending: true })
+            : await query;
+        if (!res?.error && Array.isArray(res?.data)) {
+          for (const row of res.data) {
+            inspectRow(row);
+          }
+        }
+      }
+    } catch {
+      // Fall back cleanly to in-memory workspace store
     }
   }
-  return undefined;
+
+  const g = globalThis as unknown as { __misenderWorkspacesStore?: Workspace[] };
+  if (Array.isArray(g.__misenderWorkspacesStore)) {
+    for (const ws of g.__misenderWorkspacesStore) {
+      inspectRow(ws as unknown as Record<string, unknown>);
+    }
+  }
+
+  return { workspaceIds: Array.from(seenIds), agencyId: foundAgencyId };
 }
 
 function getClientIp(req: NextRequest): string | undefined {
@@ -165,59 +230,167 @@ function getClientIp(req: NextRequest): string | undefined {
   return realIp || undefined;
 }
 
+function buildRateLimitedResponse(resetAt: number): NextResponse {
+  const retryAfterSeconds = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000));
+  return NextResponse.json(
+    {
+      error: 'Demasiados intentos de inicio de sesión. Espera unos minutos e intenta nuevamente.',
+      code: 'RATE_LIMITED',
+    },
+    {
+      status: 429,
+      headers: {
+        ...NO_STORE_HEADERS,
+        'Retry-After': String(retryAfterSeconds),
+      },
+    }
+  );
+}
+
 export async function GET(req: NextRequest) {
-  const token = readCookieFromRequest(req, SESSION_COOKIE_NAME);
+  const token = readSessionCookieFromRequest(req);
   const session = verifySessionToken(token);
-  return NextResponse.json({
-    authenticated: Boolean(session),
-    session,
-  });
+
+  if (!session) {
+    const res = NextResponse.json(
+      {
+        authenticated: false,
+        session: null,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
+    if (token) {
+      res.cookies.set(SESSION_COOKIE_NAME, '', {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 0,
+      });
+    }
+    return res;
+  }
+
+  if (session.sid) {
+    const validation = await validateServerSession(session.sid, { touch: true });
+    if (!validation.valid) {
+      const res = NextResponse.json(
+        {
+          authenticated: false,
+          session: null,
+          reason: validation.reason || 'revoked',
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+      res.cookies.set(SESSION_COOKIE_NAME, '', {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 0,
+      });
+      return res;
+    }
+
+    // Sliding idle window refresh: rotate lastSeenAt in the signed cookie while keeping original exp
+    if (validation.needsCookieRefresh) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const refreshedPayload: SessionPayload = {
+        ...session,
+        lastSeenAt: nowSec,
+      };
+      try {
+        const refreshedToken = createSessionToken(refreshedPayload);
+        const remainingMaxAge = Math.max(60, session.exp - nowSec);
+        const res = NextResponse.json(
+          {
+            authenticated: true,
+            session: refreshedPayload,
+          },
+          { headers: NO_STORE_HEADERS }
+        );
+        res.cookies.set(SESSION_COOKIE_NAME, refreshedToken, {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: process.env.NODE_ENV === 'production',
+          path: '/',
+          maxAge: remainingMaxAge,
+        });
+        return res;
+      } catch {
+        // Fall through and return existing valid session if signing fails unexpectedly
+      }
+    }
+  }
+
+  return NextResponse.json(
+    {
+      authenticated: true,
+      session,
+    },
+    { headers: NO_STORE_HEADERS }
+  );
 }
 
 async function issueSessionResponse(
   req: NextRequest,
   verifiedMember: TeamMember,
-  candidates: TeamMember[],
   authMethod: 'access_code' | 'supabase_jwt'
 ) {
-  const isFounder = isFounderEmail(verifiedMember.email);
-  if ((verifiedMember.roleId === 'super_admin' && !isFounder) ||
-      (isFounder && authMethod === 'access_code' &&
-        (process.env.NODE_ENV === 'production' || verifiedMember.id !== 'admin-default'))) {
-    return NextResponse.json({ error: 'Rol no autorizado' }, { status: 403 });
+  const isFounder = verifiedMember.roleId === 'super_admin';
+  if (isFounder && (!isFounderEmail(verifiedMember.email) ||
+      (authMethod === 'access_code' && (isStrictProductionSessionMode() || verifiedMember.id !== 'admin-default')))) {
+    return NextResponse.json({ error: 'Rol no autorizado' }, { status: 403, headers: NO_STORE_HEADERS });
   }
   const effectiveRole: UserRole = isFounder ? 'super_admin' : normalizeRole(verifiedMember.roleId);
-  const primaryWorkspaceId =
-    verifiedMember.workspaceId || (isFounder ? 'ws-founder' : '');
-  const mergedAllowed = new Set<string>(
-    primaryWorkspaceId ? normalizeAllowedWorkspaceIds(verifiedMember.allowedWorkspaceIds, primaryWorkspaceId) : []
-  );
-  for (const candidate of candidates) {
-    for (const wsId of normalizeAllowedWorkspaceIds(
-      candidate.allowedWorkspaceIds,
-      candidate.workspaceId || primaryWorkspaceId
-    )) {
-      mergedAllowed.add(wsId);
+  const baseWorkspaceId = (verifiedMember.workspaceId || '').trim() || (isFounder ? 'ws-founder' : '');
+
+  const mergedAllowed = new Set<string>();
+  if (baseWorkspaceId) {
+    mergedAllowed.add(baseWorkspaceId);
+  }
+  if (Array.isArray(verifiedMember.allowedWorkspaceIds)) {
+    for (const wsId of verifiedMember.allowedWorkspaceIds) {
+      if (typeof wsId === 'string' && wsId.trim()) {
+        mergedAllowed.add(wsId.trim());
+      }
     }
   }
-
   const allowedWorkspaceIds = Array.from(mergedAllowed);
-  const exp = Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS;
+  const primaryWorkspaceId = baseWorkspaceId || allowedWorkspaceIds[0] || '';
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = nowSec + SESSION_MAX_AGE_SECONDS;
+  const sid = crypto.randomUUID();
 
   const sessionPayload: SessionPayload = {
+    sid,
     userId: verifiedMember.id,
     email: verifiedMember.email,
     role: effectiveRole,
     ...(verifiedMember.agencyId ? { agencyId: verifiedMember.agencyId } : {}),
     workspaceId: primaryWorkspaceId,
     allowedWorkspaceIds,
+    iat: nowSec,
+    lastSeenAt: nowSec,
     exp,
   };
 
   const token = createSessionToken(sessionPayload);
 
-  await recordAuditLog({
+  await createServerSession({
+    id: sid,
+    userId: verifiedMember.id,
+    email: verifiedMember.email,
+    role: effectiveRole,
+    agencyId: verifiedMember.agencyId,
     workspaceId: primaryWorkspaceId,
+    expiresAt: new Date(exp * 1000).toISOString(),
+    ipAddress: getClientIp(req),
+    userAgent: req.headers.get('user-agent') || undefined,
+  });
+
+  await recordAuditLog({
+    workspaceId: primaryWorkspaceId || 'ws-unassigned',
     actorId: verifiedMember.id,
     actorEmail: verifiedMember.email,
     action: 'auth.login',
@@ -246,11 +419,14 @@ async function issueSessionResponse(
     hasAccessCode: Boolean(verifiedMember.accessCode),
   };
 
-  const res = NextResponse.json({
-    authenticated: true,
-    user: sanitizedUser,
-    session: sessionPayload,
-  });
+  const res = NextResponse.json(
+    {
+      authenticated: true,
+      user: sanitizedUser,
+      session: sessionPayload,
+    },
+    { headers: NO_STORE_HEADERS }
+  );
 
   res.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
@@ -265,45 +441,78 @@ async function issueSessionResponse(
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isValidMutationOrigin(req)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Cross-origin request rejected', code: 'FORBIDDEN_ORIGIN' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
+
+    if (isStrictProductionSessionMode() && !isProductionSessionSecretConfigured()) {
+      return NextResponse.json(
+        {
+          error: 'Server session signing secret is not configured for production',
+          code: 'SESSION_SECRET_REQUIRED',
+        },
+        { status: 503, headers: NO_STORE_HEADERS }
+      );
+    }
+
     let body: Record<string, unknown>;
     try {
       const parsed = await req.json();
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+        return NextResponse.json(
+          { error: 'Invalid JSON payload' },
+          { status: 400, headers: NO_STORE_HEADERS }
+        );
       }
       body = parsed as Record<string, unknown>;
     } catch {
-      return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+      return NextResponse.json(
+        { error: 'Invalid JSON payload' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
     }
 
+    const clientIp = getClientIp(req) || 'unknown';
     const supabaseAccessToken =
       typeof body.supabaseAccessToken === 'string' ? body.supabaseAccessToken.trim() : '';
 
     if (supabaseAccessToken) {
+      const jwtRl = await checkDistributedRateLimit(
+        'auth-jwt-ip',
+        clientIp,
+        JWT_EXCHANGE_IP_LIMIT,
+        LOGIN_RATE_LIMIT_WINDOW_MS
+      );
+      if (!jwtRl.allowed) {
+        return buildRateLimitedResponse(jwtRl.resetAt);
+      }
+
       const authApi = (supabase as unknown as SupabaseAuthLike)?.auth;
       if (typeof authApi?.getUser !== 'function') {
         return NextResponse.json(
           { error: 'Supabase authentication client is unavailable on server' },
-          { status: 503 }
+          { status: 503, headers: NO_STORE_HEADERS }
         );
       }
 
       const { data: authData, error: authError } = await authApi.getUser(supabaseAccessToken);
       const sbUser = authData?.user;
-      if (authError || !sbUser?.email) {
+      if (authError || !sbUser?.email || (isStrictProductionSessionMode() && !sbUser.email_confirmed_at)) {
         return NextResponse.json(
           { error: 'Invalid or expired Supabase access token' },
-          { status: 401 }
+          { status: 401, headers: NO_STORE_HEADERS }
         );
       }
 
       const verifiedEmail = sbUser.email.trim().toLowerCase();
       const candidates = await findMembersByEmail(verifiedEmail);
       const meta = (sbUser.user_metadata || {}) as Record<string, unknown>;
-      const isFounder = isFounderEmail(verifiedEmail);
-      if (isFounder && process.env.NODE_ENV === 'production' && !sbUser.email_confirmed_at) {
-        return NextResponse.json({ error: 'Correo sin confirmar' }, { status: 401 });
-      }
+      const appMeta = (sbUser.app_metadata || {}) as Record<string, unknown>;
+      const isFounder = isFounderEmail(verifiedEmail) &&
+        (!isStrictProductionSessionMode() || Boolean(sbUser.email_confirmed_at));
       const metaFullName =
         typeof meta.full_name === 'string'
           ? meta.full_name
@@ -311,39 +520,44 @@ export async function POST(req: NextRequest) {
             ? meta.name
             : '';
       const metaCompany = typeof meta.company === 'string' ? meta.company : '';
-      let owned: { id: string; agency_id: string | null }[] = [];
-      if (!isFounder && !candidates.length) {
-        const { data, error } = await supabase.from('workspaces').select('id,agency_id').eq('owner_id', sbUser.id).order('id');
-        if (error) return NextResponse.json({ error: 'No se pudo verificar la agencia' }, { status: 503 });
-        owned = data || [];
+      // Never trust user-editable user_metadata.agencyId for multi-tenant authorization
+      const trustedAppAgencyId =
+        typeof appMeta.agencyId === 'string' && appMeta.agencyId.trim()
+          ? appMeta.agencyId.trim()
+          : undefined;
+
+      let verifiedMember: TeamMember;
+      if (isFounder) {
+        verifiedMember = {
+          id: candidates[0]?.id || sbUser.id,
+          workspaceId: candidates[0]?.workspaceId || 'ws-founder',
+          allowedWorkspaceIds: candidates[0]?.allowedWorkspaceIds || ['ws-founder'],
+          agencyId: candidates[0]?.agencyId || 'ag-founder',
+          accessCode: candidates[0]?.accessCode,
+          fullName: candidates[0]?.fullName || metaFullName || verifiedEmail.split('@')[0] || 'Founder',
+          email: verifiedEmail,
+          company: candidates[0]?.company || metaCompany || 'Vectra Systems',
+          roleId: 'super_admin',
+          roleName: ROLE_PERMISSIONS.super_admin.labelEs,
+        };
+      } else if (candidates[0]) {
+        verifiedMember = candidates[0];
+      } else {
+        const owned = await findOwnedWorkspacesForUser(sbUser.id, verifiedEmail);
+        verifiedMember = {
+          id: sbUser.id,
+          workspaceId: owned.workspaceIds[0] || '',
+          allowedWorkspaceIds: owned.workspaceIds,
+          agencyId: owned.agencyId || trustedAppAgencyId,
+          fullName: metaFullName || verifiedEmail.split('@')[0] || 'Usuario',
+          email: verifiedEmail,
+          company: metaCompany,
+          roleId: 'admin',
+          roleName: ROLE_PERMISSIONS.admin.labelEs,
+        };
       }
 
-      const verifiedMember: TeamMember = isFounder
-        ? {
-            id: candidates[0]?.id || sbUser.id,
-            workspaceId: candidates[0]?.workspaceId || 'ws-founder',
-            allowedWorkspaceIds: candidates[0]?.allowedWorkspaceIds || ['ws-founder'],
-            agencyId: candidates[0]?.agencyId || 'ag-founder',
-            accessCode: candidates[0]?.accessCode,
-            fullName: candidates[0]?.fullName || metaFullName || verifiedEmail.split('@')[0] || 'Founder',
-            email: verifiedEmail,
-            company: candidates[0]?.company || metaCompany || 'Vectra Systems',
-            roleId: 'super_admin',
-            roleName: ROLE_PERMISSIONS.super_admin.labelEs,
-          }
-        : candidates[0] || {
-            id: sbUser.id,
-            workspaceId: owned[0]?.id || '',
-            allowedWorkspaceIds: owned.map((ws) => ws.id),
-            agencyId: owned[0]?.agency_id || undefined,
-            fullName: metaFullName || verifiedEmail.split('@')[0] || 'Usuario',
-            email: verifiedEmail,
-            company: metaCompany,
-            roleId: 'admin',
-            roleName: ROLE_PERMISSIONS.admin.labelEs,
-          };
-
-      return await issueSessionResponse(req, verifiedMember, candidates, 'supabase_jwt');
+      return await issueSessionResponse(req, verifiedMember, 'supabase_jwt');
     }
 
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -357,59 +571,115 @@ export async function POST(req: NextRequest) {
     if (!email || !email.includes('@') || !secret) {
       return NextResponse.json(
         { error: 'Email and password/accessCode are required' },
-        { status: 400 }
+        { status: 400, headers: NO_STORE_HEADERS }
       );
+    }
+
+    const ipRl = await checkDistributedRateLimit(
+      'auth-login-ip',
+      clientIp,
+      LOGIN_IP_LIMIT,
+      LOGIN_RATE_LIMIT_WINDOW_MS
+    );
+    if (!ipRl.allowed) {
+      return buildRateLimitedResponse(ipRl.resetAt);
+    }
+
+    const emailRl = await checkDistributedRateLimit(
+      'auth-login-email',
+      email,
+      LOGIN_EMAIL_LIMIT,
+      LOGIN_RATE_LIMIT_WINDOW_MS
+    );
+    if (!emailRl.allowed) {
+      return buildRateLimitedResponse(emailRl.resetAt);
     }
 
     const candidates = await findMembersByEmail(email);
     if (candidates.length === 0) {
-      return NextResponse.json({ error: 'Invalid email or access code' }, { status: 401 });
+      return NextResponse.json(
+        { error: 'Invalid email or access code' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
     }
+
+    const allowDevFounderFallback =
+      !isStrictProductionSessionMode() && process.env.NODE_ENV !== 'production';
+    const founderFallbackSecret =
+      process.env.FOUNDER_ACCESS_CODE?.trim() ||
+      (allowDevFounderFallback ? 'Vectra2026!' : '');
 
     let verifiedMember: TeamMember | undefined;
     for (const candidate of candidates) {
       const storedSecret =
-        candidate.accessCode ||
-        (candidate.id === 'admin-default'
-          ? process.env.FOUNDER_ACCESS_CODE || 'Vectra2026!'
-          : '');
-      if (storedSecret && verifyAccessCode(secret, storedSecret)) {
+        candidate.id === 'admin-default' && isStrictProductionSessionMode()
+          ? founderFallbackSecret
+          : candidate.accessCode || (candidate.id === 'admin-default' ? founderFallbackSecret : '');
+      if (storedSecret && (await verifyAccessCodeAsync(secret, storedSecret))) {
         verifiedMember = candidate;
         break;
       }
     }
 
     if (!verifiedMember) {
-      return NextResponse.json({ error: 'Invalid email or access code' }, { status: 401 });
+      return NextResponse.json(
+        { error: 'Invalid email or access code' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
     }
 
-    return await issueSessionResponse(req, verifiedMember, candidates, 'access_code');
+    return await issueSessionResponse(req, verifiedMember, 'access_code');
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to create session' },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }
 
 export async function DELETE(req: NextRequest) {
-  const token = readCookieFromRequest(req, SESSION_COOKIE_NAME);
+  if (!isValidMutationOrigin(req)) {
+    return NextResponse.json(
+      { error: 'Forbidden: Cross-origin request rejected', code: 'FORBIDDEN_ORIGIN' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const token = readSessionCookieFromRequest(req);
   const existing = verifySessionToken(token);
+  const revokeAll = req.nextUrl?.searchParams?.get('all') === 'true';
 
   if (existing) {
+    try {
+      if (revokeAll) {
+        await revokeAllSessionsForUser({
+          userId: existing.userId,
+          email: existing.email,
+          reason: 'user_logout_all',
+        });
+      } else if (existing.sid) {
+        await revokeSessionById(existing.sid, 'user_logout');
+      }
+    } catch {
+      return NextResponse.json({ error: 'No se pudo confirmar la revocación de la sesión.' }, { status: 503, headers: NO_STORE_HEADERS });
+    }
+
     await recordAuditLog({
-      workspaceId: existing.workspaceId,
+      workspaceId: existing.workspaceId || 'ws-unassigned',
       actorId: existing.userId,
       actorEmail: existing.email,
-      action: 'auth.logout',
+      action: revokeAll ? 'auth.logout_all' : 'auth.logout',
       resourceType: 'session',
-      resourceId: existing.userId,
+      resourceId: existing.sid || existing.userId,
       ipAddress: getClientIp(req),
       userAgent: req.headers.get('user-agent') || undefined,
     }).catch(() => {});
   }
 
-  const res = NextResponse.json({ authenticated: false, success: true });
+  const res = NextResponse.json(
+    { authenticated: false, success: true },
+    { headers: NO_STORE_HEADERS }
+  );
   res.cookies.set(SESSION_COOKIE_NAME, '', {
     httpOnly: true,
     sameSite: 'lax',

@@ -1,3 +1,4 @@
+import { paged } from '../helpers/paged';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -300,7 +301,7 @@ describe('Fase 3 Regression Suite (AuditFixesRegression)', () => {
     const upsertSpy = vi.fn().mockResolvedValue({ error: null });
     const mockClient = {
       from: vi.fn().mockReturnValue({
-        select: vi.fn().mockReturnValue({ order: vi.fn().mockResolvedValue({ data: [mockRow], error: null }) }),
+        select: vi.fn().mockReturnValue({ order: vi.fn().mockReturnValue(paged({ data: [mockRow], error: null })) }),
         upsert: upsertSpy,
       }),
     } as unknown as SupabaseClient;
@@ -345,7 +346,7 @@ describe('Fase 3 Regression Suite (AuditFixesRegression)', () => {
     expect(parseSuppressionEntry('invalido con espacios').ok).toBe(false);
   });
 
-  it('8. Blocklist GET ?check is global without leaking cross-workspace rows; POST handles dryRun, free domain 422, bulk, and workspace lead opt-out', async () => {
+  it('8. Blocklist GET ?check is scoped without leaking cross-workspace rows; POST handles dryRun, free domain 422, bulk, and workspace lead opt-out', async () => {
     await blocklistRepo.addToBlocklist({ workspaceId: 'ws-other', type: 'domain', value: 'competitor.io', reason: 'manual' });
     leadRepo.saveLeads([
       { id: 'l-1', workspaceId: 'ws-primary', campaignId: 'camp-1', email: 'ceo@targetco.com', firstName: 'CEO', lastName: 'Co', companyName: 'Target', status: 'pending', currentStep: 1 },
@@ -360,12 +361,12 @@ describe('Fase 3 Regression Suite (AuditFixesRegression)', () => {
     const checkRes = await getBlocklist(new NextRequest('http://localhost/api/blocklist?workspaceId=ws-primary&check=juan@competitor.io'));
     const checkData = await checkRes.json();
     expect(checkRes.status).toBe(200);
-    expect(checkData.blocked).toBe(true);
+    expect(checkData.blocked).toBe(false);
     expect(checkData.inCurrentWorkspace).toBe(false);
 
     const checkDomainRes = await getBlocklist(new NextRequest('http://localhost/api/blocklist?workspaceId=ws-primary&check=@competitor.io'));
     const checkDomainData = await checkDomainRes.json();
-    expect(checkDomainData.blocked).toBe(true);
+    expect(checkDomainData.blocked).toBe(false);
     expect(checkDomainData.inCurrentWorkspace).toBe(false);
 
     // Ensure regular GET remains workspace isolated

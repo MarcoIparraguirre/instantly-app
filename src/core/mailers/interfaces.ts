@@ -17,6 +17,8 @@ export interface MailResult {
   success: boolean;
   messageId?: string;
   mode: 'smtp' | 'simulated';
+  permanentRecipientFailure?: boolean;
+  temporaryRejection?: boolean;
   error?: string;
 }
 

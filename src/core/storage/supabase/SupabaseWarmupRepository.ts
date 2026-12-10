@@ -17,6 +17,7 @@ export class SupabaseWarmupRepository implements IWarmupRepository {
 
     const { error } = await this.client.from('warmup_logs').insert({
       id,
+      workspace_id: log.workspaceId || 'ws-primary',
       from_account_id: log.fromAccountId,
       to_account_id: log.toAccountId,
       subject: log.subject,
@@ -25,11 +26,12 @@ export class SupabaseWarmupRepository implements IWarmupRepository {
     });
 
     if (error) {
-      console.error('SupabaseWarmupRepository logWarmup error:', error);
+      throw error;
     }
 
     return {
       id,
+      workspaceId: log.workspaceId,
       fromAccountId: log.fromAccountId,
       toAccountId: log.toAccountId,
       subject: log.subject,
@@ -38,16 +40,17 @@ export class SupabaseWarmupRepository implements IWarmupRepository {
     };
   }
 
-  async getWarmupLogs(limit: number = 50): Promise<WarmupLog[]> {
-    const { data, error } = await this.client
+  async getWarmupLogs(limit: number = 50, workspaceId?: string): Promise<WarmupLog[]> {
+    let query = this.client
       .from('warmup_logs')
       .select('*')
       .order('created_at', { ascending: false })
       .limit(limit);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
 
     if (error) {
-      console.error('SupabaseWarmupRepository getWarmupLogs error:', error);
-      return [];
+      throw error;
     }
 
     return (data || []).map(row => ({

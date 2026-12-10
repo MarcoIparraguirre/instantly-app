@@ -20,17 +20,11 @@ export class SupabaseWebhookRepository implements IWebhookRepository {
     this.client = client;
   }
 
-  async getWebhooks(): Promise<WebhookItem[]> {
-    const { data, error } = await this.client
-      .from('webhooks')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      console.error('SupabaseWebhookRepository getWebhooks error:', error);
-      return [];
-    }
-
+  async getWebhooks(workspaceId?: string): Promise<WebhookItem[]> {
+    let query = this.client.from('webhooks').select('*').order('created_at', { ascending: false });
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
+    if (error) throw error;
     return (data || []).map(this.mapToDomain);
   }
 

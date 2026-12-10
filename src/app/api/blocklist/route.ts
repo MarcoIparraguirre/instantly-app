@@ -6,6 +6,7 @@ import {
   markLeadUnsubscribed,
   parseSuppressionEntry,
 } from '@/core/security/suppression';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 function resolveWorkspaceId(req: NextRequest, body?: Record<string, unknown>): string {
   const { searchParams } = new URL(req.url);
@@ -68,8 +69,13 @@ async function propagateUnsubscribeToLeads(affectedLeads: Lead[]): Promise<numbe
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
-    const workspaceId = resolveWorkspaceId(req);
+    const workspaceId = auth.workspaceId || resolveWorkspaceId(req);
     const checkRaw = searchParams.get('check');
 
     if (checkRaw !== null) {
@@ -80,11 +86,11 @@ export async function GET(req: NextRequest) {
 
       let blocked = false;
       if (parsed.value.startsWith('sha256:')) {
-        const allItems = await container.blocklistRepo.getBlocklist();
+        const allItems = await container.blocklistRepo.getBlocklist(workspaceId);
         blocked = allItems.some((item) => item.value.trim().toLowerCase() === parsed.value);
       } else {
         const probe = parsed.type === 'domain' ? `check@${parsed.value}` : parsed.value;
-        blocked = await container.blocklistRepo.isBlocked(probe);
+        blocked = await container.blocklistRepo.isBlocked(probe, workspaceId);
       }
 
       const currentWsItems = await container.blocklistRepo.getBlocklist(workspaceId);
@@ -116,7 +122,13 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const workspaceId = resolveWorkspaceId(req, body);
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId || resolveWorkspaceId(req, body);
     const reason = resolveReason(body.reason);
     const isDryRun = body.dryRun === true;
     const allowFreeDomain = body.allowFreeDomain === true;
@@ -274,12 +286,17 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id')?.trim();
     if (!id) {
       return NextResponse.json({ error: 'Missing id parameter' }, { status: 400 });
     }
-    const workspaceId = resolveWorkspaceId(req);
+    const workspaceId = auth.workspaceId || resolveWorkspaceId(req);
     const existingInWorkspace = await container.blocklistRepo.getBlocklist(workspaceId);
     const target = existingInWorkspace.find((item) => item.id === id);
     if (!target) {

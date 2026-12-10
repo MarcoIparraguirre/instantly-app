@@ -1,5 +1,6 @@
 'use client';
 
+import {countLeads, type LeadCount} from '@/core/services/leadOverview';
 import React, { useState, useEffect } from 'react';
 import {
   BarChart3,
@@ -9,7 +10,7 @@ import {
   Info
 } from 'lucide-react';
 import { DismissibleBanner, CollapsibleNotice } from '@/components/ui/Notice';
-import { Campaign, SenderAccount, Lead, ROLE_PERMISSIONS, normalizeRole } from '@/types';
+import { Campaign, SenderAccount, ROLE_PERMISSIONS, normalizeRole } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
@@ -19,7 +20,7 @@ interface AnalyticsViewProps {
   campaign: Campaign | null;
   campaigns?: Campaign[];
   onSelectCampaign?: (campaignId: string | null) => void;
-  leads?: Lead[];
+  leadCounts: LeadCount[];
   accounts?: SenderAccount[];
   onRefreshData?: () => void;
 }
@@ -49,7 +50,7 @@ function AnalyticsViewContent({
   campaign,
   campaigns = [],
   onSelectCampaign,
-  leads = [],
+  leadCounts,
   accounts: propAccounts,
   onRefreshData
 }: AnalyticsViewContentProps) {
@@ -147,17 +148,13 @@ function AnalyticsViewContent({
   };
 
   // Compute real live metrics from leads & campaign stats (excluding unsubscribed from sent)
-  const relevantLeads = campaign ? leads.filter((l) => l.campaignId === campaign.id) : leads;
-
-  const sentFromLeads = relevantLeads.filter(
-    (l) => l.status !== 'pending' && l.status !== 'unsubscribed'
-  ).length;
-  const openedFromLeads = relevantLeads.filter(
-    (l) => l.status === 'opened' || l.status === 'replied'
-  ).length;
-  const repliedFromLeads = relevantLeads.filter((l) => l.status === 'replied').length;
-  const bouncedFromLeads = relevantLeads.filter((l) => l.status === 'bounced').length;
-  const unsubscribedFromLeads = relevantLeads.filter((l) => l.status === 'unsubscribed').length;
+  const id=campaign?.id;
+  const pending=countLeads(leadCounts,id,'pending');
+  const unsubscribedFromLeads=countLeads(leadCounts,id,'unsubscribed');
+  const repliedFromLeads=countLeads(leadCounts,id,'replied');
+  const sentFromLeads=countLeads(leadCounts,id)-pending-unsubscribedFromLeads;
+  const openedFromLeads=countLeads(leadCounts,id,'opened')+repliedFromLeads;
+  const bouncedFromLeads=countLeads(leadCounts,id,'bounced');
 
   const stats = {
     sent: Math.max(campaign?.stats?.sent || 0, sentFromLeads),
@@ -260,7 +257,7 @@ function AnalyticsViewContent({
             id: 'analytics-sent',
             label: t('analytics.emailsSent'),
             value: stats.sent.toLocaleString(),
-            sublabel: `${relevantLeads.filter((l) => l.status === 'pending').length} ${
+            sublabel: `${pending} ${
               language === 'es' ? 'pendientes' : 'pending'
             }${
               unsubscribedFromLeads > 0

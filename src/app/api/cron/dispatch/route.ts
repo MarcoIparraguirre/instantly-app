@@ -1,55 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'crypto';
+import { authorizeCronRequest } from '@/core/security/cronAuth';
+import { runCronBatch, type CronJob } from '@/core/services/cronWork';
+import { supabase } from '@/core/supabase/client';
+import { campaignAudience } from '@/core/services/campaignAudience';
+import { leadFromRow } from '@/core/storage/supabase/SupabaseLeadRepository';
+import type { Lead } from '@/types';
 import { container } from '@/core/container';
 import {
   getEligibleLeadsForDispatch,
-  getMissingMarketReviewCountries
+  getMissingMarketReviewCountries, missingReviewCountries
 } from '@/core/services/MarketReviewGuard';
 
-function safeSecretEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
-function authorizeCronRequest(req: NextRequest): { authorized: boolean; error?: string } {
-  const cronSecret = process.env.CRON_SECRET;
-  const apiKey = process.env.MISENDER_API_KEY || process.env.APP_API_KEY;
-
-  const authHeader = req.headers.get('authorization');
-  const xCronSecret = req.headers.get('x-cron-secret');
-
-  // Always enforce strict validation when Authorization header is provided
-  if (authHeader !== null) {
-    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
-    const token = bearerMatch?.[1]?.trim();
-
-    if (!token) {
-      return { authorized: false, error: 'Unauthorized: Malformed Authorization header' };
-    }
-    if (cronSecret && safeSecretEqual(token, cronSecret)) {
-      return { authorized: true };
-    }
-    if (!cronSecret && apiKey && safeSecretEqual(token, apiKey)) {
-      return { authorized: true };
-    }
-    return { authorized: false, error: 'Unauthorized: Invalid Authorization credentials' };
-  }
-
-  if (xCronSecret !== null) {
-    if (!cronSecret || !safeSecretEqual(xCronSecret.trim(), cronSecret)) {
-      return { authorized: false, error: 'Unauthorized: Invalid x-cron-secret header' };
-    }
-    return { authorized: true };
-  }
-
-  if (cronSecret) {
-    return { authorized: false, error: 'Unauthorized: CRON_SECRET credentials required' };
-  }
-
-  return { authorized: true };
-}
+export const maxDuration = 90;
 
 const LOCK_TTL_MS = 60_000;
 
@@ -66,13 +28,14 @@ function getDispatchLock(): CronDispatchLockState {
   return g.__misenderCronDispatchLock;
 }
 
-async function handleCronDispatch(req: NextRequest) {
+async function handleCronDispatch(req: NextRequest, job?: CronJob): Promise<Response> {
   const auth = authorizeCronRequest(req);
   if (!auth.authorized) {
     return NextResponse.json({ success: false, error: auth.error }, { status: 401 });
   }
 
-  const lock = getDispatchLock();
+  if (process.env.NODE_ENV === 'production' && !job) return runCronBatch('dispatch', null, item => handleCronDispatch(req, item));
+  const lock = job ? { isRunning:false, startedAt:0 } : getDispatchLock();
   const now = Date.now();
   if (lock.isRunning && now - lock.startedAt < LOCK_TTL_MS) {
     return NextResponse.json({
@@ -87,10 +50,12 @@ async function handleCronDispatch(req: NextRequest) {
   lock.startedAt = now;
 
   try {
-    const campaigns = await container.campaignRepo.getCampaigns();
+    const assigned = job ? await container.campaignRepo.getCampaignById(job.resource_id) : undefined;
+    const campaigns = job ? (assigned?.workspaceId === job.workspace_id ? [assigned] : []) : await container.campaignRepo.getCampaigns(undefined, 'active');
     const activeCampaigns = campaigns.filter(c => c.status === 'active');
 
     let totalSent = 0;
+    let moreDue = false;
     const details: Array<{
       campaignId: string;
       name: string;
@@ -101,12 +66,21 @@ async function handleCronDispatch(req: NextRequest) {
       error?: string;
     }> = [];
 
-    for (const campaign of activeCampaigns) {
+    async function dispatch(campaign: (typeof activeCampaigns)[number]) {
       try {
+        let leads: Lead[] | undefined;
         if (typeof container.leadRepo?.getLeads === 'function') {
-          const leads = await container.leadRepo.getLeads(campaign.id, campaign.workspaceId);
-          const eligibleLeads = getEligibleLeadsForDispatch(campaign, leads);
-          const missingCountries = getMissingMarketReviewCountries(campaign, eligibleLeads);
+          let missingCountries: string[];
+          if (job) {
+            const review = await campaignAudience(campaign, container.leadRepo);
+            missingCountries = missingReviewCountries(campaign,review.countries);
+            const { data,error } = await supabase.rpc('dispatch_candidates',{p_workspace:job.workspace_id,p_campaign:campaign.id,p_limit:3});
+            if (error) throw new Error('Dispatch candidates unavailable');
+            leads = (data || []).map(leadFromRow);
+          } else {
+            leads = await container.leadRepo.getLeads(campaign.id, campaign.workspaceId);
+            missingCountries = getMissingMarketReviewCountries(campaign, getEligibleLeadsForDispatch(campaign, leads));
+          }
           if (missingCountries.length > 0) {
             details.push({
               campaignId: campaign.id,
@@ -115,14 +89,17 @@ async function handleCronDispatch(req: NextRequest) {
               processed: 0,
               error: `Skipped: market review acknowledgement pending (${missingCountries.join(', ')})`
             });
-            continue;
+            return;
           }
         }
 
         const result = await container.dispatcher.dispatchStep(campaign.id, {
-          batchSize: 15,
-          respectSchedule: true
+          batchSize: job ? 3 : 15,
+          respectSchedule: true,
+          ...(leads ? { leads } : {}),
         });
+        if (job && leads?.length === 3 && !result.dailyLimitReached &&
+          (result.sentCount || result.bouncedCount || result.suppressedCount)) moreDue = true;
         totalSent += result.sentCount || 0;
         details.push({
           campaignId: campaign.id,
@@ -130,7 +107,8 @@ async function handleCronDispatch(req: NextRequest) {
           sentCount: result.sentCount,
           processed: result.processed,
           outsideScheduleWindow: result.outsideScheduleWindow,
-          remainingPending: result.remainingPending
+          remainingPending: result.remainingPending,
+          ...(result.logs?.some(entry => entry.status === 'error') ? { error: 'SMTP delivery errors' } : {})
         });
       } catch (err: unknown) {
         details.push({
@@ -143,7 +121,12 @@ async function handleCronDispatch(req: NextRequest) {
       }
     }
 
-    if (container.deliverabilityGuard) {
+    const pending = activeCampaigns.values();
+    await Promise.all(Array.from({ length: Math.min(4, activeCampaigns.length) }, async () => {
+      for (const campaign of pending) await dispatch(campaign);
+    }));
+
+    if (!job && container.deliverabilityGuard) {
       await container.deliverabilityGuard
         .enforceWorkspaceDeliverability()
         .catch(err => {
@@ -151,13 +134,14 @@ async function handleCronDispatch(req: NextRequest) {
         });
     }
 
+    const failed = details.some(item => item.error && !item.error.startsWith('Skipped:'));
     return NextResponse.json({
-      success: true,
+      success: !failed,
       timestamp: new Date().toISOString(),
-      campaignsProcessed: activeCampaigns.length,
-      totalSent,
+      campaignsProcessed: details.filter(item => !item.error).length,
+      totalSent, moreDue,
       details
-    });
+    }, { status: failed ? 503 : 200 });
   } catch (err: unknown) {
     return NextResponse.json(
       { success: false, error: err instanceof Error ? err.message : 'Cron dispatch failed' },
@@ -169,8 +153,8 @@ async function handleCronDispatch(req: NextRequest) {
   }
 }
 
-export async function GET(req: NextRequest) {
-  return handleCronDispatch(req);
+export async function GET(_req?: NextRequest) {
+  return NextResponse.json({ error: 'POST required' }, { status: 405, headers: { Allow: 'POST' } });
 }
 
 export async function POST(req: NextRequest) {

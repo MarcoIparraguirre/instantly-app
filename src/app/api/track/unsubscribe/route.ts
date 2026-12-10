@@ -197,7 +197,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Record global suppression first so a storage error cannot leave the lead marked unsubscribed without blocklist entry
-    if (!(await container.blocklistRepo.isBlocked(lead.email))) {
+    if (!(await container.blocklistRepo.isBlocked(lead.email, lead.workspaceId))) {
       await container.blocklistRepo.addToBlocklist({
         workspaceId: lead.workspaceId || 'ws-primary',
         type: 'email',
@@ -230,7 +230,7 @@ export async function POST(req: NextRequest) {
         leadId: lead.id,
         campaignId: lead.campaignId,
         email: lead.email
-      })
+      }, lead.workspaceId || 'ws-primary')
       .catch((err: unknown) => {
         console.error('Failed to dispatch lead.unsubscribed webhook:', err);
       });

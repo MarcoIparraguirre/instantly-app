@@ -92,11 +92,19 @@ async function fetchLiveBaseUsdToArs(): Promise<number | null> {
  */
 export async function getUsdToArsRate(options?: {
   bypassTestGuard?: boolean;
+  fallbackBaseRateOverride?: number;
 }): Promise<UsdToArsRateResult> {
+  const overrideRate = Number(options?.fallbackBaseRateOverride);
+  const hasOverride = Number.isFinite(overrideRate) && overrideRate > 0;
   const envRate = Number(process.env.MP_USD_TO_ARS_RATE);
   const hasEnvRate = Number.isFinite(envRate) && envRate > 0;
-  const fallbackBase = hasEnvRate ? envRate : DEFAULT_BASE_USD_TO_ARS;
-  const fallbackSource: ExchangeRateSource = hasEnvRate ? 'configured' : 'fallback';
+  const fallbackBase = hasOverride
+    ? overrideRate
+    : hasEnvRate
+      ? envRate
+      : DEFAULT_BASE_USD_TO_ARS;
+  const fallbackSource: ExchangeRateSource =
+    hasOverride || hasEnvRate ? 'configured' : 'fallback';
 
   if (
     (process.env.VITEST || process.env.NODE_ENV === 'test') &&

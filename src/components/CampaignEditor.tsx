@@ -1,5 +1,6 @@
 'use client';
 
+import { isWithinCampaignSchedule } from '@/core/services/campaignSchedule';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Users, Layers, Clock, Settings, Plus, Trash2, Send, Play, Pause,
@@ -21,7 +22,11 @@ import { v4 as uuidv4 } from 'uuid';
 import LeadImportModal from './LeadImportModal';
 import SendTestEmailModal from './SendTestEmailModal';
 import EditLeadModal from './EditLeadModal';
-import { buildMarketReviewConfirmOptions } from './MarketReviewNotice';
+import {countLeads, type LeadCount} from '@/core/services/leadOverview';
+import {useCampaignDispatch,formatNowInTimezone} from './useCampaignDispatch';
+import {useLeadPage} from './useLeadPage';
+import {LeadPageControls} from './LeadPageControls';
+import { loadReviewConfirmation } from './MarketReviewNotice';
 import { applyMarketReviewAckToOptions } from '@/core/services/MarketReviewGuard';
 import { filterNonCoreCustomColumns } from '@/core/utils/leadColumns';
 
@@ -29,89 +34,13 @@ interface CampaignEditorProps {
   campaign: Campaign;
   onUpdateCampaign: (updated: Campaign) => void;
   openCopilot: () => void;
-  leads?: Lead[];
+  leadCounts: LeadCount[];
+  revision: number;
   onRefreshLeads?: () => void;
   onBack?: () => void;
   allCampaigns?: Campaign[];
   onSelectCampaign?: (campaign: Campaign) => void;
   onCreateCampaign?: () => void;
-}
-
-interface DispatchLogItem {
-  status?: string;
-  error?: string;
-  leadEmail?: string;
-  senderEmail?: string;
-  subject?: string;
-  stepNumber?: number;
-  timestamp?: string;
-}
-
-interface DispatchResultState {
-  scheduledNotice?: string;
-  suppressedNotice?: string;
-  dailyLimitNotice?: string;
-  skippedCount?: number;
-  error?: string;
-  campaignId?: string;
-  totalPending?: number;
-  processed?: number;
-  sentCount?: number;
-  suppressedCount?: number;
-  logs?: DispatchLogItem[];
-}
-
-function isWithinCampaignSchedule(schedule?: Campaign['schedule'], now: Date = new Date()): boolean {
-  if (!schedule || !schedule.timing?.from || !schedule.timing?.to) return true;
-  try {
-    const tz = schedule.timezone || 'America/Buenos_Aires';
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
-      hour12: false,
-      weekday: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).formatToParts(now);
-    const weekdayStr = parts.find((p) => p.type === 'weekday')?.value || 'Mon';
-    const hourStr = parts.find((p) => p.type === 'hour')?.value || '00';
-    const minuteStr = parts.find((p) => p.type === 'minute')?.value || '00';
-    const dayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-    const currentDay = dayMap[weekdayStr] ?? now.getDay();
-    if (Array.isArray(schedule.days) && schedule.days.length > 0 && !schedule.days.includes(currentDay)) {
-      return false;
-    }
-    const currentMinutes = (parseInt(hourStr, 10) % 24) * 60 + parseInt(minuteStr, 10);
-    const [fromH, fromM] = schedule.timing.from.split(':').map((n) => parseInt(n, 10) || 0);
-    const [toH, toM] = schedule.timing.to.split(':').map((n) => parseInt(n, 10) || 0);
-    const fromMinutes = fromH * 60 + fromM;
-    const toMinutes = toH * 60 + toM;
-    if (fromMinutes <= toMinutes) {
-      return currentMinutes >= fromMinutes && currentMinutes <= toMinutes;
-    }
-    return currentMinutes >= fromMinutes || currentMinutes <= toMinutes;
-  } catch {
-    return true;
-  }
-}
-
-function formatNowInTimezone(timezone: string, now: Date): string {
-  try {
-    return new Intl.DateTimeFormat('es-AR', {
-      timeZone: timezone || 'UTC',
-      weekday: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(now);
-  } catch {
-    return new Intl.DateTimeFormat('es-AR', {
-      timeZone: 'UTC',
-      weekday: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(now);
-  }
 }
 
 const TIMEZONE_OPTIONS = [
@@ -130,12 +59,6 @@ const TIMEZONE_OPTIONS = [
   { value: 'UTC', label: 'UTC (Tiempo Universal)' },
 ];
 
-function computeJitterDelayMs(baseDelaySeconds: number, jitterSeconds: number): number {
-  const base = Math.max(0, baseDelaySeconds || 0);
-  const jitter = Math.max(0, jitterSeconds || 0);
-  return (base + (jitter > 0 ? Math.random() * jitter : 0)) * 1000;
-}
-
 const WEEKDAY_ITEMS = [
   { day: 1, labelEs: 'L', labelEn: 'Mon' },
   { day: 2, labelEs: 'M', labelEn: 'Tue' },
@@ -150,7 +73,8 @@ export default function CampaignEditor({
   campaign,
   onUpdateCampaign,
   openCopilot,
-  leads = [],
+  leadCounts,
+  revision,
   onRefreshLeads,
   onBack,
   allCampaigns = [],
@@ -163,7 +87,7 @@ export default function CampaignEditor({
   const isReadOnly = ROLE_PERMISSIONS[normalizeRole(user?.role)].isReadOnly;
 
   const [activePhase, setActivePhase] = useState<'leads' | 'sequences' | 'schedule' | 'options'>(() =>
-    leads.some((l) => l.campaignId === campaign.id) ? 'sequences' : 'leads'
+    countLeads(leadCounts,campaign.id)>0 ? 'sequences' : 'leads'
   );
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [activeVariantIndex, setActiveVariantIndex] = useState(0);
@@ -181,8 +105,6 @@ export default function CampaignEditor({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [previewSpintaxModal]);
 
-  const [isSending, setIsSending] = useState(false);
-  const [dispatchResult, setDispatchResult] = useState<DispatchResultState | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isTestEmailModalOpen, setIsTestEmailModalOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<Lead | null>(null);
@@ -197,8 +119,6 @@ export default function CampaignEditor({
 
   const subjectInputRef = useRef<HTMLInputElement>(null);
   const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const cancelSendRef = useRef(false);
-  const sleepResolveRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const initTimer = window.setTimeout(() => setLiveNowMs(Date.now()), 0);
@@ -287,7 +207,10 @@ export default function CampaignEditor({
   const bodySpam = activeVariant ? checkSpamWords(activeVariant.body, language) : [];
   const totalSpamWords = [...subjectSpam, ...bodySpam];
 
-  const campaignLeads = leads.filter(l => l.campaignId === campaign.id);
+  const page=useLeadPage(currentWorkspace.id,'campaignId='+encodeURIComponent(campaign.id),revision);
+  const campaignLeads=page.items;
+  const leadTotal=countLeads(leadCounts,campaign.id);
+  const pending=countLeads(leadCounts,campaign.id,'pending');
   const allRelevantLeads = campaignLeads;
   const availableLeads = allRelevantLeads;
 
@@ -636,13 +559,10 @@ export default function CampaignEditor({
   };
 
   const confirmMarketReview = async (mode: 'activate' | 'send' = 'send'): Promise<string[] | null> => {
-    const { eligibleLeads, countryCodes, confirmOptions } = buildMarketReviewConfirmOptions(
-      campaign,
-      leads,
-      isEs,
-      mode
-    );
-    if (eligibleLeads.length === 0) return [];
+    const review=await loadReviewConfirmation(campaign,currentWorkspace.id,isEs,mode).catch(()=>null);
+    if (!review) { showToast({title:isEs?'Revisión de mercado no disponible':'Market review unavailable',variant:'error'}); return null; }
+    const {count,countryCodes,confirmOptions}=review;
+    if (!count) return [];
     const confirmed = await confirm(confirmOptions);
     return confirmed ? countryCodes : null;
   };
@@ -681,262 +601,10 @@ export default function CampaignEditor({
     }
   };
 
-  const [sendProgress, setSendProgress] = useState<{ sent: number; total: number } | null>(null);
-
-  const sleepCancelable = (ms: number): Promise<void> => {
-    if (ms <= 0 || cancelSendRef.current) return Promise.resolve();
-    return new Promise((resolve) => {
-      const finish = () => {
-        sleepResolveRef.current = null;
-        resolve();
-      };
-      const timer = window.setTimeout(finish, ms);
-      sleepResolveRef.current = () => {
-        window.clearTimeout(timer);
-        finish();
-      };
-    });
-  };
-
-  const handleCancelRun = () => {
-    cancelSendRef.current = true;
-    sleepResolveRef.current?.();
-  };
-
-  const handleRunCampaign = async (
-    simulationOnly: boolean = false,
-    respectSchedule: boolean = false,
-    marketReviewConfirmed: boolean = false
-  ) => {
-    if (isReadOnly) return;
-    if (!simulationOnly && !respectSchedule && !isWithinCampaignSchedule(campaign.schedule)) {
-      const tz = campaign.schedule?.timezone || 'America/Buenos_Aires';
-      const nowLabel = formatNowInTimezone(tz, new Date());
-      const outConfirmed = await confirm({
-        title: isEs ? 'Enviar fuera de la ventana horaria' : 'Send outside scheduled window',
-        description: isEs
-          ? `La hora actual en ${tz} es ${nowLabel}, fuera de la franja configurada (${campaign.schedule?.timing?.from || '09:00'} - ${campaign.schedule?.timing?.to || '17:00'}). ¿Confirmás despachar igual ahora?`
-          : `Current time in ${tz} is ${nowLabel}, outside your configured window (${campaign.schedule?.timing?.from || '09:00'} - ${campaign.schedule?.timing?.to || '17:00'}). Dispatch immediately anyway?`,
-        confirmLabel: isEs ? 'Enviar fuera de ventana' : 'Send outside window',
-        cancelLabel: isEs ? 'Cancelar' : 'Cancel',
-        variant: 'danger',
-        initialFocus: 'cancel',
-      });
-      if (!outConfirmed) return;
-    }
-
-    if (!simulationOnly && !marketReviewConfirmed) {
-      const ackCountries = await confirmMarketReview('send');
-      if (ackCountries === null) return;
-    }
-
-    cancelSendRef.current = false;
-    setIsSending(true);
-    setDispatchResult(null);
-    const pendingTotal = campaignLeads.filter(l => l.status === 'pending' || l.status === 'sent' || l.status === 'opened').length;
-    setSendProgress({ sent: 0, total: pendingTotal });
-
-    try {
-      const batchSize = simulationOnly ? 50 : 5;
-      let cumulativeSent = 0;
-      let cumulativeProcessed = 0;
-      let cumulativeSuppressed = 0;
-      let cumulativeSkipped = 0;
-      const allLogs: DispatchLogItem[] = [];
-      let safetyIterations = 0;
-
-      while (safetyIterations < 200) {
-        if (cancelSendRef.current) break;
-        safetyIterations++;
-        const res = await fetch(
-          `/api/campaigns/${campaign.id}/send?workspaceId=${encodeURIComponent(currentWorkspace.id)}`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(user?.email ? { 'x-user-email': user.email } : {})
-            },
-            body: JSON.stringify({
-              simulationOnly,
-              batchSize,
-              respectSchedule,
-              workspaceId: currentWorkspace.id,
-              marketReviewAcknowledged: !simulationOnly
-            })
-          }
-        );
-        const data = await res.json();
-
-        if (!res.ok || data.error) {
-          const errMsg = data.error || (isEs ? 'Error enviando lote de campaña' : 'Batch send error');
-          setDispatchResult({ error: errMsg });
-          showToast({
-            title: isEs ? 'Error en envío' : 'Dispatch error',
-            description: errMsg,
-            variant: 'error'
-          });
-          break;
-        }
-
-        if (data.outsideScheduleWindow) {
-          const notice = isEs
-            ? `Campaña activada en espera: se enviará automáticamente en tu franja programada (${data.scheduledWindow}). El cron diario del servidor corre a las 13:00 UTC.`
-            : `Campaign armed: emails will dispatch automatically within your scheduled window (${data.scheduledWindow}). Server cron runs daily at 13:00 UTC.`;
-          setDispatchResult({ scheduledNotice: notice });
-          showToast({
-            title: isEs ? 'Campaña programada en espera' : 'Campaign scheduled',
-            description: data.scheduledWindow,
-            variant: 'info'
-          });
-          break;
-        }
-
-        cumulativeSent += data.sentCount || 0;
-        cumulativeProcessed += data.processed || 0;
-        cumulativeSuppressed += data.suppressedCount || 0;
-        cumulativeSkipped += data.skippedCount || 0;
-        if (Array.isArray(data.logs)) {
-          allLogs.push(...data.logs);
-        }
-
-        const totalTarget = Math.max(pendingTotal, cumulativeSent + (data.remainingPending || 0));
-        setSendProgress({ sent: cumulativeSent, total: totalTarget });
-
-        if (data.dailyLimitReached) {
-          const sentTodayVal = data.campaignSentToday ?? cumulativeSent;
-          const limitVal = data.campaignDailyLimit ?? campaign.schedule?.dailyLimit ?? 50;
-          const limitMsg = isEs
-            ? `Límite diario de la secuencia alcanzado (${sentTodayVal}/${limitVal}). Los envíos pendientes continuarán en la próxima jornada.`
-            : `Sequence daily limit reached (${sentTodayVal}/${limitVal}). Remaining leads will continue on the next cycle.`;
-          setDispatchResult({
-            campaignId: campaign.id,
-            totalPending: pendingTotal,
-            processed: cumulativeProcessed,
-            sentCount: cumulativeSent,
-            suppressedCount: cumulativeSuppressed,
-            skippedCount: cumulativeSkipped,
-            dailyLimitNotice: limitMsg,
-            logs: allLogs,
-          });
-          showToast({
-            title: isEs ? 'Límite diario alcanzado' : 'Daily limit reached',
-            description: `${sentTodayVal}/${limitVal}`,
-            variant: 'info',
-          });
-          break;
-        }
-
-        if (!data.remainingPending || data.remainingPending <= 0 || data.sentCount === 0 || cancelSendRef.current) {
-          const firstErrorLog = allLogs.find(l => l.status === 'error');
-          const suppressedTotal =
-            cumulativeSuppressed || allLogs.filter(l => l.status === 'suppressed').length;
-
-          if (cumulativeSent === 0 && firstErrorLog?.error) {
-            setDispatchResult({
-              error: `Fallo SMTP: ${firstErrorLog.error}`,
-              suppressedCount: suppressedTotal,
-              skippedCount: cumulativeSkipped,
-            });
-            showToast({
-              title: isEs ? 'Fallo SMTP' : 'SMTP failure',
-              description: firstErrorLog.error,
-              variant: 'error'
-            });
-          } else if (cumulativeSent === 0 && suppressedTotal > 0) {
-            const suppressedNotice = isEs
-              ? `${suppressedTotal} destinatario(s) excluido(s) por lista de exclusión. No se realizaron envíos.`
-              : `${suppressedTotal} recipient(s) skipped by suppression list. No emails were sent.`;
-            setDispatchResult({
-              campaignId: campaign.id,
-              totalPending: pendingTotal,
-              processed: cumulativeProcessed,
-              sentCount: 0,
-              suppressedCount: suppressedTotal,
-              skippedCount: cumulativeSkipped,
-              suppressedNotice,
-              logs: allLogs
-            });
-            showToast({
-              title: isEs ? 'Envíos omitidos por supresión' : 'Skipped due to suppression',
-              description: suppressedNotice,
-              variant: 'info'
-            });
-          } else {
-            const suppressedNotice =
-              suppressedTotal > 0
-                ? isEs
-                  ? `${suppressedTotal} destinatario(s) omitido(s) por lista de exclusión.`
-                  : `${suppressedTotal} recipient(s) skipped by suppression list.`
-                : undefined;
-            setDispatchResult({
-              campaignId: campaign.id,
-              totalPending: pendingTotal,
-              processed: cumulativeProcessed,
-              sentCount: cumulativeSent,
-              suppressedCount: suppressedTotal,
-              skippedCount: cumulativeSkipped,
-              suppressedNotice,
-              logs: allLogs
-            });
-            showToast({
-              title: cancelSendRef.current
-                ? isEs
-                  ? 'Envío detenido'
-                  : 'Dispatch stopped'
-                : simulationOnly
-                  ? isEs
-                    ? 'Simulación completada'
-                    : 'Simulation complete'
-                  : isEs
-                    ? 'Envío completado'
-                    : 'Dispatch complete',
-              description: isEs
-                ? `${cumulativeSent} correos procesados${cumulativeSkipped > 0 ? ` · ${cumulativeSkipped} omitidos por dominio` : ''}`
-                : `${cumulativeSent} emails processed${cumulativeSkipped > 0 ? ` · ${cumulativeSkipped} domain-skipped` : ''}`,
-              variant: 'success'
-            });
-          }
-          break;
-        }
-
-        if (!simulationOnly) {
-          const baseDelay = Number(campaign.schedule?.batchDelaySeconds) || 0;
-          const jitter = Number(campaign.schedule?.jitterSeconds) || 0;
-          const waitMs = computeJitterDelayMs(baseDelay, jitter);
-          if (waitMs > 0) {
-            await sleepCancelable(waitMs);
-          }
-        }
-      }
-
-      const refreshed = await fetch(
-        `/api/campaigns/${campaign.id}?workspaceId=${encodeURIComponent(currentWorkspace.id)}`
-      ).then(r => r.json());
-      if (refreshed && refreshed.id) {
-        onUpdateCampaign(refreshed);
-      }
-      if (onRefreshLeads) onRefreshLeads();
-    } catch (err: unknown) {
-      console.error(err);
-      const errMsg =
-        err instanceof Error
-          ? err.message
-          : isEs
-            ? 'Error de red durante el envío'
-            : 'Network error during dispatch';
-      setDispatchResult({ error: errMsg });
-      showToast({
-        title: isEs ? 'Error de envío' : 'Dispatch error',
-        description: errMsg,
-        variant: 'error'
-      });
-    } finally {
-      cancelSendRef.current = false;
-      sleepResolveRef.current = null;
-      setIsSending(false);
-      setSendProgress(null);
-    }
-  };
+  const {isSending,dispatchResult,setDispatchResult,sendProgress,handleCancelRun,handleRunCampaign}=useCampaignDispatch({
+    campaign,workspaceId:currentWorkspace.id,isReadOnly,isEs,confirmMarketReview,onUpdateCampaign,onRefreshLeads,
+    eligibleCount:pending+countLeads(leadCounts,campaign.id,'sent')+countLeads(leadCounts,campaign.id,'opened'),
+  });
 
   const insertVariable = (variable: string, field: 'subject' | 'body') => {
     if (isReadOnly || !activeVariant) return;
@@ -1235,6 +903,7 @@ export default function CampaignEditor({
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto p-6 lg:p-8 max-w-7xl mx-auto w-full">
         {/* PHASE 1: LEADS */}
+        {activePhase === 'leads' && <LeadPageControls page={page} isEs={isEs} />}
         {activePhase === 'leads' && (
           <div className="space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#D6E2DC] pb-4">
@@ -1257,7 +926,7 @@ export default function CampaignEditor({
                   <span>{isEs ? 'Importar (Google Sheets / CSV)' : 'Import (Google Sheets / CSV)'}</span>
                 </button>
 
-                {campaignLeads.length > 0 && (
+                {leadTotal > 0 && (
                   <>
                     <button
                       type="button"
@@ -1287,13 +956,13 @@ export default function CampaignEditor({
                 )}
 
                 <div className="text-xs text-[#475D54] font-mono tabular-nums pl-2 border-l border-[#D6E2DC]">
-                  {campaignLeads.length} leads
+                  {leadTotal} leads
                 </div>
               </div>
             </div>
 
             {/* Campaign Leads Status Banner */}
-            {campaignLeads.length > 0 && (
+            {leadTotal > 0 && (
               <div className="flex items-center justify-between p-3.5 bg-white border border-[#D6E2DC] shadow-sm rounded-xl text-xs">
                 <div className="flex items-center gap-4">
                   <div className="flex items-center gap-1.5">
@@ -1301,9 +970,7 @@ export default function CampaignEditor({
                     <span className="text-[#475D54]">{isEs ? 'Enviados:' : 'Sent:'}</span>
                     <span className="font-bold text-[#14213D] font-mono tabular-nums">
                       {
-                        campaignLeads.filter((l) =>
-                          ['sent', 'opened', 'replied', 'completed'].includes(l.status)
-                        ).length
+                        leadTotal-pending-countLeads(leadCounts,campaign.id,'unsubscribed')-countLeads(leadCounts,campaign.id,'bounced')
                       }
                     </span>
                   </div>
@@ -1311,13 +978,13 @@ export default function CampaignEditor({
                     <span className="w-2 h-2 rounded-full bg-amber-500" />
                     <span className="text-[#475D54]">{isEs ? 'Pendientes:' : 'Pending:'}</span>
                     <span className="font-bold text-[#14213D] font-mono tabular-nums">
-                      {campaignLeads.filter((l) => l.status === 'pending').length}
+                      {pending}
                     </span>
                   </div>
                 </div>
 
-                {campaignLeads.filter((l) => l.status === 'pending').length === 0 &&
-                  campaignLeads.length > 0 && (
+                {pending === 0 &&
+                  leadTotal > 0 && (
                     <span className="inline-flex items-center gap-1.5 text-[11px] text-[#14213D] font-medium bg-[#E6F6EE] border border-[#B3E2CA] px-3 py-1 rounded-lg">
                       <CheckCircle2 className="w-3.5 h-3.5 text-[#14213D]" />
                       <span>
@@ -1363,7 +1030,7 @@ export default function CampaignEditor({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#D6E2DC] text-[#14213D]">
-                    {campaignLeads.length === 0 ? (
+                    {leadTotal === 0 ? (
                       <tr>
                         <td
                           colSpan={8 + tableCustomColumns.length}

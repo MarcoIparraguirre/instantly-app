@@ -6,6 +6,7 @@ import { CopilotActionRegistry } from './CopilotActionRegistry';
 import { AiOutreachService } from '../services/AiOutreachService';
 
 export interface CopilotChatInput {
+  workspaceId?: string;
   message?: string;
   campaignId?: string;
   actionApproval?: ActionApproval;
@@ -33,9 +34,9 @@ export class CopilotService {
     const { message, campaignId, actionApproval } = input;
     const campaign = campaignId
       ? await this.campaignRepo.getCampaignById(campaignId)
-      : (await this.campaignRepo.getCampaigns())[0];
+      : (await this.campaignRepo.getCampaigns(input.workspaceId))[0];
 
-    if (!campaign) {
+    if (!campaign || (input.workspaceId && (campaign.workspaceId || 'ws-primary') !== input.workspaceId)) {
       throw new Error('No campaign found');
     }
 
@@ -283,7 +284,7 @@ export class CopilotService {
       userText.includes('salud')
     ) {
       const leads = await this.leadRepo.getLeads(campaign.id);
-      const accounts = await this.accountRepo.getAccounts();
+      const accounts = await this.accountRepo.getAccounts(campaign.workspaceId);
       const pendingLeads = leads.filter(l => l.status === 'pending').length;
 
       if (isSpanish) {

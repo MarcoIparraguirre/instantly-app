@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { types as utilTypes } from 'util';
 import { v4 as uuidv4 } from 'uuid';
-import { validateWebhookUrl } from '@/core/security/ssrfValidator';
+import { requestPublicUrl, validateWebhookUrl } from '@/core/security/ssrfValidator';
 import { ITemplateRenderer, TemplateRenderer } from '@/core/services/TemplateRenderer';
 import { ISpintaxService, SpintaxService } from '@/core/services/SpintaxService';
 import { supabase } from '@/core/supabase/client';
@@ -429,7 +429,7 @@ export class MultichannelDispatcherService {
     const envWebhook = process.env.WHATSAPP_WEBHOOK_URL?.trim() || '';
     const webhookUrl = explicitWebhook || envWebhook;
     const webhookSecret =
-      params.whatsappWebhookSecret?.trim() || process.env.WHATSAPP_WEBHOOK_SECRET?.trim() || '';
+      params.whatsappWebhookSecret?.trim() || (!explicitWebhook && process.env.WHATSAPP_WEBHOOK_SECRET?.trim()) || '';
 
     const useCloudApi = Boolean(!explicitWebhook && accessToken && phoneNumberId);
 
@@ -467,7 +467,7 @@ export class MultichannelDispatcherService {
             ? AbortSignal.timeout(5000)
             : undefined;
 
-        const res = await fetch(graphUrl, {
+        const res = await requestPublicUrl(graphUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -549,9 +549,10 @@ export class MultichannelDispatcherService {
           'Content-Type': 'application/json',
           'User-Agent': 'MiSender-Multichannel/1.0'
         };
-        if (accessToken) {
-          headers.apikey = accessToken;
-          headers.Authorization = `Bearer ${accessToken}`;
+        const connectorToken = explicitWebhook ? params.whatsappAccessToken : accessToken;
+        if (connectorToken) {
+          headers.apikey = connectorToken;
+          headers.Authorization = `Bearer ${connectorToken}`;
         }
         if (webhookSecret) {
           headers['X-MiSender-Signature'] = createHmacSignature(bodyStr, webhookSecret);
@@ -562,7 +563,7 @@ export class MultichannelDispatcherService {
             ? AbortSignal.timeout(5000)
             : undefined;
 
-        const res = await fetch(webhookUrl, {
+        const res = await requestPublicUrl(webhookUrl, {
           method: 'POST',
           headers,
           body: bodyStr,
@@ -618,15 +619,18 @@ export class MultichannelDispatcherService {
 
   private async saveTask(task: SalesTask): Promise<void> {
     const store = getTaskStore();
-    store.tasks.unshift(task);
+
 
     if (shouldUseSupabase()) {
       try {
-        await supabase.from('multichannel_tasks').upsert(mapTaskToDbRow(task), { onConflict: 'id' });
-      } catch {
-        // Fallback store already persisted the task safely
+        const { error } = await supabase.from('multichannel_tasks').upsert(mapTaskToDbRow(task), { onConflict: 'id' });
+        if (error) throw error;
+        return;
+      } catch (err) {
+        if (process.env.NODE_ENV === 'production') throw err;
       }
     }
+    store.tasks.unshift(task);
   }
 
   async getTasks(filter?: SalesTaskFilter): Promise<SalesTask[]> {
@@ -653,11 +657,12 @@ export class MultichannelDispatcherService {
         }
 
         const { data, error } = await query;
-        if (!error && Array.isArray(data)) {
+        if (error) throw error;
+        if (Array.isArray(data)) {
           return data.map(row => mapDbRowToTask(row as Record<string, unknown>));
         }
       } catch {
-        // Fallback to in-memory/globalThis store
+        if (process.env.NODE_ENV === 'production') throw new Error('Task lookup unavailable');
       }
     }
 
@@ -705,6 +710,7 @@ export class MultichannelDispatcherService {
           query = query.eq('campaign_id', options.campaignId);
         }
         const { data, error } = await query.maybeSingle();
+        if (error) throw error;
         if (!error && data) {
           const existing = mapDbRowToTask(data as Record<string, unknown>);
           updated = {
@@ -713,17 +719,18 @@ export class MultichannelDispatcherService {
             completedAt,
             ...(options?.notes !== undefined ? { notes: options.notes } : {})
           };
-          await supabase
+          const { error: writeError } = await supabase
             .from('multichannel_tasks')
             .update({
               status: 'completed',
               completed_at: completedAt,
               ...(options?.notes !== undefined ? { notes: options.notes } : {})
             })
-            .eq('id', taskId);
+            .eq('id', taskId).eq('workspace_id', existing.workspaceId);
+          if (writeError) throw writeError;
         }
-      } catch {
-        // Fallback store handles local state
+      } catch (err) {
+        if (process.env.NODE_ENV === 'production') throw err;
       }
     }
 

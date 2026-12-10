@@ -12,7 +12,14 @@ import { WebhookDispatcherService } from './WebhookDispatcherService';
 import { CampaignRunResult, DispatchLog } from '@/lib/emailEngine';
 import { generateTrackingSignature, generateUnsubscribeSignature } from '../security/crypto';
 
+import { getEligibleLeadsForDispatch } from './MarketReviewGuard';
+import { isWithinCampaignSchedule } from './campaignSchedule';
+import type { Lead } from '@/types';
+import { leadFromRow } from '../storage/supabase/SupabaseLeadRepository';
+import { campaignAudience } from './campaignAudience';
+
 export interface DispatchOptions {
+  leads?: Lead[];
   simulationOnly?: boolean;
   batchSize?: number;
   respectSchedule?: boolean;
@@ -37,58 +44,6 @@ export class CampaignDispatcher implements ICampaignDispatcher {
     private webhookDispatcher?: WebhookDispatcherService
   ) {}
 
-  private isWithinSchedule(schedule?: {
-    days: number[];
-    timing: { from: string; to: string };
-    timezone: string;
-  }): boolean {
-    if (!schedule || !schedule.timing?.from || !schedule.timing?.to) return true;
-    try {
-      const tz = schedule.timezone || 'America/Buenos_Aires';
-      const now = new Date();
-      const formatter = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        hour12: false,
-        weekday: 'short',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
-      const parts = formatter.formatToParts(now);
-      const weekdayStr = parts.find(p => p.type === 'weekday')?.value || 'Mon';
-      const hourStr = parts.find(p => p.type === 'hour')?.value || '00';
-      const minuteStr = parts.find(p => p.type === 'minute')?.value || '00';
-
-      const dayMap: Record<string, number> = {
-        Sun: 0,
-        Mon: 1,
-        Tue: 2,
-        Wed: 3,
-        Thu: 4,
-        Fri: 5,
-        Sat: 6
-      };
-      const currentDay = dayMap[weekdayStr] ?? now.getDay();
-      if (Array.isArray(schedule.days) && schedule.days.length > 0 && !schedule.days.includes(currentDay)) {
-        return false;
-      }
-
-      const currentMinutes = (parseInt(hourStr, 10) % 24) * 60 + parseInt(minuteStr, 10);
-      const [fromH, fromM] = schedule.timing.from.split(':').map(n => parseInt(n, 10) || 0);
-      const [toH, toM] = schedule.timing.to.split(':').map(n => parseInt(n, 10) || 0);
-      const fromMinutes = fromH * 60 + fromM;
-      const toMinutes = toH * 60 + toM;
-
-      if (fromMinutes <= toMinutes) {
-        return currentMinutes >= fromMinutes && currentMinutes <= toMinutes;
-      } else {
-        // Window crosses midnight (e.g. 22:00 to 04:00)
-        return currentMinutes >= fromMinutes || currentMinutes <= toMinutes;
-      }
-    } catch {
-      return true;
-    }
-  }
-
   private getDateKeyInTimezone(date: Date, timeZone: string): string {
     try {
       return new Intl.DateTimeFormat('en-CA', {
@@ -108,42 +63,54 @@ export class CampaignDispatcher implements ICampaignDispatcher {
   }
 
   async dispatchStep(campaignId: string, options?: DispatchOptions): Promise<CampaignRunResult> {
+    const durable = process.env.NODE_ENV === 'production' && !options?.simulationOnly;
     const campaign = await this.campaignRepo.getCampaignById(campaignId);
     if (!campaign) {
       throw new Error(`Campaign ${campaignId} not found`);
     }
 
-    const allLeads = await this.leadRepo.getLeads(campaignId, campaign.workspaceId);
+    if (!options?.simulationOnly && process.env.NODE_ENV === 'production') {
+      const { resolveWorkspaceById } = await import('./WorkspaceQuotaService');
+      const ws = await resolveWorkspaceById(campaign.workspaceId || 'ws-primary');
+      if (!ws || !(ws.subscriptionStatus === 'active' ||
+        (ws.subscriptionStatus === 'trialing' && ws.trialEndsAt && Date.parse(ws.trialEndsAt) > Date.now()))) {
+        throw new Error('Workspace is ineligible for delivery');
+      }
+    }
+
+    let allLeads = options?.leads;
+    let eligibleCount: number | undefined;
+    let storedDailyCount: number | undefined;
+    if (process.env.NODE_ENV === 'production') {
+      const {supabase} = await import('../supabase/client');
+      const args = {p_workspace:campaign.workspaceId, p_campaign:campaignId};
+      const day = await supabase.rpc('campaign_daily_contacts',{...args,p_zone:campaign.schedule?.timezone || 'America/Buenos_Aires'});
+      if (day.error || !Number.isSafeInteger(day.data)) throw new Error('Campaign delivery count unavailable');
+      storedDailyCount = day.data;
+      if (!allLeads) {
+        const [candidates,audience] = await Promise.all([
+          supabase.rpc('dispatch_candidates',{...args,p_limit:options?.batchSize || 100,p_preview:Boolean(options?.simulationOnly)}),
+          campaignAudience(campaign,this.leadRepo),
+        ]);
+        if (candidates.error) throw new Error('Dispatch candidates unavailable');
+        allLeads = (candidates.data || []).map(leadFromRow);
+        eligibleCount = audience.count;
+      }
+    }
+    allLeads ??= await this.leadRepo.getLeads(campaignId, campaign.workspaceId);
     const now = Date.now();
+    const readyLeads = getEligibleLeadsForDispatch(campaign, allLeads, now);
+    const totalPending = eligibleCount ?? readyLeads.length;
 
-    // Select leads ready for dispatch:
-    // 1. Initial pending leads on step 1
-    // 2. Sent or opened leads where waitDays have elapsed for the next step
-    const readyLeads = allLeads.filter(lead => {
-      if (lead.status === 'pending') {
-        return true;
-      }
-      if ((lead.status === 'sent' || lead.status === 'opened') && lead.lastContactedAt) {
-        const nextStepNum = lead.currentStep || 1;
-        const nextStep = campaign.steps.find(s => s.stepNumber === nextStepNum);
-        if (!nextStep) return false;
-
-        const waitMs = (nextStep.waitDays || 0) * 86400000;
-        const elapsedMs = now - new Date(lead.lastContactedAt).getTime();
-        return elapsedMs >= waitMs;
-      }
-      return false;
-    });
-
-    if (options?.respectSchedule && !this.isWithinSchedule(campaign.schedule)) {
+    if (options?.respectSchedule && !isWithinCampaignSchedule(campaign.schedule)) {
       const fromStr = campaign.schedule?.timing?.from || '09:00';
       const toStr = campaign.schedule?.timing?.to || '17:00';
       return {
         campaignId,
-        totalPending: readyLeads.length,
+        totalPending,
         processed: 0,
         sentCount: 0,
-        remainingPending: readyLeads.length,
+        remainingPending: totalPending,
         outsideScheduleWindow: true,
         scheduledWindow: `${fromStr} - ${toStr}`,
         logs: []
@@ -153,7 +120,7 @@ export class CampaignDispatcher implements ICampaignDispatcher {
     const scheduleTimezone = campaign.schedule?.timezone || 'America/Buenos_Aires';
     const todayKey = this.getDateKeyInTimezone(new Date(now), scheduleTimezone);
     const sentStatuses = new Set(['sent', 'opened', 'replied', 'completed']);
-    const campaignSentToday = allLeads.filter((l) => {
+    const campaignSentToday = storedDailyCount ?? allLeads.filter((l) => {
       if (!l.lastContactedAt || !sentStatuses.has(l.status)) return false;
       const d = new Date(l.lastContactedAt);
       if (Number.isNaN(d.getTime())) return false;
@@ -162,7 +129,7 @@ export class CampaignDispatcher implements ICampaignDispatcher {
 
     const configuredDailyLimit = Number(campaign.schedule?.dailyLimit) || 0;
     const requestedBatchSize =
-      options?.batchSize && options.batchSize > 0 ? options.batchSize : readyLeads.length;
+      Math.min(100, options?.batchSize && options.batchSize > 0 ? options.batchSize : readyLeads.length);
     let effectiveBatchSize = requestedBatchSize;
 
     if (configuredDailyLimit > 0 && !options?.simulationOnly) {
@@ -170,13 +137,13 @@ export class CampaignDispatcher implements ICampaignDispatcher {
       if (remainingDailyQuota <= 0) {
         return {
           campaignId,
-          totalPending: readyLeads.length,
+          totalPending,
           processed: 0,
           sentCount: 0,
           bouncedCount: 0,
           suppressedCount: 0,
           skippedCount: 0,
-          remainingPending: readyLeads.length,
+          remainingPending: totalPending,
           dailyLimitReached: true,
           campaignSentToday,
           campaignDailyLimit: configuredDailyLimit,
@@ -186,16 +153,15 @@ export class CampaignDispatcher implements ICampaignDispatcher {
       effectiveBatchSize = Math.min(requestedBatchSize, remainingDailyQuota);
     }
 
-    const leads = readyLeads.slice(0, effectiveBatchSize);
+    const leads = readyLeads.slice(0, Math.min(effectiveBatchSize, 100));
     const allAccounts = await this.accountRepo.getAccounts(campaign.workspaceId);
-    let accounts = allAccounts.filter(
+    const accounts = allAccounts.filter(
       a => campaign.senderAccountIds.length === 0 || campaign.senderAccountIds.includes(a.id)
     );
 
-    if (accounts.length === 0 && allAccounts.length > 0) {
-      accounts = allAccounts.filter(a => a.status === 'active' || !a.status);
-      if (accounts.length === 0) {
-        accounts = allAccounts;
+    for (const account of accounts) {
+      if ((durable && !account.lastUsedAt) || (account.lastUsedAt && this.getDateKeyInTimezone(new Date(account.lastUsedAt), 'UTC') !== this.getDateKeyInTimezone(new Date(now), 'UTC'))) {
+        account.sentToday = 0;
       }
     }
 
@@ -225,9 +191,10 @@ export class CampaignDispatcher implements ICampaignDispatcher {
       }
     }
 
-    for (const lead of leads) {
+    for (const candidate of leads) {
+      const lead = options?.simulationOnly ? structuredClone(candidate) : candidate;
       // 1. Check Global Blocklist
-      if (this.blocklistRepo && (await this.blocklistRepo.isBlocked(lead.email))) {
+      if (this.blocklistRepo && (await this.blocklistRepo.isBlocked(lead.email, campaign.workspaceId))) {
         lead.status = 'unsubscribed';
         if (lead.customVariables) {
           if ('ESTADO' in lead.customVariables) {
@@ -236,7 +203,7 @@ export class CampaignDispatcher implements ICampaignDispatcher {
             lead.customVariables = { ...lead.customVariables, Estado: 'Desuscrito' };
           }
         }
-        await this.leadRepo.updateLead(lead);
+        if (!options?.simulationOnly) await this.leadRepo.updateLead(lead);
         suppressedCount++;
         logs.push({
           timestamp: new Date().toISOString(),
@@ -341,7 +308,7 @@ export class CampaignDispatcher implements ICampaignDispatcher {
         }
 
         const trackPixel = campaign.openTracking !== false
-          ? `<img src="${baseUrl.replace(/\/$/, '')}/api/track/open?leadId=${encodeURIComponent(lead.id)}&campaignId=${encodeURIComponent(campaign.id)}" width="1" height="1" alt="" style="display:none;" />`
+          ? `<img src="${baseUrl.replace(/\/$/, '')}/api/track/open?leadId=${encodeURIComponent(lead.id)}&campaignId=${encodeURIComponent(campaign.id)}&sig=${generateTrackingSignature('open/' + campaign.id, lead.id)}" width="1" height="1" alt="" style="display:none;" />`
           : '';
 
         const unsubFooter = unsubUrl
@@ -361,6 +328,17 @@ export class CampaignDispatcher implements ICampaignDispatcher {
       if (unsubUrl) {
         emailHeaders['List-Unsubscribe'] = `<${unsubUrl}>`;
         emailHeaders['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+      }
+
+      if (durable && isMockAccount) { skippedCount++; continue; }
+      const database = durable ? (await import('../supabase/client')).supabase : null;
+      if (database) {
+        const { data, error } = await database.rpc('reserve_delivery', {
+          p_campaign: campaign.id, p_workspace: campaign.workspaceId || 'ws-primary',
+          p_lead: lead.id, p_step: step.stepNumber, p_sender: sender.id,
+        });
+        if (error) throw new Error('Delivery reservation unavailable');
+        if (!data) { skippedCount++; continue; }
       }
 
       const result = await mailer.send(sender, {
@@ -386,6 +364,8 @@ export class CampaignDispatcher implements ICampaignDispatcher {
           status: result.mode === 'simulated' ? 'simulated' : 'sent'
         });
 
+        if (isMockAccount || result.mode === 'simulated') continue;
+
         // Multistep sequence advancement
         const nextStepNum = step.stepNumber + 1;
         const hasNextStep = campaign.steps.some(s => s.stepNumber === nextStepNum);
@@ -406,24 +386,30 @@ export class CampaignDispatcher implements ICampaignDispatcher {
             lead.customVariables = { ...lead.customVariables, Estado: statusText };
           }
         }
-        await this.leadRepo.updateLead(lead);
+        if (database) {
+          const { error } = await database.rpc('finish_delivery', {
+            p_campaign: campaign.id, p_lead: lead.id, p_step: step.stepNumber,
+            p_status: lead.status, p_next: lead.currentStep, p_label: hasNextStep ? 'Enviado' : 'Completado',
+          });
+          if (error) throw new Error('Delivery accepted but not finalized');
+        } else await this.leadRepo.updateLead(lead);
 
         sentCount++;
         sender.sentToday = (sender.sentToday || 0) + 1;
         sender.totalSent = (sender.totalSent || 0) + 1;
         sender.lastUsedAt = new Date().toISOString();
-        await this.accountRepo.saveAccount(sender);
+        if (!database) await this.accountRepo.saveAccount(sender);
 
         // Dispatch Webhook in background
         if (this.webhookDispatcher) {
-          this.webhookDispatcher.trigger('email.sent', {
+          await this.webhookDispatcher.trigger('email.sent', {
             campaignId: campaign.id,
             campaignName: campaign.name,
             leadEmail: lead.email,
             senderEmail: sender.email,
             subject: finalSubject,
             stepNumber: step.stepNumber
-          }).catch(() => {});
+          }, campaign.workspaceId || 'ws-primary').catch(() => {});
         }
       } else {
         logs.push({
@@ -436,6 +422,13 @@ export class CampaignDispatcher implements ICampaignDispatcher {
           error: result.error || 'Dispatch error'
         });
 
+        if (database && result.temporaryRejection) {
+          // SMTP explicitly refused this attempt. An ambiguous disconnect retains the reservation.
+          const { error } = await database.from('dispatch_attempts').delete()
+            .eq('campaign_id', campaign.id).eq('lead_id', lead.id).eq('step_number', step.stepNumber).eq('state', 'reserved');
+          if (error) throw new Error('Could not schedule a retry after SMTP rejection');
+        }
+        if (!result.permanentRecipientFailure || isMockAccount) continue;
         lead.status = 'bounced';
         lead.lastContactedAt = new Date().toISOString();
         if (lead.customVariables) {
@@ -445,29 +438,35 @@ export class CampaignDispatcher implements ICampaignDispatcher {
             lead.customVariables = { ...lead.customVariables, Estado: 'Rebotado' };
           }
         }
-        await this.leadRepo.updateLead(lead);
+        if (database) {
+          const { error } = await database.rpc('finish_delivery', {
+            p_campaign: campaign.id, p_lead: lead.id, p_step: step.stepNumber,
+            p_status: 'bounced', p_next: lead.currentStep, p_label: 'Rebotado',
+          });
+          if (error) throw new Error('Could not finalize permanent rejection');
+        } else await this.leadRepo.updateLead(lead);
         bouncedCount++;
         sender.bounceCount = (sender.bounceCount || 0) + 1;
-        await this.accountRepo.saveAccount(sender);
+        if (!database) await this.accountRepo.saveAccount(sender);
 
         // Trigger Webhook for bounced lead
         if (this.webhookDispatcher) {
-          this.webhookDispatcher.trigger('lead.bounced', {
+          await this.webhookDispatcher.trigger('lead.bounced', {
             campaignId: campaign.id,
             leadEmail: lead.email,
             error: result.error
-          }).catch(() => {});
+          }, campaign.workspaceId || 'ws-primary').catch(() => {});
         }
       }
     }
 
     campaign.stats.sent += sentCount;
     campaign.stats.bounced = (campaign.stats.bounced || 0) + bouncedCount;
-    await this.campaignRepo.saveCampaign(campaign);
+    if (!durable && (sentCount || bouncedCount)) await this.campaignRepo.saveCampaign(campaign);
 
     const remainingPending = Math.max(
       0,
-      readyLeads.length - sentCount - bouncedCount - suppressedCount - skippedCount
+      totalPending - sentCount - bouncedCount - suppressedCount - skippedCount
     );
     const finalSentToday = campaignSentToday + sentCount;
     const dailyLimitReached =
@@ -478,7 +477,7 @@ export class CampaignDispatcher implements ICampaignDispatcher {
 
     return {
       campaignId,
-      totalPending: readyLeads.length,
+      totalPending,
       processed: leads.length,
       sentCount,
       bouncedCount,

@@ -101,15 +101,26 @@ export function buildMarketReviewConfirmOptions(
   const campaignLeads = leads.filter((l) => l.campaignId === campaign.id);
   const eligibleLeads = getEligibleLeadsForDispatch(campaign, campaignLeads);
   const countryCodes = collectCampaignCountryCodes(eligibleLeads);
-  const warningText = getMarketReviewWarning(countryCodes, isEs);
-  const count = eligibleLeads.length;
+  return {eligibleLeads,...reviewConfirmation(eligibleLeads.length,countryCodes,isEs,mode)};
+}
+
+export async function loadReviewConfirmation(campaign: Campaign, workspace: string, isEs: boolean, mode: 'activate'|'send') {
+  const url = new URLSearchParams({view:'review',workspaceId:workspace,campaignId:campaign.id});
+  const res=await fetch('/api/leads?'+url,{cache:'no-store'});
+  if (!res.ok) throw new Error(isEs?'No se pudo verificar el mercado de la campaña.':'Campaign market review unavailable.');
+  const {count,countries}=await res.json();
+  return reviewConfirmation(count,countries,isEs,mode);
+}
+
+function reviewConfirmation(count:number,countryCodes:string[],isEs:boolean,mode:'activate'|'send') {
+  const warningText=getMarketReviewWarning(countryCodes,isEs);
 
   const scopePrefix = isEs
     ? `Destinatarios elegibles en este envío/activación: ${count}. `
     : `Eligible recipients for this action: ${count}. `;
 
   return {
-    eligibleLeads,
+    count,
     countryCodes,
     confirmOptions: {
       title: isEs ? 'Revisión del mercado pendiente' : 'Market review pending',

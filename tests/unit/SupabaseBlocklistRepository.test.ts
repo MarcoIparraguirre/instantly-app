@@ -22,6 +22,7 @@ describe('SupabaseBlocklistRepository', () => {
 
   it('surfaces lookup errors instead of allowing a possibly suppressed address', async () => {
     const query = {
+      eq: vi.fn().mockReturnThis(),
       in: vi.fn(() => ({
         limit: vi.fn().mockResolvedValue({
           data: null,

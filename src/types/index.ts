@@ -308,6 +308,9 @@ export interface Workspace {
   maxLeads?: number;
   billingProvider?: string;
   billingSubscriptionId?: string;
+  billingCycle?: BillingCycle;
+  currentPeriodEnd?: string;
+  billingCustomerId?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -533,6 +536,7 @@ export interface WebhookItem {
 }
 
 export interface WarmupLog {
+  workspaceId?: string;
   id: string;
   fromAccountId: string;
   toAccountId: string;

@@ -1,3 +1,4 @@
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { checkRateLimit } from '@/core/security/rateLimiter';
@@ -34,12 +35,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     const toEmail = rawToEmail.toLowerCase();
 
-    const { searchParams } = new URL(req.url);
-    const requestedWs =
-      searchParams.get('workspaceId')?.trim() ||
-      (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      undefined;
+    const auth = await authorizeWorkspaceRequest(req, { bodyWorkspaceId: body?.workspaceId, fallbackWorkspaceId: 'ws-primary' });
+    if (!auth.ok) return auth.response;
+    const requestedWs = auth.workspaceId;
 
     const campaign = await container.campaignRepo.getCampaignById(id);
     if (!campaign) {
@@ -58,7 +56,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       a => campaign.senderAccountIds.length === 0 || campaign.senderAccountIds.includes(a.id)
     );
 
-    const sender = accounts[0] || allAccounts[0];
+    const sender = accounts[0];
     if (!sender) {
       return NextResponse.json({ error: 'No sender mailbox configured' }, { status: 400 });
     }

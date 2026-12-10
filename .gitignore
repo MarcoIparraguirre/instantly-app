@@ -43,3 +43,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+**/.next/
+AUDITORIA_PRODUCCION_2026-12-09.md

@@ -209,7 +209,7 @@ describe('unsubscribe and suppression protections', () => {
     const response = await putLeads(request);
 
     expect(response.status).toBe(200);
-    expect(await blocklistRepo.isBlocked(lead.email)).toBe(true);
+    expect(await blocklistRepo.isBlocked(lead.email, lead.workspaceId)).toBe(true);
   });
 
   it('does not reimport a contact present in the suppression list', async () => {

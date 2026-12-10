@@ -383,6 +383,7 @@ describe('AiOutreachService, AI API Routes & CopilotService', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           campaignId: 'camp-99',
+          workspaceId: 'ws-alpha',
           language: 'es',
           tone: 'consultative',
           saveToLeads: true,

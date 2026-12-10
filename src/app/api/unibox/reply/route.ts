@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const { searchParams } = new URL(req.url);
-    const workspaceId =
-      (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
-      searchParams.get('workspaceId')?.trim() ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      'ws-primary';
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId || 'ws-primary';
 
     const threadId = typeof body.threadId === 'string' ? body.threadId.trim() : '';
     const replyBody = typeof body.body === 'string' ? body.body.trim() : '';
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest) {
 
     if (
       typeof container.blocklistRepo?.isBlocked === 'function' &&
-      (await container.blocklistRepo.isBlocked(thread.leadEmail))
+      (await container.blocklistRepo.isBlocked(thread.leadEmail, thread.workspaceId))
     ) {
       return NextResponse.json(
         {

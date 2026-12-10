@@ -2,12 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { ImapInboxService } from '@/core/services/ImapInboxService';
 import { EmailThread } from '@/types';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const workspaceId = searchParams.get('workspaceId') || undefined;
-    const threads = await container.threadRepo.getThreads(workspaceId);
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
+    const threads = await container.threadRepo.getThreads(auth.workspaceId);
     return NextResponse.json({ success: true, threads });
   } catch (err: unknown) {
     return NextResponse.json(
@@ -19,7 +23,6 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
     let bodyWorkspaceId: string | undefined;
     try {
       const body = await req.json();
@@ -29,7 +32,13 @@ export async function POST(req: NextRequest) {
     } catch {
       // Empty or non-JSON request body is allowed
     }
-    const workspaceId = searchParams.get('workspaceId') || bodyWorkspaceId || undefined;
+
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId;
 
     const [accounts, leads, campaigns] = await Promise.all([
       container.accountRepo.getAccounts(workspaceId),
@@ -38,6 +47,7 @@ export async function POST(req: NextRequest) {
     ]);
 
     const imapService = new ImapInboxService();
+    const acknowledgements: Array<() => Promise<void>> = [];
     const allThreads: EmailThread[] = [];
     const allBounced: { email: string; reason: string; timestamp: string }[] = [];
     const allReplied = new Set<string>();
@@ -46,6 +56,7 @@ export async function POST(req: NextRequest) {
     for (const account of accounts) {
       try {
         const res = await imapService.syncAccountInbox(account, leads, campaigns);
+        if (res.acknowledge) acknowledgements.push(res.acknowledge);
         allThreads.push(...res.threads);
         allBounced.push(...res.bouncedEmails);
         res.repliedEmails.forEach(e => allReplied.add(e.toLowerCase().trim()));
@@ -75,7 +86,7 @@ export async function POST(req: NextRequest) {
           leadId: lead.id,
           leadEmail: lead.email,
           campaignId: lead.campaignId
-        }).catch(() => {});
+        }, lead.workspaceId || 'ws-primary').catch(() => {});
       } else if (allReplied.has(normEmail) && lead.status !== 'replied') {
         const matchingThread = allThreads.find(t => t.leadEmail.toLowerCase() === normEmail);
         const lastMsg = matchingThread?.messages[matchingThread.messages.length - 1];
@@ -101,7 +112,8 @@ export async function POST(req: NextRequest) {
 
         // Auto-classify sentiment and auto-create CRM deal if interested
         if (lastMsg) {
-          container.uniboxClassifier.processIncomingReply(lastMsg.subject, lastMsg.body, {
+          await container.uniboxClassifier.processIncomingReply(lastMsg.subject, lastMsg.body, {
+            workspaceId: workspaceId || 'ws-primary',
             leadId: lead.id,
             leadName: `${lead.firstName || ''} ${lead.lastName || ''}`.trim() || normEmail,
             leadEmail: lead.email,
@@ -114,7 +126,7 @@ export async function POST(req: NextRequest) {
           leadId: lead.id,
           leadEmail: lead.email,
           campaignId: lead.campaignId
-        }).catch(() => {});
+        }, lead.workspaceId || 'ws-primary').catch(() => {});
       }
     }
 
@@ -171,20 +183,19 @@ export async function POST(req: NextRequest) {
     );
 
     if (finalThreads.length > 0) {
-      await container.threadRepo.saveThreads(finalThreads).catch(err => {
-        console.error('Failed to persist threads:', err);
-      });
+      await container.threadRepo.saveThreads(finalThreads);
     } else {
       finalThreads = await container.threadRepo.getThreads(workspaceId);
     }
 
+    for (const acknowledge of acknowledgements) await acknowledge();
     return NextResponse.json({
-      success: true,
+      success: errors.length === 0,
       threads: finalThreads,
       bouncedEmails: allBounced,
       repliedEmails: Array.from(allReplied),
       errors
-    });
+    }, { status: errors.length ? 503 : 200 });
   } catch (err: unknown) {
     console.error('Error in /api/unibox/sync:', err);
     return NextResponse.json(

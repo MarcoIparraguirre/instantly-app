@@ -12,7 +12,6 @@ import {
   Activity,
   Trash2,
   ExternalLink,
-  RefreshCw,
   Lightbulb,
   ArrowRight,
   Pause,
@@ -69,7 +68,7 @@ function AccountsViewContent({
   const [selectedAccount, setSelectedAccount] = useState<SenderAccount | null>(null);
   const [drawerTab, setDrawerTab] = useState<'general' | 'warmup' | 'dns'>('dns');
   const [showAddModal, setShowAddModal] = useState(false);
-  const [addMode, setAddMode] = useState<'oauth' | 'smtp'>('oauth');
+  const [addMode, setAddMode] = useState<'oauth' | 'smtp'>('smtp');
   const [smtpUserCustom, setSmtpUserCustom] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAuditingDns, setIsAuditingDns] = useState(false);
@@ -82,21 +81,10 @@ function AccountsViewContent({
   } | null>(null);
   const [isRunningWarmup, setIsRunningWarmup] = useState(false);
   const [warmupMessage, setWarmupMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [isRunningWarmupCron, setIsRunningWarmupCron] = useState(false);
-  const [warmupCronFeedback, setWarmupCronFeedback] = useState<{ ok: boolean; text: string } | null>(
-    null
-  );
   const [accountSuccessNotice, setAccountSuccessNotice] = useState<string | null>(null);
   const [addFormError, setAddFormError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'warmup' | 'alert'>('all');
 
-  const [oauthProvider, setOauthProvider] = useState<'google' | 'microsoft' | null>(null);
-  const [oauthSmtpDefaults, setOauthSmtpDefaults] = useState<{
-    smtpHost: string;
-    smtpPort: number;
-  } | null>(null);
-  const [oauthEmail, setOauthEmail] = useState('');
-  const [oauthName, setOauthName] = useState('');
   const [isConnectingOauth, setIsConnectingOauth] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
 
@@ -239,7 +227,7 @@ function AccountsViewContent({
     setIsRunningWarmup(true);
     setWarmupMessage(null);
     try {
-      const res = await fetch('/api/accounts/warmup/run', { method: 'POST' });
+      const res = await fetch(`/api/accounts/warmup/run?workspaceId=${encodeURIComponent(workspaceId)}`, { method: 'POST' });
       const data = await res.json();
       if (data.success) {
         const msg =
@@ -279,167 +267,23 @@ function AccountsViewContent({
     }
   };
 
-  const triggerAutomatedWarmupCron = async () => {
-    setIsRunningWarmupCron(true);
-    setWarmupCronFeedback(null);
-    try {
-      const res = await fetch('/api/cron/warmup', {
-        method: 'POST',
-        headers: { 'x-manual-trigger': 'true' }
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        const executed = data.warmupResult?.roundsExecuted ?? 0;
-        if (data.warmupResult?.success) {
-          const text =
-            language === 'es'
-              ? `Cron Warmup verificado: ${executed} intercambio(s) P2P ejecutado(s).`
-              : `Warmup Cron verified: ${executed} P2P exchange(s) executed.`;
-          setWarmupCronFeedback({ ok: true, text });
-          showToast({
-            title: language === 'es' ? 'Warmup Cron verificado' : 'Warmup Cron verified',
-            description: text,
-            variant: 'success'
-          });
-        } else {
-          const warn = data.warmupResult?.logs?.[0]?.error;
-          const text =
-            warn ||
-            (language === 'es'
-              ? 'Cron ejecutado, sin suficientes casillas activas para intercambio P2P.'
-              : 'Cron executed, not enough active mailboxes for P2P exchange.');
-          setWarmupCronFeedback({ ok: false, text });
-          showToast({
-            title: language === 'es' ? 'Warmup Cron sin intercambios' : 'Warmup Cron skipped',
-            description: text,
-            variant: 'warning'
-          });
-        }
-        await fetchAccounts(workspaceId);
-      } else {
-        const text =
-          data.error ||
-          (language === 'es' ? 'Error al ejecutar Warmup Cron' : 'Failed to run Warmup Cron');
-        setWarmupCronFeedback({ ok: false, text });
-        showToast({ title: text, variant: 'error' });
-      }
-    } catch (err: unknown) {
-      const text =
-        err instanceof Error ? err.message : language === 'es' ? 'Error de red' : 'Network error';
-      setWarmupCronFeedback({ ok: false, text });
-      showToast({ title: text, variant: 'error' });
-    } finally {
-      setIsRunningWarmupCron(false);
-    }
-  };
-
   const startOAuthConnection = async (provider: 'google' | 'microsoft') => {
     setOauthError(null);
     setIsConnectingOauth(true);
     try {
-      const res = await fetch(`/api/accounts/oauth?provider=${provider}`);
-      const data = await res.json();
-      if (!res.ok) {
-        setOauthError(data.error || 'Failed to initialize OAuth');
-        return;
-      }
-
-      if (data.configured && (data.redirectUrl || data.authUrl)) {
-        window.location.href = data.redirectUrl || data.authUrl;
-        return;
-      }
-
-      setOauthProvider(provider);
-      setOauthSmtpDefaults(
-        data.smtpDefaults || {
-          smtpHost: provider === 'google' ? 'smtp.gmail.com' : 'smtp.office365.com',
-          smtpPort: 587
-        }
-      );
-      setOauthEmail((prev) => prev || formData.email || '');
-      setOauthName((prev) => {
-        if (prev) return prev;
-        if (
-          formData.name &&
-          formData.name !== 'Sales Mailbox 1' &&
-          formData.name !== 'Sales Mailbox'
-        ) {
-          return formData.name;
-        }
-        return provider === 'google' ? 'Google Workspace' : 'Microsoft 365';
-      });
-    } catch (err: unknown) {
-      setOauthError(
-        err instanceof Error ? err.message : 'Error checking OAuth configuration'
-      );
-    } finally {
-      setIsConnectingOauth(false);
-    }
-  };
-
-  const confirmOAuthConnect = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!oauthProvider) return;
-    setOauthError(null);
-    setIsConnectingOauth(true);
-    try {
       const res = await fetch('/api/accounts/oauth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId,
-          provider: oauthProvider,
-          email: oauthEmail.trim(),
-          name: oauthName.trim()
-        })
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, workspaceId }),
       });
       const data = await res.json();
-      if (!res.ok || !data.success) {
-        const errMsg =
-          data.error ||
-          (language === 'es' ? 'No se pudo conectar la cuenta' : 'Could not connect account');
-        setOauthError(errMsg);
-        showToast({ title: errMsg, variant: 'error' });
-        return;
-      }
-
-      await fetchAccounts(workspaceId);
-      setShowAddModal(false);
-      setOauthProvider(null);
-      setOauthEmail('');
-      setOauthName('');
-      if (data.account) {
-        setSelectedAccount(data.account);
-        setDrawerTab('dns');
-        const notice =
-          language === 'es'
-            ? `Casilla ${data.account.email} conectada vía ${
-                oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'
-              } (${data.account.smtpHost}:${data.account.smtpPort}) · Score DNS: ${
-                data.account.healthScore
-              }%`
-            : `Mailbox ${data.account.email} connected via ${
-                oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'
-              } (${data.account.smtpHost}:${data.account.smtpPort}) · DNS Score: ${
-                data.account.healthScore
-              }%`;
-        setAccountSuccessNotice(notice);
-        showToast({
-          title: language === 'es' ? 'Casilla conectada' : 'Mailbox connected',
-          description: data.account.email,
-          variant: 'success'
-        });
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error connecting OAuth account';
-      setOauthError(msg);
-      showToast({ title: msg, variant: 'error' });
-    } finally {
+      if (!res.ok || !data.redirectUrl) throw new Error(data.error || 'OAuth unavailable');
+      window.location.assign(data.redirectUrl);
+    } catch (err) {
+      setOauthError(err instanceof Error ? err.message : 'OAuth unavailable');
       setIsConnectingOauth(false);
     }
   };
 
-  // Escape key listener for active drawer or modal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -873,9 +717,8 @@ function AccountsViewContent({
             size="md"
             onClick={() => {
               setSelectedAccount(null);
-              setAddMode('oauth');
+              setAddMode('smtp');
               setSmtpUserCustom(false);
-              setOauthProvider(null);
               setOauthError(null);
               setAddFormError(null);
               setFormData((prev) => ({
@@ -946,16 +789,6 @@ function AccountsViewContent({
           ]}
         />
 
-        {warmupCronFeedback && (
-          <DismissibleBanner
-            variant={warmupCronFeedback.ok ? 'success' : 'warning'}
-            onDismiss={() => setWarmupCronFeedback(null)}
-            autoDismissMs={warmupCronFeedback.ok ? 6000 : undefined}
-            closeLabel={language === 'es' ? 'Cerrar aviso' : 'Dismiss'}
-          >
-            {warmupCronFeedback.text}
-          </DismissibleBanner>
-        )}
 
         {accountSuccessNotice && (
           <DismissibleBanner
@@ -1401,20 +1234,6 @@ function AccountsViewContent({
                         </span>
                       </Button>
 
-                      <Button
-                        variant="secondary"
-                        size="md"
-                        onClick={triggerAutomatedWarmupCron}
-                        loading={isRunningWarmupCron}
-                        title={
-                          language === 'es'
-                            ? 'Ejecutar ronda global de cron warmup (/api/cron/warmup)'
-                            : 'Run global warmup cron (/api/cron/warmup)'
-                        }
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isRunningWarmupCron ? 'animate-spin' : ''}`} />
-                        <span>{language === 'es' ? 'Cron Global' : 'Global Cron'}</span>
-                      </Button>
                     </div>
                   </div>
                 </div>
@@ -1545,7 +1364,6 @@ function AccountsViewContent({
               </button>
             </div>
 
-            {/* Clean Mode Tabs: OAuth 1-Click vs Manual SMTP */}
             <div className="grid grid-cols-2 gap-1 bg-[#ECF2EF] p-1 rounded-lg">
               <button
                 type="button"
@@ -1591,7 +1409,7 @@ function AccountsViewContent({
                     onClick={() => startOAuthConnection('google')}
                     disabled={isConnectingOauth}
                     className={`flex items-center gap-2.5 px-3.5 py-3 rounded-xl border text-left transition disabled:opacity-50 cursor-pointer ${
-                      oauthProvider === 'google'
+                      isConnectingOauth
                         ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
                         : 'bg-white hover:bg-[#F5F8F6] border-[#D6E2DC] hover:border-[#6E8279] text-[#14213D]'
                     }`}
@@ -1629,7 +1447,7 @@ function AccountsViewContent({
                     onClick={() => startOAuthConnection('microsoft')}
                     disabled={isConnectingOauth}
                     className={`flex items-center gap-2.5 px-3.5 py-3 rounded-xl border text-left transition disabled:opacity-50 cursor-pointer ${
-                      oauthProvider === 'microsoft'
+                      isConnectingOauth
                         ? 'bg-[#E6F6EE] border-[#14213D] text-[#14213D]'
                         : 'bg-white hover:bg-[#F5F8F6] border-[#D6E2DC] hover:border-[#6E8279] text-[#14213D]'
                     }`}
@@ -1656,85 +1474,6 @@ function AccountsViewContent({
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     <span>{oauthError}</span>
                   </div>
-                )}
-
-                {oauthProvider && (
-                  <form
-                    onSubmit={confirmOAuthConnect}
-                    className="pt-3 border-t border-[#D6E2DC] space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-[#14213D]">
-                        {oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'} ·{' '}
-                        <span className="font-mono text-[#475D54]">
-                          {oauthSmtpDefaults?.smtpHost}:{oauthSmtpDefaults?.smtpPort}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOauthProvider(null);
-                          setOauthError(null);
-                        }}
-                        className="text-[#475D54] hover:text-[#14213D] text-[10px] cursor-pointer"
-                      >
-                        {t('common.cancel')}
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div>
-                        <label className="text-[11px] text-[#475D54] font-medium">
-                          {t('accounts.nicknameLabel')}
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={oauthName}
-                          onChange={(e) => setOauthName(e.target.value)}
-                          className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg px-2.5 py-1.5 text-xs text-[#14213D] focus:outline-none focus:border-[#0D9E59]"
-                          placeholder={
-                            oauthProvider === 'google' ? 'Google Workspace' : 'Microsoft 365'
-                          }
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-[#475D54] font-medium">
-                          {t('accounts.emailLabel')}
-                        </label>
-                        <input
-                          type="email"
-                          required
-                          autoFocus
-                          value={oauthEmail}
-                          onChange={(e) => setOauthEmail(e.target.value)}
-                          className="w-full mt-1 bg-[#F5F8F6] border border-[#D6E2DC] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#14213D] focus:outline-none focus:border-[#0D9E59]"
-                          placeholder={
-                            oauthProvider === 'google'
-                              ? 'nombre@empresa.com'
-                              : 'nombre@corporativo.com'
-                          }
-                        />
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={isConnectingOauth}
-                      className="w-full flex items-center justify-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold py-2 rounded-lg transition cursor-pointer"
-                    >
-                      <CheckCircle className="w-3.5 h-3.5 text-[#5EE8A5]" />
-                      <span>
-                        {isConnectingOauth
-                          ? language === 'es'
-                            ? 'Conectando y auditando DNS...'
-                            : 'Connecting & auditing DNS...'
-                          : language === 'es'
-                            ? 'Confirmar Conexión OAuth + Auditar DNS'
-                            : 'Confirm OAuth Connection + Audit DNS'}
-                      </span>
-                    </button>
-                  </form>
                 )}
 
                 <div className="pt-2 border-t border-[#D6E2DC] flex items-center justify-between text-[11px] text-[#475D54]">

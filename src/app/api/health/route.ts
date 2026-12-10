@@ -26,18 +26,18 @@ export async function GET(req?: NextRequest) {
   );
 
   const encKey = process.env.ENCRYPTION_KEY?.trim();
-  const encryptionKeyConfigured = Boolean(encKey && encKey !== DEFAULT_ENCRYPTION_KEY);
+  const encryptionKeyConfigured = Boolean(encKey && encKey.length >= 32 && encKey !== DEFAULT_ENCRYPTION_KEY);
 
   const trackingSecret = process.env.TRACKING_SECRET?.trim();
   const trackingSecretConfigured = Boolean(
-    trackingSecret && trackingSecret !== DEFAULT_TRACKING_SECRET
+    trackingSecret && trackingSecret.length >= 32 && trackingSecret !== DEFAULT_TRACKING_SECRET
   );
 
   const cronSecretConfigured = Boolean(process.env.CRON_SECRET?.trim());
 
   const sessionSecret = process.env.SESSION_SECRET?.trim();
   const sessionSecretConfigured = Boolean(
-    sessionSecret && !DEFAULT_SESSION_SECRETS.has(sessionSecret)
+    sessionSecret && sessionSecret.length >= 32 && !DEFAULT_SESSION_SECRETS.has(sessionSecret)
   );
 
   const serviceRoleKeyConfigured = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY?.trim());
@@ -52,7 +52,16 @@ export async function GET(req?: NextRequest) {
     keyName => !process.env[keyName]?.trim()
   );
 
+  let storageReady = supabaseConfigured;
+  if (process.env.NODE_ENV === 'production' && supabaseConfigured) {
+    try {
+      const { supabase } = await import('@/core/supabase/client');
+      const { error } = await supabase.from('dispatch_attempts').select('lead_id').limit(1).abortSignal(AbortSignal.timeout(2500));
+      storageReady = !error;
+    } catch { storageReady = false; }
+  }
   const coreReady =
+    storageReady &&
     supabaseConfigured &&
     encryptionKeyConfigured &&
     trackingSecretConfigured &&
@@ -66,6 +75,7 @@ export async function GET(req?: NextRequest) {
     {
       status,
       timestamp: new Date().toISOString(),
+      ...(process.env.NODE_ENV === 'production' ? {} : {
       checks: {
         supabaseConfigured,
         encryptionKeyConfigured,
@@ -77,9 +87,10 @@ export async function GET(req?: NextRequest) {
         distributedRateLimitBackend,
       },
       pendingBillingKeys,
+      }),
     },
     {
-      status: 200,
+      status: coreReady ? 200 : 503,
       headers: {
         'Cache-Control': 'no-store, no-cache, must-revalidate',
       },

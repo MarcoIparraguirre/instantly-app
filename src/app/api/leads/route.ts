@@ -8,28 +8,52 @@ import {
   markLeadUnsubscribed,
   normalizeEmail
 } from '@/core/security/suppression';
+import {
+  authorizeWorkspaceRequest,
+  isResourceWorkspaceAuthorized,
+} from '@/core/security/workspaceAuth';
 
 export async function GET(req: NextRequest) {
+  const auth = await authorizeWorkspaceRequest(req, {
+    allowUnscopedForSuperAdmin: true,
+  });
+  if (!auth.ok) return auth.response;
+
   const { searchParams } = new URL(req.url);
+  if (searchParams.has('view')) {
+    if (!auth.workspaceId) return NextResponse.json({error:'Workspace required'},{status:400});
+    try {
+      const {leadView} = await import('@/core/services/leadViews');
+      return await leadView(searchParams,auth.workspaceId);
+    } catch { return NextResponse.json({error:'Lead view unavailable'},{status:503}); }
+  }
   const campaignId = searchParams.get('campaignId') || undefined;
-  const workspaceId = searchParams.get('workspaceId') || undefined;
-  const leads = await container.leadRepo.getLeads(campaignId, workspaceId);
+  const leads = await container.leadRepo.getLeads(campaignId, auth.workspaceId);
   return NextResponse.json(leads);
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
     const body = await req.json();
     const items = Array.isArray(body) ? body : [body];
+    if (items.length > 1000) return NextResponse.json({ error: 'Import limit is 1000 leads per request' }, { status: 413 });
+    const batchWorkspaceIds = items
+      .map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>).workspaceId : undefined))
+      .filter(Boolean);
+
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: !Array.isArray(body) && body && typeof body === 'object' ? body.workspaceId : undefined,
+      additionalWorkspaceIds: batchWorkspaceIds,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
+    const defaultWs = auth.workspaceId || 'ws-primary';
 
     const newLeads: Lead[] = items.map(item => ({
       id: item.id || uuidv4(),
       workspaceId:
-        item.workspaceId ||
-        (!Array.isArray(body) ? body?.workspaceId : undefined) ||
-        searchParams.get('workspaceId') ||
-        'ws-primary',
+        (typeof item.workspaceId === 'string' && item.workspaceId.trim()) || defaultWs,
       campaignId: item.campaignId || 'campaign-1',
       email: item.email,
       firstName: item.firstName || '',
@@ -109,6 +133,11 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
     const campaignId = searchParams.get('campaignId');
     if (!campaignId) {
@@ -117,6 +146,17 @@ export async function DELETE(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    if (auth.caller && auth.caller.role !== 'super_admin' && typeof container.campaignRepo?.getCampaignById === 'function') {
+      const targetCampaign = await container.campaignRepo.getCampaignById(campaignId);
+      if (targetCampaign && !isResourceWorkspaceAuthorized(auth.caller, targetCampaign.workspaceId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Campaign belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403 }
+        );
+      }
+    }
+
     await container.leadRepo.deleteLeads(campaignId);
     return NextResponse.json({ success: true, clearedCampaignId: campaignId });
   } catch (err: unknown) {
@@ -131,13 +171,19 @@ export async function PUT(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const campaignId = searchParams.get('campaignId') || undefined;
-    const workspaceId = searchParams.get('workspaceId') || undefined;
     const body = await req.json();
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      additionalWorkspaceIds: body?.lead?.workspaceId ? [body.lead.workspaceId] : undefined,
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId;
 
     if (body.action === 'reset_status') {
       const leads = await container.leadRepo.getLeads(
         campaignId,
-        workspaceId || body.workspaceId || undefined
+        workspaceId
       );
       const blocklistItems =
         typeof container.blocklistRepo?.getBlocklist === 'function'
@@ -194,8 +240,21 @@ export async function PUT(req: NextRequest) {
           ? await Promise.resolve(container.leadRepo.getLeadById(body.lead.id))
           : undefined;
 
+      if (existing && !isResourceWorkspaceAuthorized(auth.caller, existing.workspaceId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Lead belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403 }
+        );
+      }
+
       const leadWorkspaceId =
         body.lead.workspaceId || workspaceId || body.workspaceId || existing?.workspaceId || 'ws-primary';
+      if (!isResourceWorkspaceAuthorized(auth.caller, leadWorkspaceId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: Target workspace is not authorized', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+          { status: 403 }
+        );
+      }
       const mergedCustomVariables =
         body.lead.customVariables !== undefined
           ? body.lead.customVariables
@@ -243,7 +302,7 @@ export async function PUT(req: NextRequest) {
       if (
         updatedLead.status !== 'unsubscribed' &&
         typeof container.blocklistRepo?.isBlocked === 'function' &&
-        (await container.blocklistRepo.isBlocked(updatedLead.email))
+        (await container.blocklistRepo.isBlocked(updatedLead.email, updatedLead.workspaceId))
       ) {
         return NextResponse.json(
           {
@@ -258,7 +317,7 @@ export async function PUT(req: NextRequest) {
       if (updatedLead.status === 'unsubscribed') {
         if (
           typeof container.blocklistRepo?.isBlocked === 'function' &&
-          !(await container.blocklistRepo.isBlocked(updatedLead.email))
+          !(await container.blocklistRepo.isBlocked(updatedLead.email, updatedLead.workspaceId))
         ) {
           await container.blocklistRepo.addToBlocklist({
             workspaceId: updatedLead.workspaceId,
@@ -335,7 +394,7 @@ export async function PUT(req: NextRequest) {
         for (const email of targetEmails) {
           const alreadyBlocked =
             typeof container.blocklistRepo.isBlocked === 'function'
-              ? await container.blocklistRepo.isBlocked(email)
+              ? await container.blocklistRepo.isBlocked(email, wsId)
               : false;
           if (!alreadyBlocked) {
             await container.blocklistRepo.addToBlocklist({

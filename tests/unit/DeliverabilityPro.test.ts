@@ -170,7 +170,7 @@ describe('Deliverability Pro (Bidirectional Warmup & Live Seed Placement)', () =
   });
 
   describe('2. Multi-Tenant Opt-In Pool & Single-Mailbox Support', () => {
-    it('pairs a single workspace mailbox with a global opt-in pool account from another workspace', async () => {
+    it('keeps manual warmup inside the requesting workspace', async () => {
       const ws1Acc = makeAccount({
         id: 'acc-ws1',
         workspaceId: 'ws-one',
@@ -198,8 +198,8 @@ describe('Deliverability Pro (Bidirectional Warmup & Live Seed Placement)', () =
       expect(res.success).toBe(true);
       expect(res.roundsExecuted).toBe(1);
       expect(res.logs[0].fromEmail).toBe('solo@wsone.io');
-      expect(res.logs[0].toEmail).toBe('peer@wstwo.io');
-      expect(res.logs[0].partnerType).toBe('opt_in_pool');
+      expect(res.logs[0].toEmail).not.toBe('peer@wstwo.io');
+      expect(res.logs[0].partnerType).toBe('pool_fallback');
     });
 
     it('pairs a single opt-in mailbox with seed mailboxes when no other accounts exist', async () => {
@@ -612,7 +612,7 @@ describe('Deliverability Pro (Bidirectional Warmup & Live Seed Placement)', () =
       );
       expect(simLiveReport.mode).toBe('live_seed');
       expect(simLiveReport.providerBreakdown?.length).toBeGreaterThanOrEqual(3);
-      expect(simLiveReport.seedInboxRate).toBe(100);
+      expect(simLiveReport.seedInboxRate).toBeUndefined();
     });
   });
 
@@ -694,7 +694,7 @@ describe('Deliverability Pro (Bidirectional Warmup & Live Seed Placement)', () =
       expect(runData.mode).toBe('live_seed');
       expect(runData.seedTestId).toMatch(/^seed-/);
       expect(runData.providerBreakdown).toHaveLength(1);
-      expect(runData.seedInboxRate).toBe(100);
+      expect(runData.seedInboxRate).toBeUndefined();
 
       // DELETE remove seed
       const delReq = new NextRequest(

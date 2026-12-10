@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { container } from '@/core/container';
 import { AiSentimentTag } from '@/types';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 const ALLOWED_SENTIMENTS = new Set<AiSentimentTag>([
   'interested',
@@ -13,12 +14,12 @@ const ALLOWED_SENTIMENTS = new Set<AiSentimentTag>([
 export async function PATCH(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-    const { searchParams } = new URL(req.url);
-    const workspaceId =
-      (typeof body.workspaceId === 'string' && body.workspaceId.trim()) ||
-      searchParams.get('workspaceId')?.trim() ||
-      req.headers.get('x-workspace-id')?.trim() ||
-      'ws-primary';
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+    const workspaceId = auth.workspaceId || 'ws-primary';
 
     const threadId = typeof body.threadId === 'string' ? body.threadId.trim() : '';
     const hasUnread = typeof body.unread === 'boolean';

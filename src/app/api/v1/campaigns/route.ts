@@ -4,10 +4,11 @@ import { container } from '@/core/container';
 import { Campaign } from '@/types';
 import {
   applyMarketReviewAckToOptions,
-  getEligibleLeadsForDispatch,
-  getMissingMarketReviewCountries
+  missingReviewCountries
 } from '@/core/services/MarketReviewGuard';
+import { campaignAudience } from '@/core/services/campaignAudience';
 import { checkFeatureAccess } from '@/core/services/WorkspaceQuotaService';
+import { authorizeWorkspaceRequest } from '@/core/security/workspaceAuth';
 
 function resolveWorkspaceId(req: NextRequest, body?: Record<string, unknown>): string {
   const { searchParams } = new URL(req.url);
@@ -24,8 +25,13 @@ function resolveWorkspaceId(req: NextRequest, body?: Record<string, unknown>): s
 
 export async function GET(req: NextRequest) {
   try {
+    const auth = await authorizeWorkspaceRequest(req, {
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(req.url);
-    const workspaceId = resolveWorkspaceId(req);
+    const workspaceId = auth.workspaceId || resolveWorkspaceId(req);
     const access = await checkFeatureAccess(workspaceId, 'publicApi');
     if (!access.allowed) {
       return NextResponse.json(access, { status: access.status });
@@ -54,7 +60,13 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const workspaceId = resolveWorkspaceId(req, body);
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body?.workspaceId,
+      fallbackWorkspaceId: 'ws-primary',
+    });
+    if (!auth.ok) return auth.response;
+
+    const workspaceId = auth.workspaceId || resolveWorkspaceId(req, body);
     const access = await checkFeatureAccess(workspaceId, 'publicApi');
     if (!access.allowed) {
       return NextResponse.json(access, { status: access.status });
@@ -98,16 +110,12 @@ export async function POST(req: NextRequest) {
       const marketReviewAcknowledged = body.marketReviewAcknowledged === true;
 
       if (action === 'activate' || (action === 'dispatch' && !simulationOnly)) {
-        const leads =
-          typeof container.leadRepo?.getLeads === 'function'
-            ? await container.leadRepo.getLeads(campaign.id, campaignWs)
-            : [];
-        const eligibleLeads = getEligibleLeadsForDispatch(campaign, leads);
-        const missingCountries = getMissingMarketReviewCountries(campaign, eligibleLeads);
+        const audience = await campaignAudience(campaign, container.leadRepo);
+        const missingCountries = missingReviewCountries(campaign, audience.countries);
 
         if (missingCountries.length > 0) {
           if (marketReviewAcknowledged) {
-            const actorEmail = req.headers.get('x-user-email')?.trim() || undefined;
+            const actorEmail = auth.caller?.email || undefined;
             campaign.options = applyMarketReviewAckToOptions(campaign, missingCountries, actorEmail);
             await container.campaignRepo.saveCampaign(campaign);
           } else {

@@ -21,3 +21,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/integration/migrations.py
+      - run: python3 tests/integration/concurrency.py

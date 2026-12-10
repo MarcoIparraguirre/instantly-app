@@ -3,7 +3,7 @@ import { Campaign, Lead, SenderAccount, CopilotMessage, Deal, BlocklistItem, Web
 // Interface Segregation Principle (ISP): Split Read and Write interfaces
 // Compatible with both asynchronous (Supabase, PostgreSQL) and synchronous (JSON, memory) drivers
 export interface ICampaignReader {
-  getCampaigns(workspaceId?: string): Promise<Campaign[]> | Campaign[];
+  getCampaigns(workspaceId?: string, status?: Campaign['status']): Promise<Campaign[]> | Campaign[];
   getCampaignById(id: string): Promise<Campaign | undefined> | (Campaign | undefined);
 }
 
@@ -58,20 +58,20 @@ export interface IDealRepository {
 
 export interface IBlocklistRepository {
   getBlocklist(workspaceId?: string): Promise<BlocklistItem[]>;
-  isBlocked(email: string): Promise<boolean>;
+  isBlocked(email: string, workspaceId?: string): Promise<boolean>;
   addToBlocklist(item: Omit<BlocklistItem, 'id' | 'createdAt'>): Promise<BlocklistItem>;
   removeFromBlocklist(id: string, workspaceId?: string): Promise<void>;
 }
 
 export interface IWebhookRepository {
-  getWebhooks(): Promise<WebhookItem[]>;
+  getWebhooks(workspaceId?: string): Promise<WebhookItem[]>;
   saveWebhook(webhook: WebhookItem): Promise<void>;
   deleteWebhook(id: string): Promise<void>;
 }
 
 export interface IWarmupRepository {
   logWarmup(log: Omit<WarmupLog, 'id' | 'createdAt'>): Promise<WarmupLog>;
-  getWarmupLogs(limit?: number): Promise<WarmupLog[]>;
+  getWarmupLogs(limit?: number, workspaceId?: string): Promise<WarmupLog[]>;
 }
 
 export interface IThreadRepository {

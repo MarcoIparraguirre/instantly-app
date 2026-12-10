@@ -1,3 +1,4 @@
+import { readPages } from './readPages';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { Deal } from '@/types';
 import { IDealRepository } from '../../interfaces/storage';
@@ -25,23 +26,19 @@ export class SupabaseDealRepository implements IDealRepository {
   }
 
   async getDeals(workspaceId?: string): Promise<Deal[]> {
-    let query = this.client
-      .from('deals')
-      .select('*')
-      .order('created_at', { ascending: false });
+    return readPages(async (offset, size) => {
+      let query = this.client
+        .from('deals')
+        .select('*')
+        .order('created_at', { ascending: false });
 
-    if (workspaceId) {
-      query = query.eq('workspace_id', workspaceId);
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      console.error('SupabaseDealRepository getDeals error:', error);
-      return [];
-    }
-
-    return (data || []).map(this.mapToDomain);
+      if (workspaceId) {
+        query = query.eq('workspace_id', workspaceId);
+      }
+      const { data, error } = await query.order('id').range(offset, offset + size - 1);
+      if (error) throw error;
+      return (data || []).map(this.mapToDomain);
+    });
   }
 
   async getDealById(id: string): Promise<Deal | undefined> {

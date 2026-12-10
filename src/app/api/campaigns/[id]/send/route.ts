@@ -3,14 +3,24 @@ import { executeCampaignStep } from '@/lib/emailEngine';
 import { container } from '@/core/container';
 import {
   applyMarketReviewAckToOptions,
-  getEligibleLeadsForDispatch,
-  getMissingMarketReviewCountries
+  missingReviewCountries
 } from '@/core/services/MarketReviewGuard';
+import { campaignAudience } from '@/core/services/campaignAudience';
+import {
+  authorizeWorkspaceRequest,
+  isResourceWorkspaceAuthorized,
+} from '@/core/security/workspaceAuth';
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const auth = await authorizeWorkspaceRequest(req, {
+      bodyWorkspaceId: body.workspaceId,
+      allowUnscopedForSuperAdmin: true,
+    });
+    if (!auth.ok) return auth.response;
+
     const simulationOnly = Boolean(body.simulationOnly ?? false);
     const batchSize = typeof body.batchSize === 'number' ? body.batchSize : undefined;
     const respectSchedule = Boolean(body.respectSchedule ?? false);
@@ -29,6 +39,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: `Campaign ${id} not found` }, { status: 404 });
     }
 
+    if (!isResourceWorkspaceAuthorized(auth.caller, campaign.workspaceId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Campaign belongs to another workspace', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
+        { status: 403 }
+      );
+    }
+
     if (requestedWs && campaign.workspaceId && campaign.workspaceId !== requestedWs) {
       return NextResponse.json(
         { error: 'Forbidden: Campaign does not belong to the requested workspace' },
@@ -37,13 +54,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     if (!simulationOnly) {
-      const leads = await container.leadRepo.getLeads(id, campaign.workspaceId);
-      const eligibleLeads = getEligibleLeadsForDispatch(campaign, leads);
-      const missingCountries = getMissingMarketReviewCountries(campaign, eligibleLeads);
+      const audience = await campaignAudience(campaign, container.leadRepo);
+      const missingCountries = missingReviewCountries(campaign, audience.countries);
 
       if (missingCountries.length > 0) {
         if (marketReviewAcknowledged) {
-          const actorEmail = req.headers.get('x-user-email')?.trim() || undefined;
+          const actorEmail = auth.caller?.email || undefined;
           const updated = {
             ...campaign,
             options: applyMarketReviewAckToOptions(campaign, missingCountries, actorEmail)

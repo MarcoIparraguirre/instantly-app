@@ -1,3 +1,4 @@
+import { readPages } from './readPages';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { Lead, LeadProcessingContext, LeadStatus } from '@/types';
 import { ILeadRepository } from '../../interfaces/storage';
@@ -19,6 +20,25 @@ interface SupabaseLeadRow {
   processing_context?: LeadProcessingContext | null;
 }
 
+export function leadFromRow(row: SupabaseLeadRow): Lead {
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id || 'ws-primary',
+    campaignId: row.campaign_id,
+    email: row.email,
+    firstName: row.first_name || '',
+    lastName: row.last_name || '',
+    companyName: row.company_name || '',
+    website: row.website || '',
+    status: row.status || 'pending',
+    currentStep: row.current_step || 1,
+    lastContactedAt: row.last_contacted_at || undefined,
+    customVariables: row.custom_variables || {},
+    processingContext: row.processing_context || {}
+  };
+}
+
+
 export class SupabaseLeadRepository implements ILeadRepository {
   private client: Pick<SupabaseClient, 'from'>;
 
@@ -27,23 +47,20 @@ export class SupabaseLeadRepository implements ILeadRepository {
   }
 
   async getLeads(campaignId?: string, workspaceId?: string): Promise<Lead[]> {
-    let query = this.client.from('leads').select('*').order('created_at', { ascending: false });
+    return readPages(async (offset, size) => {
+      let query = this.client.from('leads').select('*').order('created_at', { ascending: false });
 
-    if (campaignId) {
-      query = query.eq('campaign_id', campaignId);
-    }
+      if (campaignId) {
+        query = query.eq('campaign_id', campaignId);
+      }
 
-    if (workspaceId) {
-      query = query.eq('workspace_id', workspaceId);
-    }
-
-    const { data, error } = await query;
-    if (error) {
-      console.error('SupabaseLeadRepository getLeads error:', error);
-      return [];
-    }
-
-    return (data || []).map(this.mapToDomain);
+      if (workspaceId) {
+        query = query.eq('workspace_id', workspaceId);
+      }
+      const { data, error } = await query.order('id').range(offset, offset + size - 1);
+      if (error) throw error;
+      return (data || []).map(leadFromRow);
+    });
   }
 
   async getLeadById(id: string): Promise<Lead | undefined> {
@@ -54,7 +71,7 @@ export class SupabaseLeadRepository implements ILeadRepository {
       .maybeSingle();
 
     if (error || !data) return undefined;
-    return this.mapToDomain(data);
+    return leadFromRow(data);
   }
 
   async saveLeads(leads: Lead[]): Promise<void> {
@@ -99,7 +116,7 @@ export class SupabaseLeadRepository implements ILeadRepository {
   async deleteLeads(campaignId?: string): Promise<void> {
     let query = this.client.from('leads').delete();
     if (campaignId) {
-      query = query.eq('campaign_id', campaignId);
+        query = query.eq('campaign_id', campaignId);
     } else {
       query = query.neq('id', 'non-existing-never-empty');
     }
@@ -109,24 +126,6 @@ export class SupabaseLeadRepository implements ILeadRepository {
       console.error('SupabaseLeadRepository deleteLeads error:', error);
       throw new Error(`Failed to delete leads: ${error.message}`);
     }
-  }
-
-  private mapToDomain(row: SupabaseLeadRow): Lead {
-    return {
-      id: row.id,
-      workspaceId: row.workspace_id || 'ws-primary',
-      campaignId: row.campaign_id,
-      email: row.email,
-      firstName: row.first_name || '',
-      lastName: row.last_name || '',
-      companyName: row.company_name || '',
-      website: row.website || '',
-      status: row.status || 'pending',
-      currentStep: row.current_step || 1,
-      lastContactedAt: row.last_contacted_at || undefined,
-      customVariables: row.custom_variables || {},
-      processingContext: row.processing_context || {}
-    };
   }
 
   private mapToDb(lead: Lead): Record<string, unknown> {

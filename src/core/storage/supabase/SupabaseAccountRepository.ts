@@ -1,3 +1,4 @@
+import { readPages } from './readPages';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { SenderAccount } from '@/types';
 import { IAccountRepository } from '../../interfaces/storage';
@@ -12,23 +13,19 @@ export class SupabaseAccountRepository implements IAccountRepository {
   }
 
   async getAccounts(workspaceId?: string): Promise<SenderAccount[]> {
-    let query = this.client
-      .from('sender_accounts')
-      .select('*')
-      .order('created_at', { ascending: true });
+    return readPages(async (offset, size) => {
+      let query = this.client
+        .from('sender_accounts')
+        .select('*')
+        .order('created_at', { ascending: true });
 
-    if (workspaceId) {
-      query = query.eq('workspace_id', workspaceId);
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      console.error('SupabaseAccountRepository getAccounts error:', error);
-      return [];
-    }
-
-    return (data || []).map((row) => this.mapToDomain(row));
+      if (workspaceId) {
+        query = query.eq('workspace_id', workspaceId);
+      }
+      const { data, error } = await query.order('id').range(offset, offset + size - 1);
+      if (error) throw error;
+      return (data || []).map((row) => this.mapToDomain(row));
+    });
   }
 
   async getAccountById(id: string): Promise<SenderAccount | undefined> {
@@ -38,7 +35,8 @@ export class SupabaseAccountRepository implements IAccountRepository {
       .eq('id', id)
       .maybeSingle();
 
-    if (error || !data) return undefined;
+    if (error) throw error;
+    if (!data) return undefined;
     return this.mapToDomain(data);
   }
 

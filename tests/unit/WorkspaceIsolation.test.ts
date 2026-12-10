@@ -1,3 +1,5 @@
+import { ImapInboxService } from '@/core/services/ImapInboxService';
+import { paged } from '../helpers/paged';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -365,7 +367,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
       const rowClient = { ...rowPrimary, id: 'camp-2', workspace_id: 'ws-client-2', name: 'Client 2' };
 
       // 1. Without workspaceId: .order() resolves directly with NO .eq() method
-      const noWorkspaceOrder = vi.fn().mockResolvedValue({ data: [rowPrimary], error: null });
+      const noWorkspaceOrder = vi.fn().mockReturnValue(paged({ data: [rowPrimary], error: null }));
       const upsertSpy = vi.fn().mockResolvedValue({ error: null });
       const clientNoWs = {
         from: vi.fn().mockReturnValue({
@@ -380,7 +382,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
       expect(all[0].workspaceId).toBe('ws-primary');
 
       // 2. With workspaceId: chains .eq('workspace_id', 'ws-client-2')
-      const eqSpy = vi.fn().mockResolvedValue({ data: [rowClient], error: null });
+      const eqSpy = vi.fn().mockReturnValue(paged({ data: [rowClient], error: null }));
       const clientWithWs = {
         from: vi.fn().mockReturnValue({
           select: vi.fn().mockReturnValue({
@@ -415,7 +417,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
         current_step: 1,
       };
 
-      const secondEqSpy = vi.fn().mockResolvedValue({ data: [leadRow], error: null });
+      const secondEqSpy = vi.fn().mockReturnValue(paged({ data: [leadRow], error: null }));
       const firstEqSpy = vi.fn().mockReturnValue({ eq: secondEqSpy });
       const upsertSpy = vi.fn().mockResolvedValue({ error: null });
 
@@ -442,10 +444,10 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
     });
 
     it('SupabaseAccountRepository and SupabaseDealRepository filter & map workspace_id cleanly', async () => {
-      const accEqSpy = vi.fn().mockResolvedValue({
+      const accEqSpy = vi.fn().mockReturnValue(paged({
         data: [{ id: 'acc-2', workspace_id: 'ws-client-2', name: 'C2', email: 'c2@co.io', smtp_host: 'smtp.gmail.com', smtp_port: 587, smtp_user: 'c2@co.io', smtp_pass: 'p', daily_limit: 50 }],
         error: null,
-      });
+      }));
       const accUpsertSpy = vi.fn().mockResolvedValue({ error: null });
       const accClient = {
         from: vi.fn().mockReturnValue({
@@ -465,10 +467,10 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
         { onConflict: 'id' }
       );
 
-      const dealEqSpy = vi.fn().mockResolvedValue({
+      const dealEqSpy = vi.fn().mockReturnValue(paged({
         data: [{ id: 'deal-2', workspace_id: 'ws-client-2', lead_id: 'l-1', contact_name: 'Ana', contact_email: 'ana@c2.io', company_name: 'C2', title: 'Deal', stage: 'demo', value: 1500, days_inactive: 1 }],
         error: null,
-      });
+      }));
       const dealUpsertSpy = vi.fn().mockResolvedValue({ error: null });
       const dealClient = {
         from: vi.fn().mockReturnValue({
@@ -534,7 +536,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
     it('POST & PUT store/update allowedWorkspaceIds and GET returns multi-workspace member under all assigned workspaces', async () => {
       const postReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           workspaceId: 'ws-primary',
           allowedWorkspaceIds: ['ws-client-2', 'ws-client-3', 'ws-client-2'],
@@ -566,7 +568,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
       // PUT updates allowedWorkspaceIds removing ws-client-3 and adding ws-client-4
       const putReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           id: created.id,
           allowedWorkspaceIds: ['ws-client-4'],
@@ -593,7 +595,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
 
       const postReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           workspaceId: 'ws-primary',
           allowedWorkspaceIds: ['ws-client-2'],
@@ -617,7 +619,7 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
 
       const putReq = new NextRequest('http://localhost:3000/api/team', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
         body: JSON.stringify({
           id: created.id,
           allowedWorkspaceIds: ['ws-client-5'],
@@ -706,13 +708,12 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
           }),
         })
       );
-      expect(oauthRes.status).toBe(201);
-      expect((await oauthRes.json()).account.workspaceId).toBe('ws-client-2');
+      expect(oauthRes.status).toBe(401);
 
       const clientAccounts = await (
         await getAccounts(new NextRequest('http://localhost:3000/api/accounts?workspaceId=ws-client-2'))
       ).json();
-      expect(clientAccounts).toHaveLength(2);
+      expect(clientAccounts).toHaveLength(1);
 
       // Deals
       const dealRes = await postDeal(
@@ -753,6 +754,9 @@ describe('Multi-tenant Workspace Isolation & Team Visibility', () => {
       const uniboxGetData = await uniboxGetRes.json();
       expect(uniboxGetData.threads.map((t: EmailThread) => t.id)).toEqual(['th-c2-api']);
 
+      vi.spyOn(ImapInboxService.prototype, 'syncAccountInbox').mockResolvedValue({
+        threads: [], repliedEmails: [], bouncedEmails: [],
+      });
       const uniboxPostRes = await postUniboxSync(
         new NextRequest('http://localhost:3000/api/unibox/sync?workspaceId=ws-client-2', {
           method: 'POST',

@@ -1,9 +1,11 @@
+import {AutomationConnectors} from './AutomationConnectors';
+import {extractEmailFromPayload,getNestedValue,interpolateTemplate} from './automationPayload';
+import {getConnectorTemplates} from './automationTemplates';
+export {getConnectorTemplates} from './automationTemplates';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '@/core/supabase/client';
 import { container } from '@/core/container';
-import { validateWebhookUrl } from '@/core/security/ssrfValidator';
-import { createHmacSignature } from './WebhookDispatcherService';
 import {
   IAccountRepository,
   IBlocklistRepository,
@@ -119,6 +121,7 @@ export interface AutomationEngineDeps {
 }
 
 export interface ExecuteTriggerOptions {
+  dryRun?: boolean;
   ruleId?: string;
 }
 
@@ -149,6 +152,7 @@ const VALID_ACTIONS: ReadonlySet<string> = new Set<AutomationActionType>([
 ]);
 
 function getFallbackStore(): FallbackAutomationStore {
+  if (process.env.NODE_ENV === 'production') return { rules: [], runs: [] };
   const g = globalThis as unknown as { __misenderAutomationStore?: FallbackAutomationStore };
   if (!g.__misenderAutomationStore) {
     g.__misenderAutomationStore = { rules: [], runs: [] };
@@ -166,32 +170,6 @@ function shouldUseSupabase(): boolean {
   const clientUrl = (supabase as unknown as { supabaseUrl?: string })?.supabaseUrl;
   const hasFrom = typeof (supabase as unknown as { from?: unknown })?.from === 'function';
   return Boolean(hasFrom && clientUrl && clientUrl !== 'https://placeholder.supabase.co');
-}
-
-function getNestedValue(obj: Record<string, unknown>, path: string): unknown {
-  if (!path) return undefined;
-  if (path in obj) return obj[path];
-
-  const parts = path.split('.');
-  let current: unknown = obj;
-  for (const part of parts) {
-    if (current && typeof current === 'object' && part in (current as Record<string, unknown>)) {
-      current = (current as Record<string, unknown>)[part];
-    } else {
-      return undefined;
-    }
-  }
-  return current;
-}
-
-function extractEmailFromPayload(payload: Record<string, unknown>): string {
-  const raw =
-    payload.leadEmail ||
-    payload.email ||
-    payload.contactEmail ||
-    getNestedValue(payload, 'lead.email') ||
-    '';
-  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
 }
 
 function evaluateClause(payload: Record<string, unknown>, clause: AutomationConditionClause): boolean {
@@ -284,13 +262,6 @@ export function matchesAutomationConditions(
   return true;
 }
 
-function interpolateTemplate(template: string, payload: Record<string, unknown>): string {
-  return template.replace(/\{\{([a-zA-Z0-9_.]+)\}\}/g, (_match, key: string) => {
-    const val = getNestedValue(payload, key);
-    return val !== undefined && val !== null ? String(val) : '';
-  });
-}
-
 function mapDbRowToRule(row: Record<string, unknown>): AutomationRule {
   return {
     id: String(row.id),
@@ -373,237 +344,8 @@ export function isValidAutomationActionType(val: unknown): val is AutomationActi
   return typeof val === 'string' && VALID_ACTIONS.has(val);
 }
 
-export function getConnectorTemplates(): ConnectorTemplate[] {
-  return [
-    {
-      id: 'tpl-hubspot',
-      provider: 'hubspot',
-      name: 'HubSpot CRM Sync',
-      category: 'crm',
-      description: 'Sincroniza automáticamente leads interesados con contactos de HubSpot CRM API v3.',
-      recommendedTrigger: 'lead.interested',
-      actionType: 'hubspot_sync',
-      defaultAction: {
-        type: 'hubspot_sync',
-        config: {
-          accessToken: '',
-          lifecycleStage: 'opportunity'
-        }
-      },
-      fields: [
-        {
-          key: 'accessToken',
-          label: 'HubSpot Private App Token',
-          type: 'password',
-          placeholder: 'pat-na1-...',
-          required: true
-        }
-      ]
-    },
-    {
-      id: 'tpl-pipedrive',
-      provider: 'pipedrive',
-      name: 'Pipedrive Deal & Contact Sync',
-      category: 'crm',
-      description: 'Crea personas y oportunidades en Pipedrive cuando un prospecto responde con interés.',
-      recommendedTrigger: 'lead.interested',
-      actionType: 'pipedrive_sync',
-      defaultAction: {
-        type: 'pipedrive_sync',
-        config: {
-          apiToken: '',
-          companyDomain: '',
-          createDeal: true,
-          dealValue: 2500
-        }
-      },
-      fields: [
-        {
-          key: 'apiToken',
-          label: 'Pipedrive API Token',
-          type: 'password',
-          placeholder: 'pd-api-token',
-          required: true
-        },
-        {
-          key: 'companyDomain',
-          label: 'Subdominio Pipedrive',
-          type: 'text',
-          placeholder: 'miempresa',
-          required: false
-        }
-      ]
-    },
-    {
-      id: 'tpl-slack',
-      provider: 'slack',
-      name: 'Slack Channel Notification',
-      category: 'messaging',
-      description: 'Envía alertas en tiempo real a un canal de Slack ante respuestas positivas o pausas de cuenta.',
-      recommendedTrigger: 'lead.interested',
-      actionType: 'slack_notify',
-      defaultAction: {
-        type: 'slack_notify',
-        config: {
-          webhookUrl: '',
-          messageTemplate: 'Nuevo lead interesado: {{leadName}} ({{leadEmail}}) - {{companyName}}'
-        }
-      },
-      fields: [
-        {
-          key: 'webhookUrl',
-          label: 'Slack Incoming Webhook URL',
-          type: 'url',
-          placeholder: 'https://hooks.slack.com/services/...',
-          required: true
-        }
-      ]
-    },
-    {
-      id: 'tpl-whatsapp',
-      provider: 'whatsapp',
-      name: 'WhatsApp Instant Alert',
-      category: 'messaging',
-      description: 'Notifica vía WhatsApp Cloud API o Evolution API webhook cuando llega un lead caliente.',
-      recommendedTrigger: 'lead.interested',
-      actionType: 'whatsapp_notify',
-      defaultAction: {
-        type: 'whatsapp_notify',
-        config: {
-          webhookUrl: '',
-          to: '',
-          phoneNumberId: '',
-          accessToken: '',
-          messageTemplate: '🔥 Lead interesado en Sendípides: {{leadName}} ({{leadEmail}}) de {{companyName}}'
-        }
-      },
-      fields: [
-        {
-          key: 'to',
-          label: 'Teléfono destino (E.164)',
-          type: 'text',
-          placeholder: '+5491155551234',
-          required: true
-        },
-        {
-          key: 'webhookUrl',
-          label: 'Evolution / Gateway Webhook URL (opcional si usas Cloud API)',
-          type: 'url',
-          placeholder: 'https://evo.tu-dominio.com/message/sendText/instancia',
-          required: false
-        },
-        {
-          key: 'accessToken',
-          label: 'WhatsApp Cloud API / Gateway Token',
-          type: 'password',
-          placeholder: 'EAA...',
-          required: false
-        }
-      ]
-    },
-    {
-      id: 'tpl-n8n',
-      provider: 'n8n',
-      name: 'n8n Workflow Trigger',
-      category: 'automation',
-      description: 'Dispara flujos de n8n mediante Webhook HTTPS firmado con HMAC-SHA256.',
-      recommendedTrigger: 'lead.replied',
-      actionType: 'webhook',
-      defaultAction: {
-        type: 'webhook',
-        config: {
-          url: '',
-          secret: '',
-          platform: 'n8n'
-        }
-      },
-      fields: [
-        {
-          key: 'url',
-          label: 'n8n Production Webhook URL',
-          type: 'url',
-          placeholder: 'https://n8n.tudominio.com/webhook/misender-events',
-          required: true
-        },
-        {
-          key: 'secret',
-          label: 'HMAC Signing Secret',
-          type: 'password',
-          placeholder: 'whsec_...',
-          required: false
-        }
-      ]
-    },
-    {
-      id: 'tpl-make',
-      provider: 'make',
-      name: 'Make (Integromat) Scenario',
-      category: 'automation',
-      description: 'Conecta eventos de Sendípides con escenarios de Make usando Webhooks firmados.',
-      recommendedTrigger: 'lead.interested',
-      actionType: 'webhook',
-      defaultAction: {
-        type: 'webhook',
-        config: {
-          url: '',
-          secret: '',
-          platform: 'make'
-        }
-      },
-      fields: [
-        {
-          key: 'url',
-          label: 'Make Custom Webhook URL',
-          type: 'url',
-          placeholder: 'https://hook.us1.make.com/...',
-          required: true
-        },
-        {
-          key: 'secret',
-          label: 'HMAC Signing Secret',
-          type: 'password',
-          placeholder: 'whsec_...',
-          required: false
-        }
-      ]
-    },
-    {
-      id: 'tpl-zapier',
-      provider: 'zapier',
-      name: 'Zapier Catch Hook',
-      category: 'automation',
-      description: 'Envía eventos firmados con HMAC-SHA256 hacia Zaps en Zapier.',
-      recommendedTrigger: 'lead.replied',
-      actionType: 'webhook',
-      defaultAction: {
-        type: 'webhook',
-        config: {
-          url: '',
-          secret: '',
-          platform: 'zapier'
-        }
-      },
-      fields: [
-        {
-          key: 'url',
-          label: 'Zapier Catch Hook URL',
-          type: 'url',
-          placeholder: 'https://hooks.zapier.com/hooks/catch/...',
-          required: true
-        },
-        {
-          key: 'secret',
-          label: 'HMAC Signing Secret',
-          type: 'password',
-          placeholder: 'whsec_...',
-          required: false
-        }
-      ]
-    }
-  ];
-}
-
 export class AutomationEngineService {
+  private readonly connectors = new AutomationConnectors();
   constructor(private deps: AutomationEngineDeps = {}) {}
 
   private resolveDeps(): Required<AutomationEngineDeps> {
@@ -635,10 +377,12 @@ export class AutomationEngineService {
           query = query.eq('workspace_id', workspaceId);
         }
         const { data, error } = await query;
+        if (error && process.env.NODE_ENV === 'production') throw error;
         if (!error && Array.isArray(data)) {
           return data.map(row => mapDbRowToRule(row as Record<string, unknown>));
         }
       } catch (err) {
+        if (process.env.NODE_ENV === 'production') throw err;
         console.warn('AutomationEngineService getRules Supabase fallback:', err);
       }
     }
@@ -681,9 +425,11 @@ export class AutomationEngineService {
           .from('automation_rules')
           .upsert(mapRuleToDbRow(rule), { onConflict: 'id' });
         if (error) {
+          if (process.env.NODE_ENV === 'production') throw error;
           console.warn('AutomationEngineService saveRule Supabase error:', error.message);
         }
       } catch (err) {
+        if (process.env.NODE_ENV === 'production') throw err;
         console.warn('AutomationEngineService saveRule Supabase exception:', err);
       }
     }
@@ -725,9 +471,11 @@ export class AutomationEngineService {
           .from('automation_rules')
           .upsert(mapRuleToDbRow(updated), { onConflict: 'id' });
         if (error) {
+          if (process.env.NODE_ENV === 'production') throw error;
           console.warn('AutomationEngineService updateRule Supabase error:', error.message);
         }
       } catch (err) {
+        if (process.env.NODE_ENV === 'production') throw err;
         console.warn('AutomationEngineService updateRule Supabase exception:', err);
       }
     }
@@ -743,9 +491,11 @@ export class AutomationEngineService {
       try {
         const { error } = await supabase.from('automation_rules').delete().eq('id', id);
         if (error) {
+          if (process.env.NODE_ENV === 'production') throw error;
           console.warn('AutomationEngineService deleteRule Supabase error:', error.message);
         }
       } catch (err) {
+        if (process.env.NODE_ENV === 'production') throw err;
         console.warn('AutomationEngineService deleteRule Supabase exception:', err);
       }
     }
@@ -765,10 +515,12 @@ export class AutomationEngineService {
           query = query.eq('workspace_id', workspaceId);
         }
         const { data, error } = await query;
+        if (error && process.env.NODE_ENV === 'production') throw error;
         if (!error && Array.isArray(data)) {
           return data.map(row => mapDbRowToRun(row as Record<string, unknown>));
         }
       } catch (err) {
+        if (process.env.NODE_ENV === 'production') throw err;
         console.warn('AutomationEngineService getRuns Supabase fallback:', err);
       }
     }
@@ -790,9 +542,11 @@ export class AutomationEngineService {
       try {
         const { error } = await supabase.from('automation_runs').insert(mapRunToDbRow(run));
         if (error) {
+          if (process.env.NODE_ENV === 'production') throw error;
           console.warn('AutomationEngineService recordRun Supabase error:', error.message);
         }
       } catch (err) {
+        if (process.env.NODE_ENV === 'production') throw err;
         console.warn('AutomationEngineService recordRun Supabase exception:', err);
       }
     }
@@ -821,6 +575,10 @@ export class AutomationEngineService {
       const actionResults: AutomationActionResult[] = [];
 
       for (const action of rule.actions) {
+        if (options?.dryRun) {
+          actionResults.push({ type: action.type, status: 'skipped', detail: 'Dry run' });
+          continue;
+        }
         try {
           const result = await this.executeSingleAction(ws, rule, triggerEvent, payload, action);
           actionResults.push(result);
@@ -864,6 +622,7 @@ export class AutomationEngineService {
         createdAt: nowIso
       };
 
+      if (options?.dryRun) { runs.push(run); continue; }
       await this.recordRun(run);
       await this.updateRule(rule.id, {
         runCount: (rule.runCount || 0) + 1,
@@ -886,15 +645,15 @@ export class AutomationEngineService {
 
     switch (action.type) {
       case 'webhook':
-        return this.runWebhookAction(workspaceId, rule, triggerEvent, payload, action, cfg);
+        return this.connectors.runWebhookAction(workspaceId, rule, triggerEvent, payload, action, cfg);
       case 'slack_notify':
-        return this.runSlackAction(workspaceId, rule, triggerEvent, payload, action, cfg);
+        return this.connectors.runSlackAction(workspaceId, rule, triggerEvent, payload, action, cfg);
       case 'hubspot_sync':
-        return this.runHubSpotAction(triggerEvent, payload, action, cfg);
+        return this.connectors.runHubSpotAction(triggerEvent, payload, action, cfg);
       case 'pipedrive_sync':
-        return this.runPipedriveAction(triggerEvent, payload, action, cfg);
+        return this.connectors.runPipedriveAction(triggerEvent, payload, action, cfg);
       case 'whatsapp_notify':
-        return this.runWhatsAppAction(workspaceId, triggerEvent, payload, action, cfg);
+        return this.connectors.runWhatsAppAction(workspaceId, triggerEvent, payload, action, cfg);
       case 'create_deal':
         return this.runCreateDealAction(workspaceId, payload, action, cfg);
       case 'add_to_blocklist':
@@ -908,396 +667,6 @@ export class AutomationEngineService {
           detail: `Unsupported action type: ${String(action.type)}`
         };
     }
-  }
-
-  private async postSignedJson(
-    actionType: AutomationActionType,
-    url: string,
-    bodyObj: Record<string, unknown>,
-    options: { secret?: string; extraHeaders?: Record<string, string>; event: AutomationTrigger }
-  ): Promise<AutomationActionResult> {
-    const validation = await validateWebhookUrl(url, true);
-    if (!validation.valid) {
-      return {
-        type: actionType,
-        status: 'error',
-        target: url,
-        detail: `SSRF Block: ${validation.reason}`
-      };
-    }
-
-    const timestamp = new Date().toISOString();
-    const bodyStr = JSON.stringify(bodyObj);
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'User-Agent': 'MiSender-Automation-Engine/1.0',
-      'X-MiSender-Event': options.event,
-      'X-MiSender-Timestamp': timestamp,
-      ...(options.extraHeaders || {})
-    };
-
-    if (options.secret) {
-      headers['X-MiSender-Signature'] = createHmacSignature(bodyStr, options.secret);
-      headers['X-MiSender-Secret'] = options.secret;
-    }
-
-    const res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: bodyStr,
-      signal: AbortSignal.timeout(5000)
-    });
-
-    if (!res.ok) {
-      return {
-        type: actionType,
-        status: 'error',
-        target: url,
-        statusCode: res.status,
-        detail: `HTTP ${res.status} from ${url}`
-      };
-    }
-
-    return {
-      type: actionType,
-      status: 'success',
-      target: url,
-      statusCode: res.status
-    };
-  }
-
-  private async runWebhookAction(
-    workspaceId: string,
-    rule: AutomationRule,
-    triggerEvent: AutomationTrigger,
-    payload: Record<string, unknown>,
-    action: AutomationAction,
-    cfg: Record<string, unknown>
-  ): Promise<AutomationActionResult> {
-    const url = String(cfg.url || cfg.webhookUrl || action.url || action.webhookUrl || '').trim();
-    if (!url) {
-      return { type: 'webhook', status: 'error', detail: 'Webhook URL is required' };
-    }
-
-    const secret = String(cfg.secret || action.secret || '').trim() || undefined;
-    const rawHeaders =
-      cfg.headers && typeof cfg.headers === 'object' ? (cfg.headers as Record<string, unknown>) : {};
-    const extraHeaders: Record<string, string> = {};
-    for (const [k, v] of Object.entries(rawHeaders)) {
-      if (typeof v === 'string') {
-        extraHeaders[k] = v.replace(/[\r\n]/g, '');
-      }
-    }
-
-    return this.postSignedJson(
-      'webhook',
-      url,
-      {
-        event: triggerEvent,
-        workspaceId,
-        ruleId: rule.id,
-        ruleName: rule.name,
-        platform: cfg.platform || 'custom',
-        timestamp: new Date().toISOString(),
-        data: payload
-      },
-      { secret, extraHeaders, event: triggerEvent }
-    );
-  }
-
-  private async runSlackAction(
-    workspaceId: string,
-    rule: AutomationRule,
-    triggerEvent: AutomationTrigger,
-    payload: Record<string, unknown>,
-    action: AutomationAction,
-    cfg: Record<string, unknown>
-  ): Promise<AutomationActionResult> {
-    const url = String(cfg.webhookUrl || cfg.url || action.webhookUrl || action.url || '').trim();
-    if (!url) {
-      return { type: 'slack_notify', status: 'error', detail: 'Slack webhookUrl is required' };
-    }
-
-    const leadEmail = extractEmailFromPayload(payload) || 'N/A';
-    const leadName = String(payload.leadName || payload.firstName || leadEmail);
-    const companyName = String(payload.companyName || '');
-    const defaultText = `[Sendípides • ${triggerEvent}] ${rule.name}: ${leadName} (${leadEmail})${companyName ? ` — ${companyName}` : ''}`;
-    const customTemplate = typeof cfg.messageTemplate === 'string' ? cfg.messageTemplate : '';
-    const text = customTemplate ? interpolateTemplate(customTemplate, payload) : defaultText;
-    const secret = String(cfg.secret || action.secret || '').trim() || undefined;
-
-    return this.postSignedJson(
-      'slack_notify',
-      url,
-      {
-        text,
-        workspaceId,
-        event: triggerEvent,
-        blocks: [
-          {
-            type: 'section',
-            text: {
-              type: 'mrkdwn',
-              text: `*${rule.name}* (\`${triggerEvent}\`)\n${text}`
-            }
-          }
-        ]
-      },
-      { secret, event: triggerEvent }
-    );
-  }
-
-  private async runHubSpotAction(
-    triggerEvent: AutomationTrigger,
-    payload: Record<string, unknown>,
-    action: AutomationAction,
-    cfg: Record<string, unknown>
-  ): Promise<AutomationActionResult> {
-    const token = String(
-      cfg.accessToken || cfg.token || cfg.apiKey || action.token || process.env.HUBSPOT_ACCESS_TOKEN || ''
-    ).trim();
-
-    if (!token) {
-      return {
-        type: 'hubspot_sync',
-        status: 'skipped',
-        detail: 'HubSpot accessToken not configured'
-      };
-    }
-
-    const email = extractEmailFromPayload(payload);
-    if (!email) {
-      return {
-        type: 'hubspot_sync',
-        status: 'skipped',
-        detail: 'No lead email in trigger payload for HubSpot sync'
-      };
-    }
-
-    const endpoint = 'https://api.hubapi.com/crm/v3/objects/contacts';
-    const validation = await validateWebhookUrl(endpoint, false);
-    if (!validation.valid) {
-      return { type: 'hubspot_sync', status: 'error', detail: `SSRF Block: ${validation.reason}` };
-    }
-
-    const leadName = String(payload.leadName || '').trim();
-    const firstName = String(payload.firstName || leadName.split(' ')[0] || '').trim();
-    const lastName = String(payload.lastName || leadName.split(' ').slice(1).join(' ') || '').trim();
-
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        properties: {
-          email,
-          firstname: firstName,
-          lastname: lastName,
-          company: String(payload.companyName || ''),
-          hs_lead_status: triggerEvent === 'lead.interested' ? 'OPEN_DEAL' : 'IN_PROGRESS'
-        }
-      }),
-      signal: AbortSignal.timeout(5000)
-    });
-
-    if (res.status === 409) {
-      return {
-        type: 'hubspot_sync',
-        status: 'success',
-        target: email,
-        statusCode: 409,
-        detail: 'Contact already exists in HubSpot'
-      };
-    }
-
-    if (!res.ok) {
-      return {
-        type: 'hubspot_sync',
-        status: 'error',
-        target: email,
-        statusCode: res.status,
-        detail: `HubSpot API returned HTTP ${res.status}`
-      };
-    }
-
-    return {
-      type: 'hubspot_sync',
-      status: 'success',
-      target: email,
-      statusCode: res.status
-    };
-  }
-
-  private async runPipedriveAction(
-    triggerEvent: AutomationTrigger,
-    payload: Record<string, unknown>,
-    action: AutomationAction,
-    cfg: Record<string, unknown>
-  ): Promise<AutomationActionResult> {
-    const token = String(
-      cfg.apiToken || cfg.token || cfg.apiKey || action.token || process.env.PIPEDRIVE_API_TOKEN || ''
-    ).trim();
-
-    if (!token) {
-      return {
-        type: 'pipedrive_sync',
-        status: 'skipped',
-        detail: 'Pipedrive apiToken not configured'
-      };
-    }
-
-    const email = extractEmailFromPayload(payload);
-    if (!email) {
-      return {
-        type: 'pipedrive_sync',
-        status: 'skipped',
-        detail: 'No lead email in trigger payload for Pipedrive sync'
-      };
-    }
-
-    const rawDomain = typeof cfg.companyDomain === 'string' ? cfg.companyDomain.trim() : '';
-    if (rawDomain && !/^[a-zA-Z0-9-]+$/.test(rawDomain)) {
-      return {
-        type: 'pipedrive_sync',
-        status: 'error',
-        detail: 'Invalid Pipedrive companyDomain subdomain'
-      };
-    }
-    const baseUrl = rawDomain
-      ? `https://${rawDomain}.pipedrive.com`
-      : 'https://api.pipedrive.com';
-    const personsUrl = `${baseUrl}/api/v1/persons?api_token=${encodeURIComponent(token)}`;
-
-    const validation = await validateWebhookUrl(personsUrl, false);
-    if (!validation.valid) {
-      return { type: 'pipedrive_sync', status: 'error', detail: `SSRF Block: ${validation.reason}` };
-    }
-
-    const personName =
-      String(payload.leadName || `${payload.firstName || ''} ${payload.lastName || ''}`.trim() || email);
-
-    const personRes = await fetch(personsUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: personName,
-        email: [{ value: email, primary: true, label: 'work' }]
-      }),
-      signal: AbortSignal.timeout(5000)
-    });
-
-    if (!personRes.ok) {
-      return {
-        type: 'pipedrive_sync',
-        status: 'error',
-        target: email,
-        statusCode: personRes.status,
-        detail: `Pipedrive API returned HTTP ${personRes.status}`
-      };
-    }
-
-    if (cfg.createDeal) {
-      const dealsUrl = `${baseUrl}/api/v1/deals?api_token=${encodeURIComponent(token)}`;
-      await fetch(dealsUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: `${payload.companyName || personName} (${triggerEvent})`,
-          value: Number(cfg.dealValue || 2500)
-        }),
-        signal: AbortSignal.timeout(5000)
-      }).catch(() => {});
-    }
-
-    return {
-      type: 'pipedrive_sync',
-      status: 'success',
-      target: email,
-      statusCode: personRes.status
-    };
-  }
-
-  private async runWhatsAppAction(
-    workspaceId: string,
-    triggerEvent: AutomationTrigger,
-    payload: Record<string, unknown>,
-    action: AutomationAction,
-    cfg: Record<string, unknown>
-  ): Promise<AutomationActionResult> {
-    const to = String(cfg.to || cfg.phone || payload.phone || '').trim();
-    const webhookUrl = String(cfg.webhookUrl || cfg.url || action.webhookUrl || action.url || '').trim();
-    const phoneNumberId = String(cfg.phoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
-    const accessToken = String(
-      cfg.accessToken || cfg.token || action.token || process.env.WHATSAPP_ACCESS_TOKEN || ''
-    ).trim();
-
-    const email = extractEmailFromPayload(payload);
-    const defaultMsg = `[Sendípides • ${triggerEvent}] ${String(payload.leadName || email || 'Prospecto')} (${String(payload.companyName || 'Lead')})`;
-    const msg =
-      typeof cfg.messageTemplate === 'string' && cfg.messageTemplate.trim()
-        ? interpolateTemplate(cfg.messageTemplate, payload)
-        : defaultMsg;
-
-    if (webhookUrl) {
-      const secret = String(cfg.secret || action.secret || '').trim() || undefined;
-      const extraHeaders: Record<string, string> = {};
-      if (accessToken) {
-        extraHeaders.apikey = accessToken;
-        extraHeaders.Authorization = `Bearer ${accessToken}`;
-      }
-      return this.postSignedJson(
-        'whatsapp_notify',
-        webhookUrl,
-        {
-          event: triggerEvent,
-          workspaceId,
-          number: to,
-          to,
-          text: msg,
-          data: payload
-        },
-        { secret, extraHeaders, event: triggerEvent }
-      );
-    }
-
-    if (phoneNumberId && accessToken && to) {
-      const graphUrl = `https://graph.facebook.com/v19.0/${encodeURIComponent(phoneNumberId)}/messages`;
-      const validation = await validateWebhookUrl(graphUrl, false);
-      if (!validation.valid) {
-        return { type: 'whatsapp_notify', status: 'error', detail: `SSRF Block: ${validation.reason}` };
-      }
-
-      const res = await fetch(graphUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to,
-          type: 'text',
-          text: { body: msg }
-        }),
-        signal: AbortSignal.timeout(5000)
-      });
-
-      return {
-        type: 'whatsapp_notify',
-        status: res.ok ? 'success' : 'error',
-        target: to,
-        statusCode: res.status,
-        detail: res.ok ? undefined : `WhatsApp Cloud API returned HTTP ${res.status}`
-      };
-    }
-
-    return {
-      type: 'whatsapp_notify',
-      status: 'skipped',
-      detail: 'WhatsApp webhookUrl or Cloud API credentials (phoneNumberId, accessToken, to) not configured'
-    };
   }
 
   private async runCreateDealAction(
@@ -1381,7 +750,7 @@ export class AutomationEngineService {
       };
     }
 
-    if (await blocklistRepo.isBlocked(value)) {
+    if (await blocklistRepo.isBlocked(value, workspaceId)) {
       return {
         type: 'add_to_blocklist',
         status: 'skipped',
@@ -1426,6 +795,7 @@ export class AutomationEngineService {
       .toLowerCase();
 
     let account = accountId ? await accountRepo.getAccountById(accountId) : undefined;
+    if (account && (account.workspaceId || 'ws-primary') !== workspaceId) account = undefined;
     if (!account && accountEmail) {
       const accounts = await accountRepo.getAccounts(workspaceId);
       account = accounts.find(a => a.email.toLowerCase().trim() === accountEmail);

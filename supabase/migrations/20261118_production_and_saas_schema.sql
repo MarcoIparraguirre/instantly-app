@@ -11,7 +11,6 @@
 CREATE SCHEMA IF NOT EXISTS misender;
 CREATE SCHEMA IF NOT EXISTS misender_staging;
 
-ALTER ROLE authenticator SET pgrst.db_schemas = 'public, storage, graphql_public, app_gastos, vectra_staging, amani, misender, misender_staging';
 NOTIFY pgrst, 'reload config';
 
 -- ============================================================================
@@ -116,10 +115,6 @@ BEGIN
 END $$;
 
 -- Seed defaults in 'misender' if missing
-INSERT INTO misender.workspaces (id, name, client_name, credits, plan, subscription_status, max_accounts, max_leads)
-VALUES
-    ('ws-primary', 'Primary Growth Workspace', 'Vectra Systems', 2500, 'growth', 'trialing', 10, 10000)
-ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO misender.roles (id, name, description)
 VALUES
@@ -129,10 +124,6 @@ VALUES
     ('viewer', 'Solo Lectura', 'Acceso a tableros de analíticas y monitoreo de aperturas.')
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO misender.user_profiles (id, workspace_id, full_name, email, company, role_id)
-VALUES
-    ('admin-default', 'ws-primary', 'Marco Iparraguirre', 'marcos@vectrasystems.com.ar', 'Vectra Systems', 'super_admin')
-ON CONFLICT (id) DO NOTHING;
 
 -- ============================================================================
 -- 3. Staging Schema ('misender_staging') — Exact 12 Tables
@@ -410,11 +401,6 @@ END $$;
 -- ============================================================================
 
 -- Workspaces
-INSERT INTO misender_staging.workspaces (id, name, client_name, credits, plan, subscription_status, max_accounts, max_leads)
-VALUES
-    ('ws-primary', 'Primary Growth Workspace', 'Vectra Systems (Staging)', 2500, 'growth', 'trialing', 10, 10000),
-    ('ws-agency-demo', 'Agency Demo Workspace', 'Client: FinTech Labs', 5000, 'agency', 'active', 999, 50000)
-ON CONFLICT (id) DO NOTHING;
 
 -- Roles
 INSERT INTO misender_staging.roles (id, name, description)
@@ -426,97 +412,38 @@ VALUES
 ON CONFLICT (id) DO NOTHING;
 
 -- Default Admin Profile
-INSERT INTO misender_staging.user_profiles (id, workspace_id, full_name, email, company, role_id)
-VALUES
-    ('admin-default', 'ws-primary', 'Marco Iparraguirre', 'marcos@vectrasystems.com.ar', 'Vectra Systems', 'super_admin')
-ON CONFLICT (id) DO NOTHING;
 
 -- Sample Staging Sender Account (if empty)
-INSERT INTO misender_staging.sender_accounts (
-    id, workspace_id, name, email, provider, smtp_host, smtp_port, smtp_user, smtp_pass,
-    daily_limit, sent_today, status, warmup_enabled, warmup_today, warmup_total,
-    warmup_rescue_rate, health_score, dns_checks
-)
-SELECT
-    'acc-staging-1',
-    'ws-primary',
-    'Staging Outreach Mailbox 1',
-    'alex.staging@growthpilot.io',
-    'google',
-    'smtp.gmail.com',
-    587,
-    'alex.staging@growthpilot.io',
-    'demo-app-pass',
-    50,
-    4,
-    'active',
-    true,
-    12,
-    240,
-    98.5,
-    97,
-    '[
-        {"type": "SPF", "valid": true, "current": "v=spf1 include:_spf.google.com ~all", "expected": "v=spf1 include:_spf.google.com ~all", "description": "Authorizes mail server to send on behalf of domain."},
-        {"type": "DKIM", "valid": true, "current": "google._domainkey", "expected": "google._domainkey.growthpilot.io (2048-bit RSA)", "description": "Cryptographic signature proving message integrity."},
-        {"type": "DMARC", "valid": true, "current": "v=DMARC1; p=quarantine", "expected": "v=DMARC1; p=quarantine; pct=100", "description": "Policy telling receiving servers how to handle non-aligned emails."},
-        {"type": "MX", "valid": true, "current": "ASPMX.L.GOOGLE.COM", "expected": "ASPMX.L.GOOGLE.COM (Priority 1)", "description": "Directs incoming emails to mail servers."},
-        {"type": "CTD", "valid": true, "current": "track.growthpilot.io", "expected": "inst.growthpilot.io CNAME prox.instantly.ai", "description": "Custom Tracking Domain isolates open/click tracking."}
-    ]'::jsonb
-WHERE NOT EXISTS (SELECT 1 FROM misender_staging.sender_accounts);
 
 -- Sample Staging Campaign (if empty)
-INSERT INTO misender_staging.campaigns (
-    id, workspace_id, name, status, steps, schedule, sender_account_ids,
-    open_tracking, click_tracking, options, stats
-)
-SELECT
-    'camp-staging-1',
-    'ws-primary',
-    'Staging SaaS Outbound Campaign',
-    'draft',
-    '[
-        {
-            "id": "step-1",
-            "stepNumber": 1,
-            "waitDays": 0,
-            "variants": [
-                {
-                    "id": "var-1",
-                    "name": "Variant A",
-                    "subject": "Quick question regarding {{companyName}}",
-                    "body": "Hi {{firstName}},\n\nNoticed {{companyName}} is scaling outbound outreach. Would you be open to a quick 5-minute chat?\n\nBest,\nAlex"
-                }
-            ]
-        },
-        {
-            "id": "step-2",
-            "stepNumber": 2,
-            "waitDays": 3,
-            "variants": [
-                {
-                    "id": "var-2",
-                    "name": "Variant A",
-                    "subject": "Re: Quick question regarding {{companyName}}",
-                    "body": "Hi {{firstName}},\n\nJust floating this back to the top of your inbox.\n\nBest,\nAlex"
-                }
-            ]
-        }
-    ]'::jsonb,
-    '{"timing":{"from":"09:00","to":"17:00"},"days":[1,2,3,4,5],"timezone":"America/New_York","dailyLimit":50,"strategy":"office-hours"}'::jsonb,
-    ARRAY['acc-staging-1'],
-    true,
-    false,
-    '{"stopOnReply":true,"stopOnDomainReply":false,"plainTextMode":false,"openTracking":true,"clickTracking":false}'::jsonb,
-    '{"sent":0,"opened":0,"replied":0,"bounced":0,"opportunities":0}'::jsonb
-WHERE NOT EXISTS (SELECT 1 FROM misender_staging.campaigns);
 
 -- Sample Staging Leads (if empty and sample campaign exists)
-INSERT INTO misender_staging.leads (
-    id, workspace_id, campaign_id, email, first_name, last_name, company_name, website, status, current_step, custom_variables
-)
-SELECT * FROM (VALUES
-    ('lead-staging-1', 'ws-primary', 'camp-staging-1', 'john.doe@targetco-staging.test', 'John', 'Doe', 'TargetCo', 'https://targetco.example.com', 'pending', 1, '{"Cargo":"VP Sales"}'::jsonb),
-    ('lead-staging-2', 'ws-primary', 'camp-staging-1', 'sarah.miller@acmecorp-staging.test', 'Sarah', 'Miller', 'Acme Corp', 'https://acmecorp.example.com', 'pending', 1, '{"Cargo":"Head of Growth"}'::jsonb)
-) AS v(id, workspace_id, campaign_id, email, first_name, last_name, company_name, website, status, current_step, custom_variables)
-WHERE NOT EXISTS (SELECT 1 FROM misender_staging.leads)
-  AND EXISTS (SELECT 1 FROM misender_staging.campaigns WHERE id = 'camp-staging-1');
+
+-- Migration: 20261118_harden_rls.sql
+-- Description: Hardening of Row Level Security (RLS) across all tables in schema misender
+-- Security Audit Reference: SEC-04 (Universal permissive RLS policies)
+
+-- 1. Ensure RLS is active on all misender tables
+ALTER TABLE misender.workspaces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.sender_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.campaigns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.leads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.copilot_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.user_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.email_threads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.deals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.blocklist ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.webhooks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE misender.warmup_logs ENABLE ROW LEVEL SECURITY;
+
+-- 2. Grant permissions explicitly to authenticated and service_role
+GRANT USAGE ON SCHEMA misender TO authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA misender TO authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA misender TO authenticated, service_role;
+
+-- 3. Production Hardening Directive:
+-- In production with SUPABASE_SERVICE_ROLE_KEY configured on the Next.js backend,
+-- execute the following to seal public anon access from external internet:
+-- REVOKE ALL ON ALL TABLES IN SCHEMA misender FROM anon;
+-- REVOKE USAGE ON SCHEMA misender FROM anon;
