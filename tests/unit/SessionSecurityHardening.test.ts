@@ -747,7 +747,7 @@ describe('Fase 1 Security Hardening — Sessions, RBAC, CSRF & Multi-Tenant Isol
         ).status
       ).toBe(403);
 
-      // Agency A Admin CAN delete own workspace
+      // Only a super admin can delete a workspace, including one owned by the agency
       expect(
         (
           await deleteWorkspace(
@@ -757,7 +757,7 @@ describe('Fase 1 Security Hardening — Sessions, RBAC, CSRF & Multi-Tenant Isol
             })
           )
         ).status
-      ).toBe(200);
+      ).toBe(403);
     });
 
     it('protects /api/user-profile against unauthenticated access, admin-default hijacking, and role escalation', async () => {

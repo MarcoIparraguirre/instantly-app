@@ -339,7 +339,7 @@ async function issueSessionResponse(
 ) {
   const isFounder = verifiedMember.roleId === 'super_admin';
   if (isFounder && (!isFounderEmail(verifiedMember.email) ||
-      (authMethod === 'access_code' && verifiedMember.id !== 'admin-default'))) {
+      (authMethod === 'access_code' && (isStrictProductionSessionMode() || verifiedMember.id !== 'admin-default')))) {
     return NextResponse.json({ error: 'Rol no autorizado' }, { status: 403, headers: NO_STORE_HEADERS });
   }
   const effectiveRole: UserRole = isFounder ? 'super_admin' : normalizeRole(verifiedMember.roleId);

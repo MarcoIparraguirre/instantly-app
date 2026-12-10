@@ -726,7 +726,7 @@ export async function PUT(req: NextRequest) {
     const nextRole = body.roleId !== undefined ? normalizeRole(body.roleId) : existing.roleId;
     const nextEmail = typeof body.email === 'string' ? body.email : existing.email;
     if ((nextRole === 'super_admin' && !isFounderEmail(nextEmail)) ||
-        (isFounderEmail(nextEmail) && caller.role !== 'super_admin')) {
+        ((isFounderEmail(nextEmail) || isFounderEmail(existing.email)) && caller.role !== 'super_admin')) {
       return NextResponse.json({ error: 'La cuenta de fundador está reservada', code: 'FORBIDDEN_ROLE_ESCALATION' }, { status: 403, headers: NO_STORE_HEADERS });
     }
     const nextWorkspaceId =

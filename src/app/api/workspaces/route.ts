@@ -619,9 +619,9 @@ export async function DELETE(req: NextRequest) {
     const revokedRes = await checkActiveSession(caller);
     if (revokedRes) return revokedRes;
 
-    if (caller.role !== 'super_admin' && caller.role !== 'admin') {
+    if (caller.role !== 'super_admin') {
       return NextResponse.json(
-        { error: 'Forbidden: Only Admin or Super Admin can delete workspaces', code: 'FORBIDDEN_ROLE' },
+        { error: 'Forbidden: Only Super Admin can delete workspaces', code: 'FORBIDDEN_ROLE' },
         { status: 403, headers: NO_STORE_HEADERS }
       );
     }
@@ -634,38 +634,6 @@ export async function DELETE(req: NextRequest) {
         { error: 'Workspace id is required' },
         { status: 400, headers: NO_STORE_HEADERS }
       );
-    }
-
-    if (caller.role !== 'super_admin') {
-      const store = getFallbackStore();
-      let existing: Workspace | undefined;
-      if (shouldUseSupabase()) {
-        const { rows } = await fetchWorkspacesFromDb();
-        existing = rows.find((w) => w.id === id);
-      }
-      if (!existing) {
-        existing = store.find((w) => w.id === id);
-      }
-
-      if (existing) {
-        if (
-          (caller.hasWorkspaceScope || isSessionAuthEnforced()) &&
-          !isWorkspaceOwnedOrAllowed(existing, caller)
-        ) {
-          return NextResponse.json(
-            { error: 'Forbidden: Workspace access denied', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
-            { status: 403, headers: NO_STORE_HEADERS }
-          );
-        }
-      } else if (
-        (caller.hasWorkspaceScope || isSessionAuthEnforced()) &&
-        !caller.allowedWorkspaceIds.includes(id)
-      ) {
-        return NextResponse.json(
-          { error: 'Forbidden: Workspace access denied', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
-          { status: 403, headers: NO_STORE_HEADERS }
-        );
-      }
     }
 
     const store = getFallbackStore();
