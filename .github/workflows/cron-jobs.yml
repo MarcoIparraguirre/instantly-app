@@ -1,64 +1,7 @@
-name: Sendípides scheduled jobs
-on:
-  schedule:
-    - cron: '*/15 * * * *'
-    - cron: '7 */2 * * *'
-  workflow_dispatch:
+name: Sendípides manual staging jobs
+on: workflow_dispatch
 permissions: {}
 jobs:
-  drain:
-    if: github.ref != 'refs/heads/staging' && github.event.schedule != '7 */2 * * *'
-    strategy:
-      fail-fast: false
-      matrix:
-        task: [dispatch, unibox-sync]
-    runs-on: ubuntu-latest
-    timeout-minutes: 13
-    concurrency:
-      group: sendipides-cron-${{ matrix.task }}
-      cancel-in-progress: false
-    steps:
-      - name: Process due work
-        env:
-          APP_URL: ${{ secrets.APP_URL }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          TASK: ${{ matrix.task }}
-        run: |
-          set -euo pipefail
-          : "${APP_URL:?APP_URL required}" "${CRON_SECRET:?CRON_SECRET required}"
-          failures=0
-          until (( SECONDS >= 600 )); do
-            status=$(curl --proto '=https' --max-time 100 -sS -o "$RUNNER_TEMP/cron.json" -w '%{http_code}' -X POST "$APP_URL/api/cron/$TASK" -H "Authorization: Bearer $CRON_SECRET")
-            if [[ "$status" != 200 && "$status" != 503 ]]; then exit 1; fi
-            jq -e 'has("success") and has("more")' "$RUNNER_TEMP/cron.json" >/dev/null
-            if [[ "$status" != 200 ]] || ! jq -e '.success' "$RUNNER_TEMP/cron.json" >/dev/null; then failures=1; fi
-            if ! jq -e '.more' "$RUNNER_TEMP/cron.json" >/dev/null; then exit "$failures"; fi
-          done
-          echo "::warning::Due work remains after the processing window"
-          exit 1
-  warmup:
-    if: github.ref != 'refs/heads/staging' && (github.event_name == 'workflow_dispatch' || github.event.schedule == '7 */2 * * *')
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - env:
-          APP_URL: ${{ secrets.APP_URL }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-        run: |
-          set -euo pipefail
-          : "${APP_URL:?}" "${CRON_SECRET:?}"
-          curl --proto '=https' --max-time 100 -fsS -X POST "$APP_URL/api/cron/warmup" -H "Authorization: Bearer $CRON_SECRET" >/dev/null
-  heartbeat:
-    needs: drain
-    runs-on: ubuntu-latest
-    steps:
-      - name: Signal successful dispatch and inbox window
-        env:
-          HEARTBEAT: ${{ secrets.CRON_HEARTBEAT_URL }}
-        run: |
-          : "${HEARTBEAT:?Configure the dead-man monitor URL}"
-          curl --proto '=https' --max-time 10 --retry 2 -fsS "$HEARTBEAT" >/dev/null
-
   staging:
     name: staging / ${{ matrix.task }}
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging'
