@@ -1,0 +1,146 @@
+/* Shared spreadsheet canvas: draw → pull back → reveal the landing. */
+.land-v2 {
+  position: relative;
+  isolation: isolate;
+  background: #143326;
+}
+
+.land-v2 .sheet-motion {
+  position: fixed;
+  inset: -32px;
+  z-index: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.land-v2 .sheet-zoom {
+  position: absolute;
+  inset: -8%;
+  transform-origin: center;
+}
+
+.land-v2 .sheet-zoom i {
+  position: absolute;
+  display: block;
+  background: rgb(179 226 202 / 42%);
+}
+
+.land-v2 .sheet-zoom .horizontal {
+  left: 0;
+  width: 100%;
+  height: 1px;
+  transform-origin: left;
+}
+
+.land-v2 .sheet-zoom .vertical {
+  top: 0;
+  height: 100%;
+  width: 1px;
+  transform-origin: top;
+}
+
+.land-v2 > main,
+.land-v2 > .land-footer-panel {
+  position: relative;
+  z-index: 1;
+}
+
+/* Alpha surfaces let the same grid remain continuous through every section. */
+.land-v2 > .land-header {
+  background: rgb(245 248 246 / 94%);
+}
+
+.land-v2 main > .land-section {
+  background: rgb(245 248 246 / 88%);
+}
+
+.land-v2 main > .land-tinted {
+  background: rgb(236 242 239 / 83%);
+}
+
+.land-v2 main > .land-white {
+  background: rgb(255 255 255 / 88%);
+}
+
+.land-v2 .land-hero-panel {
+  color: #fff;
+  background: rgb(20 51 38 / 22%);
+}
+
+.land-v2 .land-hero-copy .land-eyebrow {
+  color: #B3E2CA;
+}
+
+.land-v2 .land-hero-copy :is(.land-intro, .land-preparation, .land-micro) {
+  color: #D6E2DC;
+}
+
+.land-v2 .land-hero-copy .land-text-link {
+  color: #E6F6EE !important;
+}
+
+.land-v2 .land-hero-preview {
+  color: #14213D;
+  background: rgb(255 255 255 / 97%);
+}
+
+.land-v2 main > .land-closing {
+  background: rgb(20 51 38 / 48%);
+}
+
+.land-v2 > .land-footer-panel {
+  background: rgb(245 248 246 / 91%);
+}
+
+.land-v2 noscript p {
+  position: relative;
+  color: #E6F6EE;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .land-v2 .sheet-zoom .horizontal {
+    animation: sheet-draw-row 160ms var(--line-delay) ease-out both;
+  }
+  .land-v2 .sheet-zoom .vertical {
+    animation: sheet-draw-column 160ms var(--line-delay) ease-out both;
+  }
+  .land-v2 .sheet-zoom {
+    animation: sheet-zoom-out 850ms 1250ms cubic-bezier(.22, .61, .36, 1) both;
+  }
+  .land-v2 > :is(header, main, footer) {
+    animation: sheet-content-reveal 450ms 2100ms ease-out both;
+  }
+
+  .land-v2[data-sheet-skip="true"] > :is(header, main, footer),
+  .land-v2[data-sheet-skip="true"] .sheet-zoom,
+  .land-v2[data-sheet-skip="true"] .sheet-zoom i {
+    animation: none;
+  }
+}
+
+@keyframes sheet-draw-row {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@keyframes sheet-draw-column {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+
+@keyframes sheet-zoom-out {
+  from { transform: scale(1.55); }
+  to { transform: scale(1); }
+}
+
+@keyframes sheet-content-reveal {
+  from { opacity: 0; visibility: hidden; }
+  to { opacity: 1; visibility: visible; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .land-v2 .sheet-motion {
+    transform: none !important;
+    will-change: auto;
+  }
+}

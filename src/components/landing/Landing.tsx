@@ -11,6 +11,7 @@ import type { LandingLanguage } from './site';
 import type { FaqItem } from './faq';
 import { landingCopy } from './copy';
 import { trackLanding } from './tracking';
+import SheetBackdrop from '@/app/SheetBackdrop';
 
 const Signup = dynamic(() => import('./Signup'));
 const AnalyticsPreview = dynamic(() => import('./LandingAnalyticsPreview'));
@@ -50,6 +51,7 @@ export default function Landing({ language, faq }: { language: LandingLanguage; 
   }
 
   return <div className="land-v2">
+    <SheetBackdrop/>
     <a href="#contenido" className="land-skip">{c.skip}</a>
     <header className="land-header"><div className="land-container land-header-inner">
       <a className="land-logo" href={`/${language}`} aria-label="Sendípides"><BrandMark size="sm"/><BrandWordmark/></a>
@@ -65,7 +67,7 @@ export default function Landing({ language, faq }: { language: LandingLanguage; 
     </div></header>
 
     <main id="contenido">
-      <section id="inicio" className="land-hero land-container">
+      <section id="inicio" className="land-hero-panel"><div className="land-hero land-container">
         <div className="land-hero-copy"><p className="land-eyebrow">{c.eyebrow}</p><h1>{c.title}</h1><p className="land-intro">{c.intro}</p>
           <div className="land-hero-actions">{cta('hero')}<p className="land-micro">{c.micro}</p><a className="land-text-link" href="#clientes">{c.tour}<ArrowRight size={17}/></a></div>
           <p className="land-preparation">{c.preparation}</p>
@@ -81,7 +83,7 @@ export default function Landing({ language, faq }: { language: LandingLanguage; 
             </div>)}
           </div><p className="land-preview-caption">{c.demoLabel}</p>
         </div>
-      </section>
+      </div></section>
 
       <section id="clientes" className="land-section land-tinted"><div className="land-container">
         <div className="land-section-heading"><p className="land-eyebrow">01 / {c.clientSpaces}</p><h2>{c.clientsTitle}</h2><p>{c.clientsText}</p></div>
@@ -99,11 +101,11 @@ export default function Landing({ language, faq }: { language: LandingLanguage; 
         </div><div className="land-section-tail"><p>{c.demoNote}</p>{cta('demo', 'trial', 'land-text-link')}</div>
       </div></section>
 
-      <section id="operacion" className="land-section land-container"><div className="land-section-heading"><p className="land-eyebrow">02 / {es ? 'Operación diaria' : 'Daily workflow'}</p><h2>{c.operationTitle}</h2><p>{c.operationText}</p></div>
+      <section id="operacion" className="land-section"><div className="land-container"><div className="land-section-heading"><p className="land-eyebrow">02 / {es ? 'Operación diaria' : 'Daily workflow'}</p><h2>{c.operationTitle}</h2><p>{c.operationText}</p></div>
         <ol className="land-workflow">{c.steps.map(([title, text], i) => <li key={title}><span className="land-step-number">0{i + 1}</span><h3>{title}</h3><p>{text}</p></li>)}</ol>
         <details className="land-explore"><summary>{es ? 'Ver el recorrido de una campaña' : 'Watch the campaign workflow'}<ChevronDown size={18}/></summary><video controls playsInline preload="none" poster={`/landing/inbox-${language}.webp`} aria-label={es ? 'Demostración sin audio: importar contactos, preparar seguimientos y responder dentro de Estudio Sur. Datos de ejemplo.' : 'Silent demo: import contacts, prepare follow-ups and reply within Estudio Sur. Sample data.'} src={`/landing/inbox-${language}.mp4`}/><p className="land-small">{c.demoLabel} · {es ? 'Video sin audio. Los tres pasos se describen arriba.' : 'Silent video. The three steps are described above.'}</p></details>
         <p className="land-definition">{c.definitions}</p><a href="#prueba" className="land-text-link">{c.trialLink}<ArrowRight size={17}/></a>
-      </section>
+      </div></section>
 
       <section id="resultados" className="land-section land-white"><div className="land-container"><div className="land-section-heading"><p className="land-eyebrow">03 / {es ? 'Resultados y acceso' : 'Results and access'}</p><h2>{c.resultsTitle}</h2></div>
         <div className="land-results-grid"><div><h3>{c.resultsSubtitle}</h3><p>{c.resultsText}</p><p className="land-small">{c.metricNote}</p></div>
@@ -116,7 +118,7 @@ export default function Landing({ language, faq }: { language: LandingLanguage; 
         <div className="land-portal"><div className="land-portal-label">Growth / Agency</div><div><h3>{c.portalTitle}</h3><p>{c.portalText}</p><p className="land-portal-note">{c.portalNote}</p><div className="land-link-row"><a href="#planes" className="land-text-link">{c.portalLink}<ArrowRight size={17}/></a><a href={wa(c.waPortal)} className="land-text-link" onClick={() => trackLanding('contact_click', { language, placement: 'portal' })}>{c.portalAsk}<ArrowUpRight size={17}/></a></div></div></div>
       </div></section>
 
-      <section id="prueba" className="land-section land-container"><div className="land-trial"><div><p className="land-eyebrow">04 / {es ? 'Prueba gratuita' : 'Free trial'}</p><h2>{c.trialTitle}</h2><p>{c.trialText}</p><ul className="land-includes">{c.trialIncludes.map(item => <li key={item}><Check size={18}/><span>{item}</span></li>)}</ul>{cta('trial')}</div>
+      <section id="prueba" className="land-section"><div className="land-container land-trial"><div><p className="land-eyebrow">04 / {es ? 'Prueba gratuita' : 'Free trial'}</p><h2>{c.trialTitle}</h2><p>{c.trialText}</p><ul className="land-includes">{c.trialIncludes.map(item => <li key={item}><Check size={18}/><span>{item}</span></li>)}</ul>{cta('trial')}</div>
         <aside className="land-trial-details"><h3>{es ? 'Antes de empezar' : 'Before you start'}</h3><p>{c.preparation}</p><p>{c.trialScope}</p><hr/><h3>{es ? 'Al terminar la prueba' : 'When the trial ends'}</h3><p>{c.expiration}</p><hr/><h3>{es ? 'Ayuda para tu primera campaña' : 'Help with your first campaign'}</h3><p>{c.help}</p><a href={wa(c.waTrial)} className="land-text-link" onClick={() => trackLanding('contact_click', { language, placement: 'trial' })}>{c.ask}<ArrowUpRight size={17}/></a></aside>
       </div></section>
 
@@ -130,10 +132,10 @@ export default function Landing({ language, faq }: { language: LandingLanguage; 
         <dl className="land-commercial-definitions">{c.commercialDefinitions.map(([term, text]) => <div key={term}><dt>{term}</dt><dd>{text}</dd></div>)}</dl><p className="land-small">{c.payment}</p>
       </div></section>
 
-      <section id="preguntas" className="land-section land-container land-faq"><div><p className="land-eyebrow">06 / {c.nav[3]}</p><h2>{c.faqTitle}</h2></div><div>{faq.map(item => <details key={item.question}><summary><h3>{item.question}</h3><ChevronDown size={19}/></summary><p>{item.answer}</p></details>)}</div></section>
+      <section id="preguntas" className="land-section"><div className="land-container land-faq"><div><p className="land-eyebrow">06 / {c.nav[3]}</p><h2>{c.faqTitle}</h2></div><div>{faq.map(item => <details key={item.question}><summary><h3>{item.question}</h3><ChevronDown size={19}/></summary><p>{item.answer}</p></details>)}</div></div></section>
       <section id="empezar" className="land-closing"><div className="land-container"><h2>{c.closingTitle}</h2><p>{c.closingText}</p>{cta('closing')}<p className="land-micro">{c.micro}</p></div></section>
     </main>
-    <footer className="land-footer land-container"><div><a href={`/${language}`} className="land-logo"><BrandMark size="sm"/><BrandWordmark/></a><p>{c.footerText}</p><p className="land-small">{es ? 'Un producto de' : 'A product by'} <a href="https://vectrasystems.com.ar">Vectra Systems</a></p></div><nav aria-label={es ? 'Información legal' : 'Legal information'}><a href={'/legal/' + (es ? 'privacidad' : 'privacy')}>{c.privacy}</a><a href={'/legal/' + (es ? 'terminos' : 'terms')}>{c.terms}</a><a href={wa(c.waTrial)}>{c.contact}</a><Link href="/app" prefetch={false}>{c.login}</Link></nav></footer>
+    <footer className="land-footer-panel"><div className="land-footer land-container"><div><a href={`/${language}`} className="land-logo"><BrandMark size="sm"/><BrandWordmark/></a><p>{c.footerText}</p><p className="land-small">{es ? 'Un producto de' : 'A product by'} <a href="https://vectrasystems.com.ar">Vectra Systems</a></p></div><nav aria-label={es ? 'Información legal' : 'Legal information'}><a href={'/legal/' + (es ? 'privacidad' : 'privacy')}>{c.privacy}</a><a href={'/legal/' + (es ? 'terminos' : 'terms')}>{c.terms}</a><a href={wa(c.waTrial)}>{c.contact}</a><Link href="/app" prefetch={false}>{c.login}</Link></nav></div></footer>
     <noscript><p className="land-container">{es ? 'El contenido está disponible sin JavaScript. Para crear tu cuenta y usar la demostración interactiva, activa JavaScript en tu navegador.' : 'The page content is available without JavaScript. Enable JavaScript to create your account and use the interactive demo.'}</p></noscript>
     {choice && <Signup choice={choice} close={() => { setChoice(null); const url = new URL(window.location.href); url.searchParams.delete('registro'); window.history.replaceState(null, '', url.pathname + url.search + url.hash); window.dispatchEvent(new PopStateEvent('popstate')); }}/ >}
   </div>;
