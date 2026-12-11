@@ -6,8 +6,8 @@ import './legal/legal.css';
 
 export const metadata: Metadata = {
   publisher: 'Vectra Systems',
-  title: 'Sendípides | Campañas de email para agencias',
-  description: `Un espacio por cliente para gestionar campañas de prospección, casillas y respuestas. Probá Sendípides durante ${TRIAL_DAYS} días.`,
+  title: 'Sendípides | Prospección por email para agencias, cliente por cliente',
+  description: `Un espacio por cliente para gestionar campañas de prospección con tus propias casillas, control DNS y portal de solo lectura. Prueba Sendípides durante ${TRIAL_DAYS} días sin tarjeta.`,
 };
 
 export default function Page() {

@@ -36,12 +36,19 @@ export async function GET(req: NextRequest) {
         if (error) throw error;
       } else {
       const lead = await container.leadRepo.getLeadById(leadId);
-      if (lead && lead.campaignId === campaignId && lead.status === 'sent') {
-        lead.status = 'opened';
-        if (lead.customVariables && 'ESTADO' in lead.customVariables) {
-          lead.customVariables = { ...lead.customVariables, ESTADO: 'Abierto' };
+      if (lead && lead.campaignId === campaignId && ['sent', 'opened', 'completed', 'replied'].includes(lead.status)) {
+        const firstOpen = await container.analytics.record({
+          campaign_id: campaignId, lead_id: lead.id, workspace_id: lead.workspaceId || 'ws-primary',
+          kind: 'opened', event_key: 'unique', occurred_at: new Date().toISOString(),
+        });
+        if (!firstOpen) return new NextResponse(TRANSPARENT_GIF, { headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store' } });
+        if (lead.status === 'sent') {
+          lead.status = 'opened';
+          if (lead.customVariables && 'ESTADO' in lead.customVariables) {
+            lead.customVariables = { ...lead.customVariables, ESTADO: 'Abierto' };
+          }
+          await container.leadRepo.updateLead(lead);
         }
-        await container.leadRepo.updateLead(lead);
 
         const targetCampId = campaignId || lead.campaignId;
         if (targetCampId) {

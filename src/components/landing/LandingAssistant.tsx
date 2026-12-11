@@ -5,6 +5,7 @@ import { ArrowUp, ArrowUpRight, MessageCircle, X } from 'lucide-react';
 import { BrandMark } from '@/components/ui/BrandMark';
 import type { Language } from '@/i18n/translations';
 import { answerQuestion, type Reply } from './assistantAnswers';
+import { replyDelay } from './assistantTiming';
 import './assistant.css';
 
 const copy = {
@@ -12,8 +13,9 @@ const copy = {
     help: 'Ayuda', name: 'Asistente de Sendípides', close: 'Cerrar asistente', send: 'Enviar pregunta',
     welcome: '¿Qué te gustaría saber sobre los planes o la prueba gratis?',
     plans: 'Comparar planes', trial: 'Cómo funciona la prueba', human: 'Hablar con una persona',
-    placeholder: 'Escribí tu pregunta…', whatsapp: 'Abrir WhatsApp', you: 'Vos', conversation: 'Conversación',
+    placeholder: 'Escribe tu pregunta…', whatsapp: 'Abrir WhatsApp', you: 'Tú', conversation: 'Conversación',
     contactMessage: 'Hola, quisiera hacer una consulta sobre Sendípides.',
+    typing: 'El asistente está escribiendo',
   },
   en: {
     help: 'Help', name: 'Sendípides assistant', close: 'Close assistant', send: 'Send question',
@@ -21,6 +23,7 @@ const copy = {
     plans: 'Compare plans', trial: 'How the free trial works', human: 'Talk to a person',
     placeholder: 'Ask a question…', whatsapp: 'Open WhatsApp', you: 'You', conversation: 'Conversation',
     contactMessage: 'Hi, I have a question about Sendípides.',
+    typing: 'The assistant is typing',
   },
 };
 const teamWhatsApp = 'https://wa.me/5492236768576';
@@ -30,6 +33,9 @@ export default function LandingAssistant({ language }: { language: Language }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<{ question: string; reply: Reply }[]>([]);
+  const [pending, setPending] = useState<{ question: string; reply: Reply } | null>(null);
+  const sending = useRef(false);
+  const followLatest = useRef(true);
   const launcher = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -38,16 +44,24 @@ export default function LandingAssistant({ language }: { language: Language }) {
     if (open) heading.current?.focus({ preventScroll: true });
   }, [open]);
   useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [open, turns]);
+    if (log.current && followLatest.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [open, turns, pending]);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => {
+      setTurns(history => [...history, pending]);
+      setPending(null);
+      sending.current = false;
+    }, replyDelay(pending.reply.text));
+    return () => window.clearTimeout(timer);
+  }, [pending]);
 
   function ask(value: string) {
     const question = value.trim();
-    if (!question) return;
-    setTurns(history => {
-      const previous = history.at(-1)?.reply;
-      return [...history, { question, reply: answerQuestion(question, language, previous?.topic) }];
-    });
+    if (!question || sending.current) return;
+    sending.current = true;
+    followLatest.current = true;
+    setPending({ question, reply: answerQuestion(question, language, turns.at(-1)?.reply) });
     setDraft('');
   }
   function close() {
@@ -64,9 +78,12 @@ export default function LandingAssistant({ language }: { language: Language }) {
         <h2 id="assistant-title" ref={heading} tabIndex={-1}>{c.name}</h2>
         <button type="button" className="assistant-close" aria-label={c.close} onClick={close}><X size={20}/></button>
       </header>
-      <div className="assistant-log" ref={log} role="log" aria-label={c.conversation} aria-live="polite" aria-relevant="additions">
+      <div className="assistant-log" ref={log} role="log" aria-label={c.conversation} aria-live="polite" aria-relevant="additions" onScroll={event => {
+        const node = event.currentTarget;
+        followLatest.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
+      }}>
         <p className="assistant-welcome">{c.welcome}</p>
-        {turns.length === 0 && <div className="assistant-prompts">
+        {turns.length === 0 && !pending && <div className="assistant-prompts">
           {[c.plans, c.trial].map(prompt => <button type="button" key={prompt} onClick={() => ask(prompt)}>{prompt}<ArrowUpRight size={15}/></button>)}
         </div>}
         {turns.map(({ question, reply }, index) => <div className="assistant-turn" key={index} lang={reply.language}>
@@ -79,14 +96,21 @@ export default function LandingAssistant({ language }: { language: Language }) {
               </a>}
           </div>
         </div>)}
+        {pending && <div className="assistant-turn" lang={pending.reply.language}>
+          <p className="assistant-question"><span className="sr-only">{copy[pending.reply.language].you}. </span>{pending.question}</p>
+          <div className="assistant-answer assistant-typing" role="status">
+            <span className="sr-only">{copy[pending.reply.language].typing}</span>
+            <span aria-hidden="true" className="assistant-typing-dots"><i/><i/><i/></span>
+          </div>
+        </div>}
       </div>
       <footer className="assistant-compose">
         <form onSubmit={event => { event.preventDefault(); ask(draft); }}>
           <input aria-label={c.placeholder} placeholder={c.placeholder} value={draft} maxLength={600}
             onChange={event => setDraft(event.target.value)} autoComplete="off" enterKeyHint="send"/>
-          <button type="submit" aria-label={c.send} disabled={!draft.trim()}><ArrowUp size={19}/></button>
+          <button type="submit" aria-label={c.send} disabled={!draft.trim() || !!pending}><ArrowUp size={19}/></button>
         </form>
-        <button type="button" className="assistant-human" onClick={() => ask(c.human)}>{c.human}</button>
+        <button type="button" className="assistant-human" disabled={!!pending} onClick={() => ask(c.human)}>{c.human}</button>
       </footer>
     </div>}
     {!open && <button type="button" ref={launcher} aria-haspopup="dialog" aria-expanded={open}

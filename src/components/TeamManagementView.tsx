@@ -66,15 +66,26 @@ function TeamManagementContent({
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const workspaceMembersCount = members.filter(
-    (m) =>
-      m.workspaceId === currentWorkspace.id ||
-      Boolean(m.allowedWorkspaceIds?.includes(currentWorkspace.id))
-  ).length;
+  const operationalSeatsCount = new Set(
+    members
+      .filter((m) => m.roleId !== 'viewer')
+      .map((m) => (m.email || '').trim().toLowerCase() || m.id)
+  ).size;
   const seatLimitReached =
     userRole !== 'super_admin' &&
     effectiveLimits.maxSeats < 999 &&
-    workspaceMembersCount >= effectiveLimits.maxSeats;
+    operationalSeatsCount >= effectiveLimits.maxSeats;
+  const workspaceViewersCount = members.filter(
+    (m) =>
+      m.roleId === 'viewer' &&
+      (m.workspaceId === currentWorkspace.id ||
+        Boolean(m.allowedWorkspaceIds?.includes(currentWorkspace.id)))
+  ).length;
+  const viewerLimitReached =
+    userRole !== 'super_admin' &&
+    effectiveLimits.features.clientPortal &&
+    effectiveLimits.maxClientViewersPerWorkspace < 999 &&
+    workspaceViewersCount >= effectiveLimits.maxClientViewersPerWorkspace;
 
   // Add Member form state
   const [fullName, setFullName] = useState('');
@@ -458,9 +469,17 @@ function TeamManagementContent({
                 Workspace: {currentWorkspace.name}
               </span>
               <span className="text-[11px] font-mono tabular-nums px-2.5 py-0.5 rounded-lg bg-[#E6F6EE] text-[#14213D] border border-[#B3E2CA]">
-                {isEs ? 'Asientos' : 'Seats'}: {workspaceMembersCount} /{' '}
+                {isEs ? 'Asientos operativos' : 'Operational seats'}: {operationalSeatsCount} /{' '}
                 {effectiveLimits.maxSeats >= 999 ? '∞' : effectiveLimits.maxSeats}
               </span>
+              {clientPortalAllowed && (
+                <span className="text-[11px] font-mono tabular-nums px-2.5 py-0.5 rounded-lg bg-[#F5F8F6] text-[#475D54] border border-[#D6E2DC]">
+                  {isEs ? 'Lectores en este espacio' : 'Workspace viewers'}: {workspaceViewersCount} /{' '}
+                  {effectiveLimits.maxClientViewersPerWorkspace >= 999
+                    ? '∞'
+                    : effectiveLimits.maxClientViewersPerWorkspace}
+                </span>
+              )}
             </div>
             <p className="text-xs text-[#475D54] mt-1 max-w-2xl leading-relaxed">
               {isEs
@@ -555,12 +574,31 @@ function TeamManagementContent({
           </DismissibleBanner>
         )}
 
-        {seatLimitReached && (
+        {roleId !== 'viewer' && seatLimitReached && (
           <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
             <span>
               {isEs
-                ? `Alcanzaste el tope de usuarios del workspace (${workspaceMembersCount}/${effectiveLimits.maxSeats}). Mejora tu plan en Facturación para sumar más miembros.`
-                : `Workspace seat limit reached (${workspaceMembersCount}/${effectiveLimits.maxSeats}). Upgrade in Billing to invite more members.`}
+                ? `Alcanzaste el tope de usuarios operativos de tu cuenta (${operationalSeatsCount}/${effectiveLimits.maxSeats}). Los clientes con rol Solo Lectura no consumen asientos operativos.`
+                : `Account operational seat limit reached (${operationalSeatsCount}/${effectiveLimits.maxSeats}). Read-Only client viewers do not consume operational seats.`}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent('misender:navigate-tab', { detail: 'billing' }))
+              }
+              className="px-2.5 py-1 rounded-lg bg-[#14213D] text-white font-semibold text-[11px] shrink-0 cursor-pointer"
+            >
+              {isEs ? 'Ver planes' : 'View plans'}
+            </button>
+          </div>
+        )}
+
+        {roleId === 'viewer' && viewerLimitReached && (
+          <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+            <span>
+              {isEs
+                ? `Alcanzaste el tope de lectores de portal en este espacio (${workspaceViewersCount}/${effectiveLimits.maxClientViewersPerWorkspace}). Mejora a Agency para invitar clientes sin límite.`
+                : `Client viewer limit reached for this workspace (${workspaceViewersCount}/${effectiveLimits.maxClientViewersPerWorkspace}). Upgrade to Agency for unlimited viewers.`}
             </span>
             <button
               type="button"
@@ -634,10 +672,10 @@ function TeamManagementContent({
                 {isEs
                   ? clientPortalAllowed
                     ? 'Solo Lectura (Cliente)'
-                    : 'Solo Lectura (Plan Agency)'
+                    : 'Solo Lectura (desde Growth)'
                   : clientPortalAllowed
                     ? 'Read Only (Client)'
-                    : 'Read Only (Agency plan)'}
+                    : 'Read Only (Growth+)'}
               </option>
               <option value="admin">
                 {isEs ? 'Admin de Agencia' : 'Agency Admin'}
@@ -820,8 +858,17 @@ function TeamManagementContent({
                             <option value="campaign_manager">
                               {isEs ? 'Gestor de Campañas' : 'Campaign Manager'}
                             </option>
-                            <option value="viewer">
-                              {isEs ? 'Solo Lectura' : 'Read Only'}
+                            <option
+                              value="viewer"
+                              disabled={!clientPortalAllowed && member.roleId !== 'viewer'}
+                            >
+                              {isEs
+                                ? clientPortalAllowed || member.roleId === 'viewer'
+                                  ? 'Solo Lectura'
+                                  : 'Solo Lectura (desde Growth)'
+                                : clientPortalAllowed || member.roleId === 'viewer'
+                                  ? 'Read Only'
+                                  : 'Read Only (Growth+)'}
                             </option>
                           </select>
                         )}

@@ -351,39 +351,87 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(adminData.credits).toBe(SAAS_PLANS.agency.credits);
     });
 
-    it('enforces maxWorkspaces per owner/agency across Trial/Starter (1), Growth (3), and Agency (10)', async () => {
-      // 1. Trial / Starter blocks 2nd workspace with 403 QUOTA_EXCEEDED
-      const firstTrialRes = await postWorkspace(
+    it('enforces maxWorkspaces per owner/agency across Trial (2), Starter (2), Growth (5), and Agency (15) and inherits shared credits', async () => {
+      // 1. Trial allows up to 2 workspaces and blocks 3rd with 403 QUOTA_EXCEEDED
+      for (const n of [1, 2]) {
+        const trialRes = await postWorkspace(
+          new NextRequest('http://localhost:3000/api/workspaces', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+            body: JSON.stringify({
+              name: `Trial WS ${n}`,
+              agencyId: 'ag-trial-cap',
+              ownerId: 'usr-trial-1',
+            }),
+          })
+        );
+        expect(trialRes.status).toBe(201);
+      }
+
+      const thirdTrialRes = await postWorkspace(
         new NextRequest('http://localhost:3000/api/workspaces', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
           body: JSON.stringify({
-            name: 'Trial WS 1',
+            name: 'Trial WS 3',
             agencyId: 'ag-trial-cap',
             ownerId: 'usr-trial-1',
           }),
         })
       );
-      expect(firstTrialRes.status).toBe(201);
+      const thirdTrialData = await thirdTrialRes.json();
+      expect(thirdTrialRes.status).toBe(403);
+      expect(thirdTrialData.code).toBe('QUOTA_EXCEEDED');
+      expect(thirdTrialData.resource).toBe('workspaces');
+      expect(thirdTrialData.limit).toBe(2);
 
-      const secondTrialRes = await postWorkspace(
+      // 1b. Active Starter allows 2 workspaces and blocks 3rd, inheriting remaining shared credits
+      mockState.workspaces.push({
+        id: 'ws-starter-main',
+        name: 'Starter Main',
+        client_name: 'Starter',
+        agency_id: 'ag-starter-cap',
+        owner_id: 'usr-starter-1',
+        plan: 'starter',
+        subscription_status: 'active',
+        max_accounts: SAAS_PLANS.starter.maxAccounts,
+        max_leads: SAAS_PLANS.starter.maxLeads,
+        credits: 950,
+      });
+
+      const secondStarterRes = await postWorkspace(
         new NextRequest('http://localhost:3000/api/workspaces', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
           body: JSON.stringify({
-            name: 'Trial WS 2',
-            agencyId: 'ag-trial-cap',
-            ownerId: 'usr-trial-1',
+            name: 'Starter WS 2',
+            agencyId: 'ag-starter-cap',
+            ownerId: 'usr-starter-1',
           }),
         })
       );
-      const secondTrialData = await secondTrialRes.json();
-      expect(secondTrialRes.status).toBe(403);
-      expect(secondTrialData.code).toBe('QUOTA_EXCEEDED');
-      expect(secondTrialData.resource).toBe('workspaces');
-      expect(secondTrialData.limit).toBe(1);
+      const secondStarterData = await secondStarterRes.json();
+      expect(secondStarterRes.status).toBe(201);
+      expect(secondStarterData.credits).toBe(950);
 
-      // 2. Active Growth allows up to 3 workspaces inheriting growth/active and blocks 4th
+      const thirdStarterRes = await postWorkspace(
+        new NextRequest('http://localhost:3000/api/workspaces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            name: 'Starter WS 3',
+            agencyId: 'ag-starter-cap',
+            ownerId: 'usr-starter-1',
+          }),
+        })
+      );
+      const thirdStarterData = await thirdStarterRes.json();
+      expect(thirdStarterRes.status).toBe(403);
+      expect(thirdStarterData.code).toBe('QUOTA_EXCEEDED');
+      expect(thirdStarterData.resource).toBe('workspaces');
+      expect(thirdStarterData.limit).toBe(SAAS_PLANS.starter.maxWorkspaces);
+
+      // 2. Active Growth allows up to 5 workspaces inheriting growth/active and blocks 6th
       mockState.workspaces.push({
         id: 'ws-growth-main',
         name: 'Growth Main',
@@ -397,7 +445,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
         credits: SAAS_PLANS.growth.credits,
       });
 
-      for (const n of [2, 3]) {
+      for (const n of [2, 3, 4, 5]) {
         const res = await postWorkspace(
           new NextRequest('http://localhost:3000/api/workspaces', {
             method: 'POST',
@@ -416,21 +464,62 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
         expect(wsData.subscriptionStatus).toBe('active');
       }
 
-      const fourthGrowthRes = await postWorkspace(
+      const sixthGrowthRes = await postWorkspace(
         new NextRequest('http://localhost:3000/api/workspaces', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
           body: JSON.stringify({
-            name: 'Growth Client 4',
+            name: 'Growth Client 6',
             agencyId: 'ag-growth-cap',
             ownerId: 'usr-growth-1',
           }),
         })
       );
-      const fourthGrowthData = await fourthGrowthRes.json();
-      expect(fourthGrowthRes.status).toBe(403);
-      expect(fourthGrowthData.resource).toBe('workspaces');
-      expect(fourthGrowthData.limit).toBe(SAAS_PLANS.growth.maxWorkspaces);
+      const sixthGrowthData = await sixthGrowthRes.json();
+      expect(sixthGrowthRes.status).toBe(403);
+      expect(sixthGrowthData.resource).toBe('workspaces');
+      expect(sixthGrowthData.limit).toBe(SAAS_PLANS.growth.maxWorkspaces);
+
+      // 3. Active Agency allows up to 15 workspaces and blocks 16th
+      mockState.workspaces.push({
+        id: 'ws-agency-main',
+        name: 'Agency Main',
+        client_name: 'Agency 1',
+        agency_id: 'ag-agency-cap',
+        owner_id: 'usr-agency-1',
+        plan: 'agency',
+        subscription_status: 'active',
+        max_accounts: SAAS_PLANS.agency.maxAccounts,
+        max_leads: SAAS_PLANS.agency.maxLeads,
+        credits: SAAS_PLANS.agency.credits,
+      });
+      for (let n = 2; n <= 15; n++) {
+        const res = await postWorkspace(
+          new NextRequest('http://localhost:3000/api/workspaces', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+            body: JSON.stringify({
+              name: `Agency Client ${n}`,
+              agencyId: 'ag-agency-cap',
+              ownerId: 'usr-agency-1',
+            }),
+          })
+        );
+        expect(res.status).toBe(201);
+      }
+      const sixteenthAgencyRes = await postWorkspace(
+        new NextRequest('http://localhost:3000/api/workspaces', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
+          body: JSON.stringify({
+            name: 'Agency Client 16',
+            agencyId: 'ag-agency-cap',
+            ownerId: 'usr-agency-1',
+          }),
+        })
+      );
+      expect(sixteenthAgencyRes.status).toBe(403);
+      expect((await sixteenthAgencyRes.json()).limit).toBe(SAAS_PLANS.agency.maxWorkspaces);
 
       // Super Admin still bypasses cap
       const superBypassRes = await postWorkspace(
@@ -1734,31 +1823,50 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(delData.success).toBe(true);
     });
 
-    it('enforces team seat quota on POST /api/team and gates viewer portal to Agency plan', async () => {
+    it('enforces operational seat quota across account workspaces while exempting client viewers (up to 2/workspace on Growth)', async () => {
       mockState.workspaces = [
         {
           id: 'ws-seats-starter',
           name: 'Starter Seats',
           client_name: 'Starter',
+          agency_id: 'ag-seats-starter',
           plan: 'starter',
           subscription_status: 'active',
         },
         {
-          id: 'ws-seats-growth',
-          name: 'Growth Seats',
-          client_name: 'Growth',
+          id: 'ws-seats-starter-viewer',
+          name: 'Starter Viewer Gate',
+          client_name: 'Starter Viewer',
+          agency_id: 'ag-seats-starter-viewer',
+          plan: 'starter',
+          subscription_status: 'active',
+        },
+        {
+          id: 'ws-seats-growth-1',
+          name: 'Growth Client 1',
+          client_name: 'Growth 1',
+          agency_id: 'ag-seats-growth',
+          plan: 'growth',
+          subscription_status: 'active',
+        },
+        {
+          id: 'ws-seats-growth-2',
+          name: 'Growth Client 2',
+          client_name: 'Growth 2',
+          agency_id: 'ag-seats-growth',
           plan: 'growth',
           subscription_status: 'active',
         },
       ];
 
-      // Starter allows 1 seat
+      // Starter allows 1 operational seat
       const s1 = await postTeam(
         new NextRequest('http://localhost:3000/api/team', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
           body: JSON.stringify({
             workspaceId: 'ws-seats-starter',
+            agencyId: 'ag-seats-starter',
             fullName: 'Owner Starter',
             email: 'owner@starter.io',
             roleId: 'admin',
@@ -1773,6 +1881,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
           headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
           body: JSON.stringify({
             workspaceId: 'ws-seats-starter',
+            agencyId: 'ag-seats-starter',
             fullName: 'Second Member',
             email: 'second@starter.io',
             roleId: 'campaign_manager',
@@ -1784,21 +1893,132 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(s2Data.code).toBe('QUOTA_EXCEEDED');
       expect(s2Data.resource).toBe('seats');
 
-      // Growth allows 3 seats but blocks viewer role (clientPortal requires Agency)
-      const g1 = await postTeam(
+      // Active Starter blocks viewer role (clientPortal requires Growth+)
+      const starterViewer = await postTeam(
         new NextRequest('http://localhost:3000/api/team', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin' },
           body: JSON.stringify({
-            workspaceId: 'ws-seats-growth',
+            workspaceId: 'ws-seats-starter-viewer',
+            agencyId: 'ag-seats-starter-viewer',
             fullName: 'Viewer Attempt',
-            email: 'client@growth.io',
+            email: 'client@starter.io',
             roleId: 'viewer',
           }),
         })
       );
-      expect(g1.status).toBe(403);
-      expect((await g1.json()).code).toBe('FEATURE_NOT_IN_PLAN');
+      const starterViewerData = await starterViewer.json();
+      expect(starterViewer.status).toBe(403);
+      expect(starterViewerData.code).toBe('FEATURE_NOT_IN_PLAN');
+      expect(starterViewerData.requiredPlan).toBe('growth');
+
+      // Growth allows 3 unique operational seats across sibling workspaces and blocks 4th
+      for (const [idx, wsId] of [
+        [1, 'ws-seats-growth-1'],
+        [2, 'ws-seats-growth-1'],
+        [3, 'ws-seats-growth-2'],
+      ] as const) {
+        const opRes = await postTeam(
+          new NextRequest('http://localhost:3000/api/team', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin', 'x-agency-id': 'ag-seats-growth' },
+            body: JSON.stringify({
+              workspaceId: wsId,
+              allowedWorkspaceIds: ['ws-seats-growth-1', 'ws-seats-growth-2'],
+              agencyId: 'ag-seats-growth',
+              fullName: `Operator ${idx}`,
+              email: `op${idx}@growth.io`,
+              roleId: idx === 1 ? 'admin' : 'campaign_manager',
+            }),
+          })
+        );
+        expect(opRes.status).toBe(201);
+      }
+
+      const fourthOpBlocked = await postTeam(
+        new NextRequest('http://localhost:3000/api/team', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin', 'x-agency-id': 'ag-seats-growth' },
+          body: JSON.stringify({
+            workspaceId: 'ws-seats-growth-2',
+            agencyId: 'ag-seats-growth',
+            fullName: 'Operator 4',
+            email: 'op4@growth.io',
+            roleId: 'campaign_manager',
+          }),
+        })
+      );
+      expect(fourthOpBlocked.status).toBe(403);
+      expect((await fourthOpBlocked.json()).code).toBe('QUOTA_EXCEEDED');
+
+      // Growth allows up to 2 viewers per workspace WITHOUT consuming operational seats
+      let firstViewerId = '';
+      for (const n of [1, 2]) {
+        const vRes = await postTeam(
+          new NextRequest('http://localhost:3000/api/team', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin', 'x-agency-id': 'ag-seats-growth' },
+            body: JSON.stringify({
+              workspaceId: 'ws-seats-growth-1',
+              agencyId: 'ag-seats-growth',
+              fullName: `Client 1 Viewer ${n}`,
+              email: `viewer1-${n}@client.io`,
+              roleId: 'viewer',
+            }),
+          })
+        );
+        expect(vRes.status).toBe(201);
+        const vData = await vRes.json();
+        expect(vData.roleId).toBe('viewer');
+        if (n === 1) firstViewerId = vData.id;
+      }
+
+      // 3rd viewer on ws-seats-growth-1 is blocked (limit 2 per workspace)
+      const thirdViewerBlocked = await postTeam(
+        new NextRequest('http://localhost:3000/api/team', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin', 'x-agency-id': 'ag-seats-growth' },
+          body: JSON.stringify({
+            workspaceId: 'ws-seats-growth-1',
+            agencyId: 'ag-seats-growth',
+            fullName: 'Client 1 Viewer 3',
+            email: 'viewer1-3@client.io',
+            roleId: 'viewer',
+          }),
+        })
+      );
+      expect(thirdViewerBlocked.status).toBe(403);
+      expect((await thirdViewerBlocked.json()).limit).toBe(2);
+
+      // Viewer on ws-seats-growth-2 still succeeds (per-workspace viewer cap)
+      const ws2Viewer = await postTeam(
+        new NextRequest('http://localhost:3000/api/team', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin', 'x-agency-id': 'ag-seats-growth' },
+          body: JSON.stringify({
+            workspaceId: 'ws-seats-growth-2',
+            agencyId: 'ag-seats-growth',
+            fullName: 'Client 2 Viewer 1',
+            email: 'viewer2-1@client.io',
+            roleId: 'viewer',
+          }),
+        })
+      );
+      expect(ws2Viewer.status).toBe(201);
+
+      // Promoting a viewer to campaign_manager is blocked when operational seats (3/3) are full
+      const promoteBlocked = await putTeam(
+        new NextRequest('http://localhost:3000/api/team', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'x-user-role': 'admin', 'x-agency-id': 'ag-seats-growth' },
+          body: JSON.stringify({
+            id: firstViewerId,
+            roleId: 'campaign_manager',
+          }),
+        })
+      );
+      expect(promoteBlocked.status).toBe(403);
+      expect((await promoteBlocked.json()).code).toBe('QUOTA_EXCEEDED');
     });
   });
 });

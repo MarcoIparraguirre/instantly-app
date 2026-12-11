@@ -374,7 +374,12 @@ export async function POST(req: NextRequest) {
         subscriptionStatus = quota.inheritedStatus || quota.workspace.subscriptionStatus || 'active';
         trialEndsAt = quota.inheritedTrialEndsAt || trialEndsAt;
         billingProvider = quota.inheritedBillingProvider || quota.workspace.billingProvider || 'sandbox';
-        credits = planConfig.credits;
+        credits =
+          quota.sharedCredits ??
+          Math.min(
+            Number(quota.workspace.credits ?? planConfig.credits),
+            subscriptionStatus === 'trialing' ? TRIAL_QUOTA_CAPS.credits : planConfig.credits
+          );
         maxAccounts = planConfig.maxAccounts;
         maxLeads = planConfig.maxLeads;
       } else {

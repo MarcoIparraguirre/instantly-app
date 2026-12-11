@@ -1,4 +1,5 @@
 import { JsonStorageDriver, IJsonStorageDriver } from './storage/JsonDriver';
+import { AnalyticsService } from './services/AnalyticsService';
 import {
   ICampaignRepository,
   ILeadRepository,
@@ -63,6 +64,7 @@ import {
 import { CopilotService } from './copilot/CopilotService';
 
 export interface AppContainer {
+  analytics: AnalyticsService;
   storageDriver: IJsonStorageDriver;
   campaignRepo: ICampaignRepository;
   leadRepo: ILeadRepository;
@@ -164,6 +166,7 @@ export function createContainer(customDriver?: IJsonStorageDriver): AppContainer
   const dnsWizard = new DnsWizardService(dnsChecker);
 
   const smtpMailer = new SmtpMailer();
+  const analytics = new AnalyticsService(storageDriver, isSupabaseConfigured);
   const simulatedMailer = new SimulatedMailer();
 
   const warmupService = new InternalWarmupService(
@@ -183,7 +186,8 @@ export function createContainer(customDriver?: IJsonStorageDriver): AppContainer
     smtpMailer,
     simulatedMailer,
     blocklistRepo,
-    webhookDispatcher
+    webhookDispatcher,
+    analytics
   );
 
   const copilotRegistry = new CopilotActionRegistry();
@@ -204,6 +208,7 @@ export function createContainer(customDriver?: IJsonStorageDriver): AppContainer
   );
 
   return {
+    analytics,
     storageDriver,
     campaignRepo,
     leadRepo,

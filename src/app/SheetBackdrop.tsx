@@ -12,18 +12,32 @@ export default function SheetBackdrop() {
       line.style.animationDelay = `${Math.round(Math.random() * 380)}ms`;
     });
     const motion = matchMedia('(prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine)');
+    let frame = 0;
+    let nextTransform = '';
     const move = (event: PointerEvent) => {
-      if (!motion.matches || event.pointerType !== 'mouse') return;
+      // Native scrollbar dragging must not drive the full-screen parallax layer.
+      if (!motion.matches || event.pointerType !== 'mouse' || event.buttons !== 0 || event.clientX >= document.documentElement.clientWidth) return;
       const x = (0.5 - event.clientX / window.innerWidth) * 15;
       const y = (0.5 - event.clientY / window.innerHeight) * 11;
-      node.style.transform = `translate3d(${x}px,${y}px,0)`;
+      nextTransform = `translate3d(${x}px,${y}px,0)`;
+      if (!frame) frame = requestAnimationFrame(() => {
+        node.style.transform = nextTransform;
+        frame = 0;
+      });
     };
-    const reset = () => { node.style.transform = ''; };
+    const reset = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      node.style.transform = '';
+    };
     window.addEventListener('pointermove', move, { passive: true });
+    window.addEventListener('pointerdown', reset, { passive: true });
     document.documentElement.addEventListener('pointerleave', reset);
     motion.addEventListener('change', reset);
     return () => {
       window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerdown', reset);
+      cancelAnimationFrame(frame);
       document.documentElement.removeEventListener('pointerleave', reset);
       motion.removeEventListener('change', reset);
     };

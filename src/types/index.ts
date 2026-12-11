@@ -136,6 +136,7 @@ export interface PlanConfig {
   credits: number;
   maxWorkspaces: number;
   maxSeats: number;
+  maxClientViewersPerWorkspace: number;
   features: Record<PlanFeatureKey, boolean>;
 }
 
@@ -145,10 +146,11 @@ export const SAAS_PLANS: Record<WorkspacePlan, PlanConfig> = {
     name: 'Starter',
     monthlyPriceUsd: 39,
     maxAccounts: 5,
-    maxLeads: 2000,
-    credits: 1000,
-    maxWorkspaces: 1,
+    maxLeads: 2500,
+    credits: 1500,
+    maxWorkspaces: 2,
     maxSeats: 1,
+    maxClientViewersPerWorkspace: 0,
     features: {
       warmup: true,
       uniboxAi: false,
@@ -167,10 +169,11 @@ export const SAAS_PLANS: Record<WorkspacePlan, PlanConfig> = {
     name: 'Growth',
     monthlyPriceUsd: 79,
     maxAccounts: 15,
-    maxLeads: 15000,
-    credits: 3000,
-    maxWorkspaces: 3,
+    maxLeads: 10000,
+    credits: 5000,
+    maxWorkspaces: 5,
     maxSeats: 3,
+    maxClientViewersPerWorkspace: 2,
     features: {
       warmup: true,
       uniboxAi: true,
@@ -181,18 +184,19 @@ export const SAAS_PLANS: Record<WorkspacePlan, PlanConfig> = {
       webhooks: false,
       publicApi: false,
       multichannel: false,
-      clientPortal: false,
+      clientPortal: true,
     },
   },
   agency: {
     id: 'agency',
     name: 'Agency',
     monthlyPriceUsd: 149,
-    maxAccounts: 999,
-    maxLeads: 50000,
+    maxAccounts: 50,
+    maxLeads: 30000,
     credits: 15000,
-    maxWorkspaces: 10,
+    maxWorkspaces: 15,
     maxSeats: 999,
+    maxClientViewersPerWorkspace: 999,
     features: {
       warmup: true,
       uniboxAi: true,
@@ -219,10 +223,11 @@ export const TRIAL_DAYS = 12;
 
 export const TRIAL_QUOTA_CAPS = {
   maxAccounts: 2,
-  maxLeads: 150,
-  credits: 100,
-  maxWorkspaces: 1,
+  maxLeads: 200,
+  credits: 200,
+  maxWorkspaces: 2,
   maxSeats: 1,
+  maxClientViewersPerWorkspace: 0,
 } as const;
 
 export interface EffectiveWorkspaceLimits {
@@ -232,6 +237,7 @@ export interface EffectiveWorkspaceLimits {
   credits: number;
   maxWorkspaces: number;
   maxSeats: number;
+  maxClientViewersPerWorkspace: number;
   features: Record<PlanFeatureKey, boolean>;
   isTrial: boolean;
 }
@@ -270,6 +276,7 @@ export function getEffectiveWorkspaceLimits(
       credits: Math.min(credits, TRIAL_QUOTA_CAPS.credits),
       maxWorkspaces: TRIAL_QUOTA_CAPS.maxWorkspaces,
       maxSeats: TRIAL_QUOTA_CAPS.maxSeats,
+      maxClientViewersPerWorkspace: TRIAL_QUOTA_CAPS.maxClientViewersPerWorkspace,
       features: { ...SAAS_PLANS.starter.features },
       isTrial: true,
     };
@@ -282,6 +289,7 @@ export function getEffectiveWorkspaceLimits(
     credits,
     maxWorkspaces: planConfig.maxWorkspaces,
     maxSeats: planConfig.maxSeats,
+    maxClientViewersPerWorkspace: planConfig.maxClientViewersPerWorkspace,
     features: { ...planConfig.features },
     isTrial: false,
   };
@@ -346,6 +354,7 @@ export interface CampaignSchedule {
 }
 
 export interface CampaignStats {
+  clicked?: number;
   sent: number;
   opened: number;
   replied: number;

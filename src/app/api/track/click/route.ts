@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
   try {
     if (targetUrl && leadId && signature && verifyTrackingSignature(signature, targetUrl, leadId)) {
       const lead = await container.leadRepo.getLeadById(leadId);
-      if (lead && campaignId === lead.campaignId) {
+      if (lead && campaignId === lead.campaignId && ['sent', 'opened', 'completed', 'replied'].includes(lead.status)) {
         let firstClick = true;
         const targetCampId = lead.campaignId;
         if (process.env.NODE_ENV === 'production') {
@@ -29,19 +29,15 @@ export async function GET(req: NextRequest) {
           if (error) throw error;
           firstClick = data === true;
         } else {
-        // If lead was only sent, clicking proves they opened the email
-        if (lead.status === 'sent') {
-          lead.status = 'opened';
-          if (lead.customVariables && 'ESTADO' in lead.customVariables) {
-            lead.customVariables = { ...lead.customVariables, ESTADO: 'Abierto' };
-          }
-          await container.leadRepo.updateLead(lead);
-        }
+        firstClick = await container.analytics.record({
+          campaign_id: lead.campaignId, lead_id: lead.id, workspace_id: lead.workspaceId || 'ws-primary',
+          kind: 'clicked', event_key: 'unique', occurred_at: new Date().toISOString(),
+        });
 
-        if (targetCampId) {
+        if (firstClick && targetCampId) {
           const camp = await container.campaignRepo.getCampaignById(targetCampId);
           if (camp) {
-            camp.stats.opportunities = (camp.stats.opportunities || 0) + 1;
+            camp.stats.clicked = (camp.stats.clicked || 0) + 1;
             await container.campaignRepo.saveCampaign(camp);
           }
         }

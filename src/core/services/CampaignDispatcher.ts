@@ -17,6 +17,7 @@ import { isWithinCampaignSchedule } from './campaignSchedule';
 import type { Lead } from '@/types';
 import { leadFromRow } from '../storage/supabase/SupabaseLeadRepository';
 import { campaignAudience } from './campaignAudience';
+import type { AnalyticsService } from './AnalyticsService';
 
 export interface DispatchOptions {
   leads?: Lead[];
@@ -41,7 +42,8 @@ export class CampaignDispatcher implements ICampaignDispatcher {
     private smtpMailer: IMailer,
     private simulatedMailer: IMailer,
     private blocklistRepo?: IBlocklistRepository,
-    private webhookDispatcher?: WebhookDispatcherService
+    private webhookDispatcher?: WebhookDispatcherService,
+    private analytics?: Pick<AnalyticsService, 'record'>
   ) {}
 
   private getDateKeyInTimezone(date: Date, timeZone: string): string {
@@ -365,6 +367,11 @@ export class CampaignDispatcher implements ICampaignDispatcher {
         });
 
         if (isMockAccount || result.mode === 'simulated') continue;
+
+        if (!database) await this.analytics?.record({
+          campaign_id: campaign.id, lead_id: lead.id, workspace_id: campaign.workspaceId || 'ws-primary',
+          kind: 'sent', event_key: String(step.stepNumber), occurred_at: new Date().toISOString(),
+        });
 
         // Multistep sequence advancement
         const nextStepNum = step.stepNumber + 1;
