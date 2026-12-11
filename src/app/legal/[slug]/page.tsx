@@ -5,6 +5,7 @@ import LegalArticle from '@/components/landing/LegalArticle';
 import { legalDocuments, type LegalSlug } from '@/components/landing/legalDocuments';
 import { BrandMark, BrandWordmark } from '@/components/ui/BrandMark';
 import '../legal.css';
+import { siteOrigin, indexableSite } from '@/components/landing/site';
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -27,7 +28,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       canonical: '/legal/' + slug,
       languages: { [doc.lang]: '/legal/' + slug, [legalDocuments[doc.alternate].lang]: '/legal/' + doc.alternate },
     },
-    metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://sendipides.com'),
+    metadataBase: new URL(siteOrigin()),
+    robots: { index: indexableSite(), follow: indexableSite() },
   };
 }
 

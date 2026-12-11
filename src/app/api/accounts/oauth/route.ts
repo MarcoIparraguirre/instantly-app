@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
       p_provider:provider,p_access:encryptCredential(token.access),p_refresh:encryptCredential(token.refresh),p_expires:token.expires});
     if (saveError) throw saveError;
     const callback = process.env[provider === 'google' ? 'GOOGLE_OAUTH_REDIRECT_URI' : 'MICROSOFT_OAUTH_REDIRECT_URI']!;
-    const res = NextResponse.redirect(new URL('/app?tab=accounts',callback),303);
+    const res = NextResponse.redirect(new URL('/app?tab=accounts&mailboxConnected=1',callback),303);
     res.headers.set('Cache-Control','no-store'); res.headers.set('Referrer-Policy','no-referrer');
     return res;
   } catch { return reply('No se pudo verificar o guardar la casilla autorizada.',502); }

@@ -1,5 +1,7 @@
 'use client';
 
+import { trackLanding } from '@/components/landing/tracking';
+
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Plus,
@@ -98,6 +100,15 @@ function AccountsViewContent({
     smtpPass: '',
     dailyLimit: '50'
   });
+
+  useEffect(() => {
+    if (accounts.length === 0) return;
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.searchParams.get('mailboxConnected') !== '1') return;
+    trackLanding('mailbox_added');
+    currentUrl.searchParams.delete('mailboxConnected');
+    window.history.replaceState(null, '', currentUrl.pathname + currentUrl.search + currentUrl.hash);
+  }, [accounts]);
 
   const fetchAccounts = useCallback(
     async (targetWsId: string = workspaceId) => {
@@ -545,6 +556,7 @@ function AccountsViewContent({
       const data = await res.json();
       if (res.ok) {
         setShowAddModal(false);
+        trackLanding('mailbox_added');
         const savedEmail = formData.email;
         setSmtpUserCustom(false);
         setFormData({

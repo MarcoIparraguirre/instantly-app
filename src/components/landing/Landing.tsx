@@ -1,321 +1,140 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
-import Image from 'next/image';
 import Link from 'next/link';
-import { ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronDown, Menu, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageSquare, Menu, Layers, Send, X } from 'lucide-react';
 import { BrandMark, BrandWordmark } from '@/components/ui/BrandMark';
-import { useLanguage } from '@/context/LanguageContext';
-import { TRIAL_DAYS, SAAS_PLANS, TRIAL_QUOTA_CAPS as caps } from '@/types';
-import SheetBackdrop from '@/app/SheetBackdrop';
-import LegalLinks from './LegalLinks';
-import LandingAssistant from './LandingAssistant';
-import LandingAnalyticsPreview from './LandingAnalyticsPreview';
+import { SAAS_PLANS, TRIAL_DAYS, TRIAL_QUOTA_CAPS as caps } from '@/types';
 import type { Choice } from './Signup';
+import type { LandingLanguage } from './site';
+import type { FaqItem } from './faq';
+import { landingCopy } from './copy';
+import { trackLanding } from './tracking';
 
 const Signup = dynamic(() => import('./Signup'));
-const teamWhatsApp = 'https://wa.me/5492236768576';
-const sections = [
-  ['inicio', 'Inicio', 'Home'], ['agencias', 'Agencias', 'Agencies'], ['recorrido', 'Recorrido', 'Workflow'],
-  ['control', 'Control', 'Controls'], ['planes', 'Planes', 'Pricing'], ['demo', 'Demo', 'Demo'],
-  ['preguntas', 'Preguntas', 'FAQ'],
-] as const;
-const planIds = ['trial', 'starter', 'growth', 'agency'] as const;
-
-const copy = {
-  es: {
-    title: 'Tus campañas,', accent: 'cliente por cliente.',
-    intro: 'La prospección por email de tu agencia en un solo lugar. Organiza listas, casillas propias y respuestas de cada cliente en su propio espacio.',
-    trial: `Probar ${TRIAL_DAYS} días gratis`, tour: 'Ver el recorrido', login: 'Ingresar',
-    agency: 'Tú gestionas. Tu cliente ve el avance.',
-    agencyText: 'Cambia de un cliente a otro sin mezclar contactos ni casillas. Desde el plan Growth puedes dar acceso de solo lectura al equipo de tu cliente para que siga sus resultados.',
-    route: 'De la primera lista a la primera respuesta.',
-    steps: [
-      ['Conecta tus casillas e importa tu lista', 'Vincula tus cuentas SMTP, Google o Microsoft y registra el origen de cada contacto.'],
-      ['Prepara la secuencia y el ritmo diario', 'Escribe el primer correo, programa los seguimientos y define límites por casilla.'],
-      ['Responde desde la bandeja compartida', 'Lee y contesta las respuestas de todas las casillas del cliente en un solo lugar.'],
-    ],
-    control: 'Decide cómo sale cada correo.',
-    controls: [
-      ['Casillas propias y control DNS', 'Rota tus cuentas SMTP u OAuth con límites diarios y revisa SPF, DKIM y DMARC antes de enviar.'],
-      ['Origen y verificación', 'Consulta de qué lista viene cada contacto y verifica direcciones riesgosas antes de lanzar la campaña.'],
-      ['Horario, bajas y exclusiones', 'Asigna ventanas horarias por cliente y mantén las direcciones excluidas fuera de cualquier envío.'],
-    ],
-    pricing: 'Prueba con dos clientes. Escala sin mezclar datos.',
-    plans: [
-      'Para probar una campaña real con tus listas y dos espacios.',
-      'Para freelancers o equipos con hasta dos espacios propios.',
-      'Para agencias con hasta 5 clientes, CRM y portal de lectura.',
-      'Para agencias que operan hasta 15 clientes a la vez.',
-    ],
-    free: 'Gratis', days: `${TRIAL_DAYS} días sin tarjeta`, month: 'por mes', space: 'espacio', spaces: 'espacios',
-    seat: 'usuario operativo', seats: 'usuarios operativos', unlimitedSeats: 'Usuarios operativos sin límite',
-    boxes: 'casillas propias', unlimitedBoxes: 'Casillas propias sin tope', leads: 'contactos',
-    credits: 'créditos de verificación', creditsMonthly: 'créditos de verificación/mes',
-    benefit: [
-      'Secuencias, control DNS y bandeja unificada',
-      'Portal cliente (hasta 2 lectores/espacio), CRM Kanban, IA y reglas',
-      'Portal cliente ilimitado por espacio, API pública v1 y webhooks',
-    ],
-    trialBenefit: 'Secuencias, control DNS y bandeja unificada',
-    choose: 'Elegir',
-    pricingMeta: 'Los cupos de cada plan se comparten entre todos los espacios de tu cuenta. Pago en pesos argentinos (ARS) con Mercado Pago o en USD con Stripe y Lemon Squeezy, mensual o anual. Al vencer los 12 días de prueba no hay cobro automático.',
-    pricingContact: '¿Dudas sobre qué plan elegir? Hablar por WhatsApp',
-    pricingWhatsappMsg: 'Hola, quiero consultar qué plan de Sendípides conviene para mi agencia.',
-    demo: 'Resultados claros, campaña por campaña.',
-    demoText: 'Sigue los mensajes enviados, los contactos alcanzados y las respuestas. Filtra por fechas y consulta cómo evoluciona la actividad de cada cliente por día, semana o mes.',
-    trackingNote: 'También puedes consultar aperturas y clics cuando el seguimiento está habilitado. Las aperturas son una señal orientativa, no una confirmación de lectura.',
-    reporting: [
-      ['Mensajes y personas', 'Distingue cuántos correos enviaste de cuántos contactos alcanzaste, incluidos los seguimientos.'],
-      ['Fechas y evolución', 'Revisa un período y su actividad diaria, semanal o mensual.'],
-      ['Respuestas e interacción', 'Consulta respuestas, rebotes y bajas; suma aperturas y clics cuando el seguimiento está habilitado.'],
-    ],
-    start: 'Crear mi cuenta gratis',
-    demoWhatsapp: 'Agendar demo de 15 min por WhatsApp',
-    demoWhatsappMsg: 'Hola, quiero agendar una demo de 15 minutos y configurar mi primera campaña en Sendípides.',
-    faqTitle: 'Preguntas frecuentes',
-    faqIntro: 'Lo que conviene saber antes de crear tu cuenta. Si necesitas revisar tu caso puntual, escríbenos directo.',
-    faqCta: 'Consultar por WhatsApp',
-    faqs: [
-      ['¿Sendípides provee las casillas o conecto las mías?', 'Conectas tus propias cuentas de correo (Google Workspace, Microsoft 365 o servidores SMTP/IMAP). Sendípides las rota, aplica límites diarios y te ayuda a revisar SPF, DKIM y DMARC antes de lanzar envíos.'],
-      ['¿Qué ocurre al terminar los 12 días de prueba?', 'No pedimos tarjeta al registrarte ni hacemos cobros automáticos. Si decides no activar un plan pago, los envíos se detienen y tus listas, secuencias y configuración quedan guardadas.'],
-      ['¿Cómo se paga desde Argentina o el exterior?', 'Puedes abonar en pesos argentinos (ARS) mediante Mercado Pago —ves la cotización aplicada antes de confirmar— o en USD con tarjeta internacional vía Stripe o Lemon Squeezy, en ciclo mensual o anual.'],
-      ['¿Qué ve mi cliente en el portal de solo lectura?', 'Disponible desde el plan Growth. Los accesos de solo lectura no consumen asientos operativos de tu equipo (hasta 2 lectores por espacio en Growth y sin límite en Agency). Tu cliente solo ve su espacio, sin editar secuencias ni ver otros clientes o facturación.'],
-      ['¿Ofrecen ayuda para configurar DNS y la primera campaña?', 'Sí. Al registrarte puedes coordinar una llamada de 15 minutos por WhatsApp para revisar tus registros DNS, conectar tus primeras casillas y dejar lista tu primera secuencia.'],
-    ],
-    back: 'Volver arriba', product: 'Un producto de Vectra Systems', footer: 'Prospección por email para agencias.',
-    campaignAlt: 'Secuencias de Estudio Sur con cinco campañas y sus respuestas. Datos de ejemplo.',
-    inboxVideo: 'Importación de un CSV, preparación del seguimiento y respuesta a Lucía en la bandeja',
-    reply: 'Última respuesta', quote: '¿Coordinamos una llamada el jueves?', trialPlan: 'Prueba gratis',
-  },
-  en: {
-    title: 'Your campaigns,', accent: 'client by client.',
-    intro: 'Manage your agency’s email outreach in one place. Give each client an isolated workspace for their lists, own mailboxes, and replies.',
-    trial: `Try it free for ${TRIAL_DAYS} days`, tour: 'See the workflow', login: 'Sign in',
-    agency: 'You run the campaigns. Your client sees the progress.',
-    agencyText: 'Switch clients without mixing up contacts or mailboxes. Starting on Growth, give your client’s team read-only access to follow their results.',
-    route: 'From the first list to the first reply.',
-    steps: [
-      ['Connect your mailboxes and import a list', 'Link your own SMTP, Google, or Microsoft accounts and record each contact’s source.'],
-      ['Build the sequence and daily pace', 'Write the first email, schedule follow-ups, and set daily limits per mailbox.'],
-      ['Reply from the shared inbox', 'Read and answer replies from every mailbox in the client’s workspace in one place.'],
-    ],
-    control: 'Choose how each email goes out.',
-    controls: [
-      ['Own mailboxes and DNS checks', 'Rotate your SMTP or OAuth accounts with daily caps and verify SPF, DKIM, and DMARC before sending.'],
-      ['List source and verification', 'Check where each contact came from and flag risky addresses before launching a campaign.'],
-      ['Schedule, opt-outs, and exclusions', 'Set sending hours per client and keep suppressed addresses out of every campaign.'],
-    ],
-    pricing: 'Test with two clients. Scale without mixing data.',
-    plans: [
-      'Try a real campaign with your own lists across two workspaces.',
-      'For solo teams managing up to two workspaces.',
-      'For agencies managing up to 5 clients with CRM and client portal.',
-      'For agencies running up to 15 clients at scale.',
-    ],
-    free: 'Free', days: `${TRIAL_DAYS} days, no card required`, month: 'per month', space: 'workspace', spaces: 'workspaces',
-    seat: 'team seat', seats: 'team seats', unlimitedSeats: 'Unlimited team seats',
-    boxes: 'own mailboxes', unlimitedBoxes: 'Own mailboxes (no plan cap)', leads: 'contacts',
-    credits: 'verification credits', creditsMonthly: 'verification credits/mo',
-    benefit: [
-      'Sequences, DNS checks & shared inbox',
-      'Client portal (up to 2 viewers/workspace), Kanban CRM, AI & rules',
-      'Unlimited client portal viewers/workspace, public API v1 & webhooks',
-    ],
-    trialBenefit: 'Sequences, DNS checks & shared inbox',
-    choose: 'Choose',
-    pricingMeta: 'All plan quotas are shared totals across your account workspaces. Pay in USD via Stripe or Lemon Squeezy, or in Argentine pesos (ARS) via Mercado Pago, monthly or annual. No automatic charge after the 12-day trial.',
-    pricingContact: 'Questions about which plan fits? Chat on WhatsApp',
-    pricingWhatsappMsg: 'Hi, I want to check which Sendípides plan fits my agency.',
-    demo: 'Clear results, campaign by campaign.',
-    demoText: 'Track messages sent, contacts reached and replies. Filter by date and follow each client’s activity by day, week or month.',
-    trackingNote: 'You can also review opens and clicks when tracking is enabled. Opens are an indicative signal, not confirmation that an email was read.',
-    reporting: [
-      ['Messages and people', 'Distinguish emails sent from contacts reached, including follow-ups.'],
-      ['Dates and trends', 'Review a period and its daily, weekly or monthly activity.'],
-      ['Replies and engagement', 'Review replies, bounces and opt-outs; add opens and clicks when tracking is enabled.'],
-    ],
-    start: 'Create my free account',
-    demoWhatsapp: 'Book a 15-min demo on WhatsApp',
-    demoWhatsappMsg: 'Hi, I would like to book a 15-minute demo and set up my first campaign on Sendípides.',
-    faqTitle: 'Frequently asked questions',
-    faqIntro: 'What helps to know before creating an account. If you want to review your setup, message us directly.',
-    faqCta: 'Message on WhatsApp',
-    faqs: [
-      ['Does Sendípides provide mailboxes or do I connect my own?', 'You connect your own email accounts (Google Workspace, Microsoft 365, or SMTP/IMAP). Sendípides handles rotation, daily limits, and SPF, DKIM, and DMARC checks before sending.'],
-      ['What happens when the 12-day trial ends?', 'We do not ask for a card on sign-up and never charge automatically. If you do not activate a paid plan, sending pauses and your lists, sequences, and settings stay saved.'],
-      ['How can I pay from Argentina or abroad?', 'Pay in USD via Stripe or Lemon Squeezy, or in Argentine pesos (ARS) via Mercado Pago —showing the applied exchange rate before you confirm— on monthly or annual billing.'],
-      ['What does my client see in the read-only portal?', 'Included starting on Growth. Read-only viewers do not consume your team’s operational seats (up to 2 viewers per workspace on Growth, unlimited on Agency). Your client sees only their workspace without editing sequences or seeing other clients or billing.'],
-      ['Do you help with DNS setup and the first campaign?', 'Yes. Once you sign up, you can book a 15-minute WhatsApp call to review your DNS records, connect your initial mailboxes, and prepare your first sequence.'],
-    ],
-    back: 'Back to top', product: 'A Vectra Systems product', footer: 'Email outreach for agencies.',
-    campaignAlt: 'Estudio Sur sequences showing five campaigns and their replies, using sample data.',
-    inboxVideo: 'Import a CSV, prepare the follow-up, and reply to Lucía in the inbox',
-    reply: 'Latest reply', quote: 'Could we schedule a call on Thursday?', trialPlan: 'Free trial',
-  },
-};
-
-function Logo() {
-  return <span className="land-logo"><BrandMark variant="on-dark" /><BrandWordmark tone="light" /></span>;
+const AnalyticsPreview = dynamic(() => import('./LandingAnalyticsPreview'));
+const sectionIds = ['clientes', 'prueba', 'planes', 'preguntas'];
+const choices = ['trial', 'starter', 'growth', 'agency'] as const;
+const clients = ['Estudio Sur', 'Norte Digital'];
+const mailboxes = ['julia@estudio.example', 'diego@norte.example'];
+const wa = (message: string) => 'https://wa.me/5492236768576?text=' + encodeURIComponent(message);
+function subscribeLocation(listener: () => void) {
+  window.addEventListener('popstate', listener); window.addEventListener('hashchange', listener);
+  return () => { window.removeEventListener('popstate', listener); window.removeEventListener('hashchange', listener); };
 }
+function currentLocation() { return window.location.search + window.location.hash; }
 
-function SocialLinks() {
-  return <div className="land-social">
-    <a aria-label="Instagram · Vectra Systems" href="https://instagram.com/vectrasystems" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.6" r="1" fill="currentColor" stroke="none"/></svg></a>
-    <a aria-label="LinkedIn · Vectra Systems" href="https://www.linkedin.com/company/vectra-systems/" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.5 2h-17A1.5 1.5 0 0 0 2 3.5v17A1.5 1.5 0 0 0 3.5 22h17a1.5 1.5 0 0 0 1.5-1.5v-17A1.5 1.5 0 0 0 20.5 2ZM8 19H5V9h3ZM6.5 7.7a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4ZM19 19h-3v-5.2c0-1.3-.4-2.1-1.5-2.1-1.3 0-1.9.9-1.9 2.1V19H9.7V9h2.8v1.4c.6-1 1.6-1.7 3-1.7 2.3 0 3.5 1.4 3.5 4.2Z"/></svg></a>
-  </div>;
-}
-
-function Clip({ scene, language, label }: {scene: string; language: string; label: string}) {
-  const path = '/landing/' + scene + '-' + language;
-  return <video key={path} className="land-film" controls playsInline preload="none" poster={path + '.webp'} aria-label={label} src={path + '.mp4'} />;
-}
-
-export default function Landing() {
-  const { language, toggleLanguage } = useLanguage();
+export default function Landing({ language, faq }: { language: LandingLanguage; faq: FaqItem[] }) {
+  const c = landingCopy[language];
   const es = language === 'es';
-  const c = copy[language];
-  const [selected, setSelected] = useState<Choice | null>(null);
-  const [preferred, setPreferred] = useState<Choice>('growth');
-  const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [selectedChoice, setChoice] = useState<Choice | null>(null);
+  const location = useSyncExternalStore(subscribeLocation, currentLocation, () => '');
+  const registration = new URLSearchParams(location.split('#')[0]).get('registro');
+  const choice = selectedChoice || (choices.includes(registration as Choice) ? registration as Choice : null);
+  const hash = location.includes('#') ? '#' + location.split('#')[1] : '';
+  const sectionHash = ['#inicio', '#clientes', '#operacion', '#resultados', '#prueba', '#planes', '#preguntas', '#empezar'].includes(hash) ? hash : '';
   const [menu, setMenu] = useState(false);
-  const [active, setActive] = useState<string>('inicio');
-  const menuButton = useRef<HTMLButtonElement>(null);
+  const [client, setClient] = useState(0);
+  const [exploreMetrics, setExploreMetrics] = useState(false);
   useEffect(() => {
-    const hash = location.hash;
-    const section = sections.find(([id]) => '#' + id === hash);
-    if (!section) return;
-    let cancelled = false;
-    void document.fonts.ready.then(() => {
-      if (!cancelled && location.hash === hash) {
-        document.getElementById(section[0])?.scrollIntoView({ behavior: 'instant' });
-      }
-    });
-    return () => { cancelled = true; };
-  }, []);
-  useEffect(() => {
-    const candidate = new URLSearchParams(location.search).get('registro');
-    if (candidate === 'trial' || candidate === 'starter' || candidate === 'growth' || candidate === 'agency') {
-      const id = requestAnimationFrame(() => setSelected(candidate));
-      return () => cancelAnimationFrame(id);
-    }
-  }, []);
-  useEffect(() => {
-    const oldLang = document.documentElement.lang;
-    document.documentElement.lang = language;
-    return () => { document.documentElement.lang = oldLang; };
+    trackLanding('landing_view', { language });
   }, [language]);
-  useEffect(() => {
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) if (entry.isIntersecting) setActive(entry.target.id);
-    }, { rootMargin: '-15% 0px -66% 0px' });
-    const reveal = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        entry.target.classList.add('in-view');
-        reveal.unobserve(entry.target);
-      }
-    }, { threshold: 0.08 });
-    sections.forEach(([id]) => {
-      const el = document.getElementById(id);
-      if (el) { observer.observe(el); reveal.observe(el); }
-    });
-    return () => { observer.disconnect(); reveal.disconnect(); };
-  }, []);
-  const closeSignup = () => {
-    setSelected(null);
-    const url = new URL(location.href);
-    if (url.searchParams.has('registro')) {
-      url.searchParams.delete('registro');
-      history.replaceState(null, '', url);
-    }
-  };
-  const trialButton = (text: string) => <button className="land-action" onClick={() => setSelected('trial')}>{text}<ArrowUpRight size={17}/></button>;
-  const whatsappLink = (message: string) => `${teamWhatsApp}?text=${encodeURIComponent(message)}`;
 
-  return <div className="land" lang={language}>
-    <SheetBackdrop/>
-    <header className="land-head" onKeyDown={event => { if (event.key === 'Escape' && menu) { setMenu(false); menuButton.current?.focus(); } }}>
-      <div className="land-wrap land-navrow">
-        <a href="#inicio" aria-label="Sendípides" onClick={() => setMenu(false)}><Logo/></a>
-        <nav id="landing-navigation" aria-label={es ? 'Secciones' : 'Sections'} className={menu ? 'expanded' : ''}>
-          {sections.map(([id, a, b]) => <a key={id} href={'#'+id} aria-current={active === id ? 'location' : undefined} onClick={() => setMenu(false)}>{es ? a : b}</a>)}
-        </nav>
-        <div className="land-tools"><button className="land-lang" onClick={toggleLanguage} aria-label={es ? 'Switch to English' : 'Cambiar a español'}>{es ? 'EN' : 'ES'}</button>
-          <Link href="/app">{c.login}<ArrowUpRight size={15}/></Link>
-          <button ref={menuButton} className="land-menu" aria-label={es ? 'Menú' : 'Menu'} aria-expanded={menu} aria-controls="landing-navigation" onClick={() => setMenu(!menu)}>{menu ? <X/> : <Menu/>}</button>
+  function cta(placement: string, plan: Choice = 'trial', className = 'land-action') {
+    return <a className={className} href={`/${language}?registro=${plan}`} onClick={event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault(); setMenu(false); setChoice(plan);
+      trackLanding('signup_open', { language, placement, plan });
+    }}>{plan === 'trial' ? c.trial : c.choose + ' ' + SAAS_PLANS[plan].name}<ArrowRight size={18} aria-hidden="true"/></a>;
+  }
+
+  return <div className="land-v2">
+    <a href="#contenido" className="land-skip">{c.skip}</a>
+    <header className="land-header"><div className="land-container land-header-inner">
+      <a className="land-logo" href={`/${language}`} aria-label="Sendípides"><BrandMark size="sm"/><BrandWordmark/></a>
+      <nav id="landing-navigation" className={menu ? 'land-nav is-open' : 'land-nav'} aria-label={es ? 'Navegación principal' : 'Main navigation'}>
+        {sectionIds.map((id, i) => <a key={id} href={'#' + id} onClick={() => setMenu(false)}>{c.nav[i]}</a>)}
+        <Link href="/app" prefetch={false} className="land-mobile-login">{c.login}</Link>
+        <span className="land-mobile-cta">{cta('mobile_menu')}</span>
+      </nav>
+      <div className="land-header-actions"><div className="land-languages" aria-label={es ? 'Idioma' : 'Language'}>
+        {(['es', 'en'] as const).map(lang => <Link key={lang} href={'/' + lang + sectionHash} hrefLang={lang} lang={lang} aria-current={language === lang ? 'page' : undefined}>{lang.toUpperCase()}</Link>)}
+      </div><Link className="land-desktop-login" href="/app" prefetch={false}>{c.login}</Link><span className="land-header-cta">{cta('header')}</span>
+      <button className="land-menu" aria-label={c.menu} aria-controls="landing-navigation" aria-expanded={menu} onClick={() => setMenu(!menu)}>{menu ? <X/> : <Menu/>}</button></div>
+    </div></header>
+
+    <main id="contenido">
+      <section id="inicio" className="land-hero land-container">
+        <div className="land-hero-copy"><p className="land-eyebrow">{c.eyebrow}</p><h1>{c.title}</h1><p className="land-intro">{c.intro}</p>
+          <div className="land-hero-actions">{cta('hero')}<p className="land-micro">{c.micro}</p><a className="land-text-link" href="#clientes">{c.tour}<ArrowRight size={17}/></a></div>
+          <p className="land-preparation">{c.preparation}</p>
         </div>
-      </div>
-    </header>
-    <main>
-      <section id="inicio" className="land-hero">
-        <div className="land-wrap land-intro">
-          <div className="land-hero-copy"><h1>{c.title}<br/><em>{c.accent}</em></h1><p>{c.intro}</p>
-            <div className="land-actions">{trialButton(c.trial)}<a className="land-textlink" href="#recorrido">{c.tour}<ArrowDown size={15}/></a></div>
+        <div className="land-hero-preview" aria-label={c.demoLabel}>
+          <div className="land-preview-top"><BrandMark size="sm" variant="on-dark"/><span>{c.agency}</span><Layers size={18}/></div>
+          <div className="land-preview-body"><span className="land-overline">{c.clientSpaces}</span>
+            {clients.map((name, i) => <div className={'land-preview-client ' + (i === 0 ? 'is-primary' : '')} key={name}>
+              <div className="land-client-heading"><span className="land-avatar">{i === 0 ? 'ES' : 'ND'}</span><strong>{name}</strong></div>
+              <div className="land-preview-row"><Send size={16}/><span>{c.campaigns[i]}</span></div>
+              <div className="land-preview-row"><Mail size={16}/><span className="land-email">{mailboxes[i]}</span></div>
+              <div className="land-preview-row"><MessageSquare size={16}/><span>{c.replies[i]}</span></div>
+            </div>)}
+          </div><p className="land-preview-caption">{c.demoLabel}</p>
+        </div>
+      </section>
+
+      <section id="clientes" className="land-section land-tinted"><div className="land-container">
+        <div className="land-section-heading"><p className="land-eyebrow">01 / {c.clientSpaces}</p><h2>{c.clientsTitle}</h2><p>{c.clientsText}</p></div>
+        <p className="land-demo-instruction" id="demo-instruction">{c.demoInstruction}</p>
+        <div className="land-demo"><aside className="land-demo-sidebar"><div className="land-demo-brand"><BrandMark variant="on-dark" size="sm"/><span>{c.agency}</span></div><p>{c.clientSpaces}</p>
+          <div className="land-client-buttons" role="group" aria-describedby="demo-instruction" aria-label={c.clientSpaces}>
+            {clients.map((name, i) => <button key={name} aria-pressed={client === i} aria-controls="client-preview" onClick={() => { setClient(i); trackLanding('demo_client_switch', { language }); }}>
+              <span className="land-avatar">{i === 0 ? 'ES' : 'ND'}</span><span>{name}</span>{client === i && <Check size={16}/>}</button>)}
+          </div></aside>
+          <div id="client-preview" className="land-demo-content" aria-live="polite" aria-atomic="true"><div className="land-demo-heading"><h3>{clients[client]}</h3><span>{c.demoLabel}</span></div>
+            <div className="land-demo-items"><article><Send size={21}/><h4>{c.labels[0]}</h4><strong>{c.campaigns[client]}</strong></article>
+              <article><Mail size={21}/><h4>{c.labels[1]}</h4><strong className="land-email">{mailboxes[client]}</strong></article>
+              <article><MessageSquare size={21}/><h4>{c.labels[2]}</h4><strong>{client === 0 ? 'Lucía' : 'Mateo'}</strong><p>“{c.replies[client]}”</p></article></div>
           </div>
-          <figure className="land-hero-media"><Image src={`/landing/campaigns-${language}.webp`} alt={c.campaignAlt} width={1160} height={682} priority unoptimized/>
-            <figcaption><span>{c.reply} <time>10:42</time></span><strong>Lucía Acosta</strong><q>{c.quote}</q></figcaption>
-          </figure>
-        </div>
-      </section>
-      <section id="agencias" className="land-light">
-        <div className="land-wrap land-section land-pair agency-layout"><div><h2>{c.agency}</h2><p>{c.agencyText}</p></div>
-          <dl className="land-controls land-still land-reporting">{c.reporting.map(([title, description]) => <div key={title}><dt>{title}</dt><dd>{description}</dd></div>)}</dl></div>
-      </section>
-      <section id="recorrido" className="land-blue"><div className="land-wrap land-section land-route">
-        <div><h2>{c.route}</h2><ol>{c.steps.map(([label, body]) => <li key={label}><h3>{label}</h3><p>{body}</p></li>)}</ol></div>
-        <Clip scene="inbox" language={language} label={c.inboxVideo}/></div>
-      </section>
-      <section id="control" className="land-light"><div className="land-wrap land-section land-pair">
-        <h2>{c.control}</h2><dl className="land-controls">{c.controls.map(([q,a]) => <div key={q}><dt>{q}</dt><dd>{a}</dd></div>)}</dl>
+        </div><div className="land-section-tail"><p>{c.demoNote}</p>{cta('demo', 'trial', 'land-text-link')}</div>
       </div></section>
-      <section id="planes" className="land-pricing"><div className="land-wrap land-section"><h2>{c.pricing}</h2>
-        <div className="land-plan-switch" role="group" aria-label={es ? 'Comparar planes' : 'Compare plans'}>
-          {planIds.map(id => <button key={id} aria-controls={'plan-' + id} aria-pressed={preferred === id} onClick={() => setPreferred(id)}>
-            {id === 'trial' ? (es ? 'Prueba' : 'Trial') : SAAS_PLANS[id].name}
-          </button>)}
-        </div>
-        <div className="land-planlist">{planIds.map((id,i) => {
-          const isTrial = id === 'trial';
-          const plan = isTrial ? caps : SAAS_PLANS[id];
-          const features = [
-            `${plan.maxWorkspaces} ${plan.maxWorkspaces === 1 ? c.space : c.spaces}`,
-            plan.maxSeats >= 999 ? c.unlimitedSeats : `${plan.maxSeats} ${plan.maxSeats === 1 ? c.seat : c.seats}`,
-            plan.maxAccounts >= 999 ? c.unlimitedBoxes : `${plan.maxAccounts} ${c.boxes}`,
-            `${plan.maxLeads.toLocaleString(es ? 'es-AR' : 'en-US')} ${c.leads}`,
-            isTrial ? `${caps.credits} ${c.credits}` : `${plan.credits.toLocaleString(es ? 'es-AR' : 'en-US')} ${c.creditsMonthly}`,
-            isTrial ? c.trialBenefit : c.benefit[i - 1],
-          ];
-          const name = isTrial ? c.trialPlan : SAAS_PLANS[id].name;
-          return <article key={id} id={'plan-' + id} data-visible={preferred === id} className={id === 'growth' ? 'featured-plan' : undefined}><div className="plan-title"><h3>{name}</h3>{id === 'growth' && <span>{es ? 'Más elegido' : 'Most popular'}</span>}</div><p>{c.plans[i]}</p><div className="land-price"><b>{isTrial ? c.free : 'USD ' + SAAS_PLANS[id].monthlyPriceUsd}</b><small>{isTrial ? c.days : c.month}</small></div>
-            <ul>{features.map(f => <li key={f}><Check size={14}/>{f}</li>)}</ul>
-            <button className="land-planbtn" aria-haspopup="dialog" onClick={() => setSelected(id)}>{isTrial ? c.trial : c.choose+' '+name}<ArrowUpRight size={15}/></button></article>;
-        })}</div>
-        <div className="land-pricing-meta">
-          <p>{c.pricingMeta}</p>
-          <a className="land-pricing-contact" href={whatsappLink(c.pricingWhatsappMsg)} target="_blank" rel="noopener noreferrer">{c.pricingContact}<ArrowUpRight size={15}/></a>
-        </div>
-        </div></section>
-      <section id="demo" className="land-last"><div className="land-wrap land-section land-pair"><div><h2>{c.demo}</h2><p>{c.demoText}</p><p className="land-tracking-note">{c.trackingNote}</p><div className="land-actions">{trialButton(c.start)}<a className="land-textlink" href={whatsappLink(c.demoWhatsappMsg)} target="_blank" rel="noopener noreferrer">{c.demoWhatsapp}<ArrowUpRight size={15}/></a></div></div><LandingAnalyticsPreview language={language}/></div></section>
-      <section id="preguntas" className="land-light"><div className="land-wrap land-section land-pair land-faq">
-        <div><h2>{c.faqTitle}</h2><p>{c.faqIntro}</p><a className="land-faq-cta" href={whatsappLink(c.demoWhatsappMsg)} target="_blank" rel="noopener noreferrer">{c.faqCta}<ArrowUpRight size={15}/></a></div>
-        <div className="land-faq-list">{c.faqs.map(([q, a], index) => {
-          const isOpen = openFaq === index;
-          return <div key={q} className="land-faq-item" data-open={isOpen}>
-            <h3><button type="button" id={`faq-btn-${index}`} className="land-faq-trigger" aria-expanded={isOpen} aria-controls={`faq-panel-${index}`} onClick={() => setOpenFaq(isOpen ? null : index)}><span>{q}</span><ChevronDown size={18} aria-hidden="true"/></button></h3>
-            <div id={`faq-panel-${index}`} role="region" aria-labelledby={`faq-btn-${index}`} className="land-faq-panel" data-open={isOpen} aria-hidden={!isOpen}><div className="land-faq-body"><p>{a}</p></div></div>
-          </div>;
-        })}</div>
+
+      <section id="operacion" className="land-section land-container"><div className="land-section-heading"><p className="land-eyebrow">02 / {es ? 'Operación diaria' : 'Daily workflow'}</p><h2>{c.operationTitle}</h2><p>{c.operationText}</p></div>
+        <ol className="land-workflow">{c.steps.map(([title, text], i) => <li key={title}><span className="land-step-number">0{i + 1}</span><h3>{title}</h3><p>{text}</p></li>)}</ol>
+        <details className="land-explore"><summary>{es ? 'Ver el recorrido de una campaña' : 'Watch the campaign workflow'}<ChevronDown size={18}/></summary><video controls playsInline preload="none" poster={`/landing/inbox-${language}.webp`} aria-label={es ? 'Demostración sin audio: importar contactos, preparar seguimientos y responder dentro de Estudio Sur. Datos de ejemplo.' : 'Silent demo: import contacts, prepare follow-ups and reply within Estudio Sur. Sample data.'} src={`/landing/inbox-${language}.mp4`}/><p className="land-small">{c.demoLabel} · {es ? 'Video sin audio. Los tres pasos se describen arriba.' : 'Silent video. The three steps are described above.'}</p></details>
+        <p className="land-definition">{c.definitions}</p><a href="#prueba" className="land-text-link">{c.trialLink}<ArrowRight size={17}/></a>
+      </section>
+
+      <section id="resultados" className="land-section land-white"><div className="land-container"><div className="land-section-heading"><p className="land-eyebrow">03 / {es ? 'Resultados y acceso' : 'Results and access'}</p><h2>{c.resultsTitle}</h2></div>
+        <div className="land-results-grid"><div><h3>{c.resultsSubtitle}</h3><p>{c.resultsText}</p><p className="land-small">{c.metricNote}</p></div>
+          <figure className="land-metrics"><figcaption><strong>Estudio Sur</strong><span>{c.campaigns[0]} · {c.period}</span></figcaption>
+            <dl>{[384, 220, 36].map((value, i) => <div key={i}><dt>{c.metricLabels[i]}</dt><dd>{value}</dd></div>)}</dl>
+            <div className="land-spark" role="img" aria-label={es ? 'Mensajes enviados del 1 al 7 de diciembre: 44, 44, 77, 77, 77, 33 y 32. Datos de ejemplo.' : 'Messages sent December 1–7: 44, 44, 77, 77, 77, 33 and 32. Sample data.'}>{[44, 44, 77, 77, 77, 33, 32].map((value, i) => <div key={i}><span style={{ height: value + 'px' }}/><small>{i + 1}</small></div>)}</div>
+            <p>{c.sampleResults} · {c.demoNote}</p>
+          </figure></div>
+        <details className="land-explore" onToggle={event => setExploreMetrics(event.currentTarget.open)}><summary>{es ? 'Explorar métricas' : 'Explore metrics'}<ChevronDown size={18}/></summary>{exploreMetrics && <AnalyticsPreview language={language}/>}</details>
+        <div className="land-portal"><div className="land-portal-label">Growth / Agency</div><div><h3>{c.portalTitle}</h3><p>{c.portalText}</p><p className="land-portal-note">{c.portalNote}</p><div className="land-link-row"><a href="#planes" className="land-text-link">{c.portalLink}<ArrowRight size={17}/></a><a href={wa(c.waPortal)} className="land-text-link" onClick={() => trackLanding('contact_click', { language, placement: 'portal' })}>{c.portalAsk}<ArrowUpRight size={17}/></a></div></div></div>
       </div></section>
+
+      <section id="prueba" className="land-section land-container"><div className="land-trial"><div><p className="land-eyebrow">04 / {es ? 'Prueba gratuita' : 'Free trial'}</p><h2>{c.trialTitle}</h2><p>{c.trialText}</p><ul className="land-includes">{c.trialIncludes.map(item => <li key={item}><Check size={18}/><span>{item}</span></li>)}</ul>{cta('trial')}</div>
+        <aside className="land-trial-details"><h3>{es ? 'Antes de empezar' : 'Before you start'}</h3><p>{c.preparation}</p><p>{c.trialScope}</p><hr/><h3>{es ? 'Al terminar la prueba' : 'When the trial ends'}</h3><p>{c.expiration}</p><hr/><h3>{es ? 'Ayuda para tu primera campaña' : 'Help with your first campaign'}</h3><p>{c.help}</p><a href={wa(c.waTrial)} className="land-text-link" onClick={() => trackLanding('contact_click', { language, placement: 'trial' })}>{c.ask}<ArrowUpRight size={17}/></a></aside>
+      </div></section>
+
+      <section id="planes" className="land-section land-tinted"><div className="land-container"><div className="land-section-heading"><p className="land-eyebrow">05 / {c.nav[2]}</p><h2>{c.priceTitle}</h2><p>{c.priceText}</p></div>
+        <div className="land-plans">{choices.map((id, index) => {
+          const plan = id === 'trial' ? caps : SAAS_PLANS[id];
+          const values = [plan.maxWorkspaces, plan.maxSeats >= 999 ? c.unlimited : plan.maxSeats, plan.maxAccounts, plan.maxLeads.toLocaleString(es ? 'es-AR' : 'en-US'), `${plan.credits.toLocaleString(es ? 'es-AR' : 'en-US')} ${id === 'trial' ? c.duringTrial : c.monthly}`, plan.maxClientViewersPerWorkspace === 0 ? c.excluded : plan.maxClientViewersPerWorkspace >= 999 ? c.unlimited : plan.maxClientViewersPerWorkspace, id !== 'trial' && SAAS_PLANS[id].features.crm && SAAS_PLANS[id].features.copilot && SAAS_PLANS[id].features.automations ? c.included : c.excluded, id !== 'trial' && SAAS_PLANS[id].features.publicApi && SAAS_PLANS[id].features.webhooks ? c.included : c.excluded];
+          return <article className="land-plan" key={id}><h3>{id === 'trial' ? c.trialName : SAAS_PLANS[id].name}</h3><p className="land-plan-description">{c.planDescriptions[index]}</p><div className="land-price">{id === 'trial' ? c.free : <><small>USD</small> {SAAS_PLANS[id].monthlyPriceUsd}</>}</div><p className="land-price-period">{id === 'trial' ? `${TRIAL_DAYS} ${es ? 'días sin tarjeta' : 'days, no card required'}` : c.perMonth}</p>
+            {cta('pricing', id, id === 'trial' ? 'land-action' : 'land-action land-action-outline')}<dl>{values.map((value, i) => <div key={i}><dt>{c.planLabels[i]}</dt><dd>{value}</dd></div>)}</dl></article>;
+        })}</div><p className="land-small land-pricing-note">{c.paidNote} {c.baseNote}</p><div className="land-shared-example"><Layers size={24}/><p>{c.sharedExample}</p></div>
+        <dl className="land-commercial-definitions">{c.commercialDefinitions.map(([term, text]) => <div key={term}><dt>{term}</dt><dd>{text}</dd></div>)}</dl><p className="land-small">{c.payment}</p>
+      </div></section>
+
+      <section id="preguntas" className="land-section land-container land-faq"><div><p className="land-eyebrow">06 / {c.nav[3]}</p><h2>{c.faqTitle}</h2></div><div>{faq.map(item => <details key={item.question}><summary><h3>{item.question}</h3><ChevronDown size={19}/></summary><p>{item.answer}</p></details>)}</div></section>
+      <section id="empezar" className="land-closing"><div className="land-container"><h2>{c.closingTitle}</h2><p>{c.closingText}</p>{cta('closing')}<p className="land-micro">{c.micro}</p></div></section>
     </main>
-    <footer className="land-footer"><div className="land-wrap"><div className="land-footrow">
-      <div><Logo/><p>{c.footer}</p><SocialLinks/></div>
-      <nav aria-label={es ? 'Pie de página' : 'Footer'}><h3>{es ? 'Producto' : 'Product'}</h3>{sections.map(([id, a, b]) => <a key={id} href={'#'+id}>{es ? a : b}</a>)}</nav>
-      <div className="land-footlinks"><h3>{es ? 'Cuenta' : 'Account'}</h3><Link href="/app">{c.login}</Link><button onClick={() => setSelected('trial')}>{c.trial}</button></div>
-      <LegalLinks es={es}/></div>
-      <div className="land-footbase"><a href="https://www.vectrasystems.com.ar" target="_blank" rel="noopener noreferrer">{c.product}<ArrowUpRight size={16}/></a><a href="#inicio">{c.back}<ArrowUp size={16}/></a></div></div></footer>
-    <LandingAssistant language={language}/>
-    {selected && <Signup key={selected} choice={selected} close={closeSignup}/>}
+    <footer className="land-footer land-container"><div><a href={`/${language}`} className="land-logo"><BrandMark size="sm"/><BrandWordmark/></a><p>{c.footerText}</p><p className="land-small">{es ? 'Un producto de' : 'A product by'} <a href="https://vectrasystems.com.ar">Vectra Systems</a></p></div><nav aria-label={es ? 'Información legal' : 'Legal information'}><a href={'/legal/' + (es ? 'privacidad' : 'privacy')}>{c.privacy}</a><a href={'/legal/' + (es ? 'terminos' : 'terms')}>{c.terms}</a><a href={wa(c.waTrial)}>{c.contact}</a><Link href="/app" prefetch={false}>{c.login}</Link></nav></footer>
+    <noscript><p className="land-container">{es ? 'El contenido está disponible sin JavaScript. Para crear tu cuenta y usar la demostración interactiva, activa JavaScript en tu navegador.' : 'The page content is available without JavaScript. Enable JavaScript to create your account and use the interactive demo.'}</p></noscript>
+    {choice && <Signup choice={choice} close={() => { setChoice(null); const url = new URL(window.location.href); url.searchParams.delete('registro'); window.history.replaceState(null, '', url.pathname + url.search + url.hash); window.dispatchEvent(new PopStateEvent('popstate')); }}/ >}
   </div>;
 }

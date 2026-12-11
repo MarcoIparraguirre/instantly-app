@@ -32,7 +32,7 @@ it('saves both encrypted credentials only after SMTP accepts the authorized mail
   expect(decryptCredential(payload.p_refresh)).toBe('refresh');
   expect(payload.p_refresh).toMatch(/^enc:v1:/);
   expect(response.status).toBe(303);
-  expect(response.headers.get('location')).toBe('https://app.example.test/app?tab=accounts');
+  expect(response.headers.get('location')).toBe('https://app.example.test/app?tab=accounts&mailboxConnected=1');
 });
 it('refuses to activate a mailbox after a provider or SMTP rejection',async()=>{
   mock.verify.mockRejectedValue(new Error('rejected'));

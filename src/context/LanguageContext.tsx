@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useSyncExternalStore, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useSyncExternalStore, ReactNode } from 'react';
 import { translations, Language } from '@/i18n/translations';
 
 interface LanguageContextType {
@@ -29,8 +29,14 @@ function subscribeLanguage(listener: () => void) {
   };
 }
 
-export function LanguageProvider({ children }: { children: ReactNode }) {
-  const language = useSyncExternalStore(subscribeLanguage, readLanguage, () => 'es' as Language);
+export function LanguageProvider({ children, initialLanguage }: { children: ReactNode; initialLanguage?: Language }) {
+  const savedLanguage = useSyncExternalStore(subscribeLanguage, readLanguage, () => initialLanguage || 'es' as Language);
+  const language = initialLanguage || savedLanguage;
+  useEffect(() => {
+    if (!initialLanguage) return;
+    selectedLanguage = initialLanguage;
+    try { localStorage.setItem('instantly_lang', initialLanguage); } catch { /* In-memory preference remains available. */ }
+  }, [initialLanguage]);
   const setLanguage = (lang: Language) => {
     selectedLanguage = lang;
     try { localStorage.setItem('instantly_lang', lang); } catch { /* Use the in-memory preference. */ }

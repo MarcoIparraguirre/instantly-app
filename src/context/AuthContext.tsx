@@ -2,6 +2,8 @@
 
 export {isFounderEmail,type AuthUser} from './authIdentity';
 import { FOUNDER_EMAIL } from '@/core/security/founder';
+import { trackLanding } from '@/components/landing/tracking';
+import { registrationReturnUrl } from '@/components/landing/registration';
 import {type AuthUser,isFounderEmail,buildInitials,inferDefaultRoleFromEmail,getSavedRoleOverride,normalizeOptionalWorkspaceIds,mapSupabaseUser,normalizeStoredAuthUser,enrichWorkspaceDefaults,lookupTeamMemberByEmail,ROLE_OVERRIDE_STORAGE_KEY} from './authIdentity';
 import React, {
   createContext,
@@ -25,6 +27,8 @@ export type AuthModalTab = 'signin' | 'signup' | 'workspace';
 
 export interface SignUpMetadata {
   landingChoice?: WorkspacePlan | 'trial';
+  landingLanguage?: 'es' | 'en';
+  deferWorkspace?: boolean;
   fullName?: string;
   company?: string;
   workspaceName?: string;
@@ -680,6 +684,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setWorkspaces(nextList);
         setCurrentWorkspace(created);
         persistWorkspacesLocally(nextList, created.id);
+        if (user) {
+          const sb = getBrowserSupabase();
+          const session = sb ? (await sb.auth.getSession()).data.session : null;
+          if (session) {
+            // Ownership is resolved on the server before adding the owner to the team.
+            await syncServerSessionWithSupabaseToken(session.access_token);
+            if (!isAdditionalWorkspace) {
+              await fetch('/api/team', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ workspaceId: created.id, allowedWorkspaceIds: [created.id], agencyId: created.agencyId,
+                  fullName: user.fullName, email: user.email, company: user.company, roleId: user.role === 'super_admin' ? 'super_admin' : 'admin' }),
+              });
+              await syncServerSessionWithSupabaseToken(session.access_token);
+            }
+            dispatchSessionReady();
+          }
+          setUser(previous => previous ? { ...previous, agencyId: created.agencyId || previous.agencyId,
+            workspaceId: created.id, allowedWorkspaceIds: [...new Set([...(previous.allowedWorkspaceIds || []), created.id])] } : previous);
+        }
+        trackLanding('workspace_created');
         return { workspace: created };
       } catch (err: unknown) {
         return { error: err instanceof Error ? err.message : 'Network error creating workspace' };
@@ -1063,7 +1087,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             password,
             options: {
               ...(metadata?.landingChoice && {
-                emailRedirectTo: window.location.origin + '/?registro=' + encodeURIComponent(metadata.landingChoice),
+                emailRedirectTo: registrationReturnUrl(window.location.origin, metadata.landingLanguage === 'en' ? 'en' : 'es', metadata.landingChoice),
               }),
               data: {
                 full_name: fullName,
@@ -1114,6 +1138,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
       } else {
         clearFounderSession();
+      }
+
+      if (metadata?.deferWorkspace) {
+        return {};
       }
 
       // Provision initial SaaS trial workspace for the new account
