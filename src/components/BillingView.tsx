@@ -59,41 +59,41 @@ interface GatewayConfigState {
 const PLAN_DETAILS: PlanFeatureMeta[] = [
   {
     id: 'starter',
-    taglineEs: 'Ideal para fundadores y operación comercial propia',
-    taglineEn: 'Ideal for founders and single-team outbound outreach',
+    taglineEs: 'Ideal para fundadores o agencias con hasta 2 clientes',
+    taglineEn: 'Ideal for founders and small setups up to 2 workspaces',
     featuresEs: [
-      '1 Workspace y 1 usuario operativo',
-      'Hasta 5 casillas conectadas (SMTP / OAuth)',
-      '2,000 leads activos con contexto de origen',
-      '1,000 créditos de verificación DNS/MX por mes',
-      'Warmup P2P, supresión global, secuencias y Unibox básica',
+      'Hasta 2 Workspaces y 1 usuario operativo en total',
+      'Hasta 5 casillas propias conectadas (SMTP / OAuth)',
+      '2,500 leads activos totales con contexto de origen',
+      '1,500 créditos de verificación DNS/MX por mes',
+      'Supresión global, secuencias, control DNS y Unibox',
     ],
     featuresEn: [
-      '1 Workspace & 1 team seat included',
-      'Up to 5 connected mailboxes (SMTP / OAuth)',
-      '2,000 active leads with origin context',
-      '1,000 email & DNS/MX verification credits/mo',
-      'P2P Warmup, global suppression, sequences & basic Unibox',
+      'Up to 2 Workspaces & 1 operational seat total',
+      'Up to 5 connected own mailboxes (SMTP / OAuth)',
+      '2,500 total active leads with origin context',
+      '1,500 email & DNS/MX verification credits/mo',
+      'Global suppression, sequences, DNS checks & Unibox',
     ],
   },
   {
     id: 'growth',
-    taglineEs: 'Motor completo con IA, CRM Kanban y Automatizaciones',
-    taglineEn: 'Full outbound engine with AI, Kanban CRM & Automations',
+    taglineEs: 'IA, CRM Kanban, Automatizaciones y Portal de cliente',
+    taglineEn: 'Full outbound engine with AI, Kanban CRM & client portal',
     popular: true,
     featuresEs: [
-      'Hasta 3 Workspaces y 3 usuarios',
-      'Hasta 15 casillas conectadas con rotación',
-      '15,000 leads activos y variables dinámicas',
-      '3,000 créditos de verificación por mes',
-      'Unibox IA, Personalización IA, Copiloto, CRM Kanban y Reglas',
+      'Hasta 5 Workspaces y 3 usuarios operativos totales',
+      'Hasta 15 casillas propias conectadas con rotación',
+      '10,000 leads activos totales y variables dinámicas',
+      '5,000 créditos de verificación por mes',
+      'Portal de cliente (hasta 2 lectores/espacio), Unibox IA y CRM Kanban',
     ],
     featuresEn: [
-      'Up to 3 Workspaces & 3 team seats',
-      'Up to 15 connected mailboxes with rotation',
-      '15,000 active leads & custom variables',
-      '3,000 verification credits/mo included',
-      'AI Unibox, AI Icebreakers, Copilot, Kanban CRM & Automations',
+      'Up to 5 Workspaces & 3 operational team seats total',
+      'Up to 15 connected own mailboxes with rotation',
+      '10,000 total active leads & custom variables',
+      '5,000 verification credits/mo included',
+      'Client portal (up to 2 viewers/workspace), AI Unibox & Kanban CRM',
     ],
   },
   {
@@ -101,16 +101,16 @@ const PLAN_DETAILS: PlanFeatureMeta[] = [
     taglineEs: 'Escala multi-cliente y API para agencias y equipos',
     taglineEn: 'Multi-client scale & API for agencies and outbound teams',
     featuresEs: [
-      'Hasta 10 Workspaces incluidos y usuarios ilimitados',
-      'Casillas ilimitadas (pool 999+ buzones)',
-      '50,000 leads activos y portal de cliente (Solo Lectura)',
+      'Hasta 15 Workspaces y usuarios operativos sin límite',
+      'Hasta 50 casillas propias conectadas en toda la cuenta',
+      '30,000 leads activos totales y lectores ilimitados por espacio',
       '15,000 créditos de verificación por mes',
-      'Webhooks en tiempo real, API Pública v1 y Multicanal',
+      'Webhooks en tiempo real, API Pública v1 y pasos multicanal',
     ],
     featuresEn: [
-      'Up to 10 Workspaces & unlimited team seats',
-      'Unlimited mailboxes (999+ pool capacity)',
-      '50,000 active leads & Read-Only client portal',
+      'Up to 15 Workspaces & unlimited operational seats',
+      'Up to 50 connected own mailboxes across the account',
+      '30,000 total active leads & unlimited viewers/workspace',
       '15,000 verification credits/mo included',
       'Real-time Webhooks, Public API v1 & Multichannel steps',
     ],
@@ -376,21 +376,49 @@ export default function BillingView() {
     }
   }, [currentWorkspace.id, isEs, refreshWorkspaces, showToast]);
 
+  const visibleWorkspaceIdsKey = visibleWorkspaces.map((w) => w.id).sort().join(',');
+
   useEffect(() => {
     let active = true;
     const loadUsageMetrics = async () => {
       try {
-        const wsQuery = encodeURIComponent(currentWorkspace.id);
-        const [accRes, leadsRes] = await Promise.all([
-          fetch(`/api/accounts?workspaceId=${wsQuery}`),
-          fetch(`/api/leads?view=overview&workspaceId=${wsQuery}`),
-        ]);
-        const accData = await accRes.json().catch(() => []);
-        const leadsData = await leadsRes.json().catch(() => []);
+        const scopeIds = isSuperAdmin
+          ? [currentWorkspace.id]
+          : Array.from(
+              new Set([currentWorkspace.id, ...visibleWorkspaces.map((w) => w.id)].filter(Boolean))
+            );
+        const perWorkspace = await Promise.all(
+          scopeIds.map(async (wsId) => {
+            const wsQuery = encodeURIComponent(wsId);
+            const [accRes, leadsRes] = await Promise.all([
+              fetch(`/api/accounts?workspaceId=${wsQuery}`),
+              fetch(`/api/leads?view=overview&workspaceId=${wsQuery}`),
+            ]);
+            const accData = await accRes.json().catch(() => []);
+            const leadsData = await leadsRes.json().catch(() => []);
+            return {
+              wsId,
+              accounts: Array.isArray(accData) ? accData : [],
+              leadsCount: Array.isArray(leadsData) ? countLeads(leadsData) : 0,
+            };
+          })
+        );
 
         if (!active) return;
-        if (Array.isArray(accData)) setAccountsCount(accData.length);
-        if (Array.isArray(leadsData)) setLeadsCount(countLeads(leadsData));
+        const seenAccounts = new Set<string>();
+        let totalLeads = 0;
+        for (const item of perWorkspace) {
+          for (const acc of item.accounts) {
+            const key =
+              typeof acc?.id === 'string' && acc.id
+                ? acc.id
+                : `${item.wsId}:${String(acc?.email || '')}`;
+            seenAccounts.add(key);
+          }
+          totalLeads += item.leadsCount;
+        }
+        setAccountsCount(seenAccounts.size);
+        setLeadsCount(totalLeads);
         setDaysLeft(computeDaysRemaining(currentWorkspace.trialEndsAt));
       } catch {
         // Keep fallback gracefully
@@ -403,7 +431,7 @@ export default function BillingView() {
     return () => {
       active = false;
     };
-  }, [currentWorkspace.id, currentWorkspace.trialEndsAt]);
+  }, [currentWorkspace.id, currentWorkspace.trialEndsAt, isSuperAdmin, visibleWorkspaceIdsKey, visibleWorkspaces]);
 
   const activePlanId = normalizePlan(currentWorkspace.plan);
   const activePlanConfig = SAAS_PLANS[activePlanId];
@@ -674,8 +702,8 @@ export default function BillingView() {
                   : 'Global admin view'
                 : effectiveLimits.isTrial
                   ? isEs
-                    ? `Base Starter en prueba (${maxWorkspaces} incluido)`
-                    : `Trial Starter cap (${maxWorkspaces} included)`
+                    ? `Prueba gratuita (${maxWorkspaces} incluidos)`
+                    : `Free trial (${maxWorkspaces} included)`
                   : isEs
                     ? `${Math.max(0, maxWorkspaces - usedWorkspaces)} disponibles en ${activePlanConfig.name}`
                     : `${Math.max(0, maxWorkspaces - usedWorkspaces)} slots left on ${activePlanConfig.name}`}
@@ -708,11 +736,11 @@ export default function BillingView() {
                   : `Free trial cap (${Math.max(0, maxAccounts - accountsCount)} left · ${activePlanConfig.maxAccounts >= 999 ? '∞' : activePlanConfig.maxAccounts} when ${activePlanConfig.name} activates)`
                 : maxAccounts >= 999
                   ? isEs
-                    ? 'Capacidad ilimitada en plan Agency'
-                    : 'Unlimited capacity on Agency plan'
+                    ? 'Capacidad ampliada sin tope de plan'
+                    : 'Expanded account mailbox capacity'
                   : isEs
-                    ? `${Math.max(0, maxAccounts - accountsCount)} cupos disponibles en tu plan`
-                    : `${Math.max(0, maxAccounts - accountsCount)} mailbox slots remaining`}
+                    ? `${Math.max(0, maxAccounts - accountsCount)} cupos totales disponibles en tu cuenta`
+                    : `${Math.max(0, maxAccounts - accountsCount)} total mailbox slots remaining`}
             </div>
           </div>
 

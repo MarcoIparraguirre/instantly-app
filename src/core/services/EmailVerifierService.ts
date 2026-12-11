@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import dns from 'dns';
 import net from 'net';
+import { isPrivateIp } from '@/core/security/ssrfValidator';
 import { EmailVerificationResult } from '@/types';
 
 export const DISPOSABLE_DOMAINS = new Set([
@@ -569,24 +570,71 @@ export class EmailVerifierService {
     });
   }
 
+  private isSafePublicHttpsUrl(rawUrl: string): boolean {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        !host ||
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal')
+      ) {
+        return false;
+      }
+      if (/^(\d{1,3}\.){3}\d{1,3}$/.test(host) || host.includes(':')) {
+        return !isPrivateIp(host);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private resolveExternalVerifierTarget(
+    email: string,
+    apiKey: string
+  ): { mode: 'custom' | 'millionverifier'; url: string } | null {
+    const customUrl = process.env.EMAIL_VERIFIER_API_URL?.trim();
+    if (customUrl) {
+      if (!this.isSafePublicHttpsUrl(customUrl)) {
+        return null;
+      }
+      const separator = customUrl.includes('?') ? '&' : '?';
+      return {
+        mode: 'custom',
+        url: `${customUrl}${separator}api_key=${encodeURIComponent(apiKey)}&email=${encodeURIComponent(email)}`,
+      };
+    }
+
+    const provider = process.env.EMAIL_VERIFIER_PROVIDER?.trim().toLowerCase();
+    if (provider === 'millionverifier') {
+      return {
+        mode: 'millionverifier',
+        url: `https://api.millionverifier.com/api/v3/?api=${encodeURIComponent(apiKey)}&email=${encodeURIComponent(email)}`,
+      };
+    }
+
+    return null;
+  }
+
   private async queryExternalVerifier(
     email: string,
     apiKey: string,
     timeoutMs: number
   ): Promise<ExternalVerifierApiOutcome | null> {
     try {
-      const baseUrl =
-        process.env.EMAIL_VERIFIER_API_URL?.trim() ||
-        'https://emailvalidation.abstractapi.com/v1/';
-      const separator = baseUrl.includes('?') ? '&' : '?';
-      const url = `${baseUrl}${separator}api_key=${encodeURIComponent(apiKey)}&email=${encodeURIComponent(email)}`;
+      const target = this.resolveExternalVerifierTarget(email, apiKey);
+      if (!target) return null;
 
       const signal =
         typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
           ? AbortSignal.timeout(timeoutMs)
           : undefined;
 
-      const res = await fetch(url, {
+      const res = await fetch(target.url, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         signal
@@ -598,6 +646,9 @@ export class EmailVerifierService {
         status?: string;
         deliverability?: string;
         result?: string;
+        resultcode?: number;
+        subresult?: string;
+        quality?: string;
         isDisposable?: boolean;
         disposable?: boolean;
         is_disposable_email?: { value?: boolean };
@@ -615,9 +666,41 @@ export class EmailVerifierService {
         score?: number;
         quality_score?: number;
         reason?: string;
+        error?: string;
       }
 
       const data = (await res.json()) as ExternalVerifierApiPayload;
+
+      if (target.mode === 'millionverifier') {
+        const mvResult = String(data.result || '').toLowerCase();
+        if (!mvResult || data.error) return null;
+        const isDisposable = mvResult === 'disposable';
+        const isCatchAll = mvResult === 'catch_all';
+        const isValid = mvResult === 'ok' || isCatchAll;
+        const isRoleBased = typeof data.role === 'boolean' ? data.role : undefined;
+        const scoreByResult: Record<string, number> = {
+          ok: 95,
+          catch_all: 70,
+          unknown: 55,
+          disposable: 15,
+          invalid: 20,
+        };
+        const numericScore =
+          typeof data.score === 'number'
+            ? data.score
+            : scoreByResult[mvResult] ?? (isValid ? 80 : 25);
+
+        return {
+          isValid,
+          isDisposable,
+          isRoleBased,
+          isCatchAll,
+          smtpVerified: mvResult === 'ok' ? true : mvResult === 'invalid' ? false : undefined,
+          score: numericScore,
+          reason: data.subresult || data.reason || `MillionVerifier: ${mvResult}`,
+        };
+      }
+
       const statusRaw = String(data.status || data.deliverability || data.result || '').toLowerCase();
 
       const isDisposable = Boolean(

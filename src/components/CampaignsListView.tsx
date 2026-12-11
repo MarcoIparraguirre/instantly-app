@@ -22,6 +22,7 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { MetricStrip } from '@/components/ui/MetricStrip';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { useAnalyticsReport } from './useAnalyticsReport';
 
 interface CampaignsListViewProps {
   campaigns: Campaign[];
@@ -56,11 +57,10 @@ export default function CampaignsListView({
     return matchesSearch && matchesStatus;
   });
 
-  const totalSent = campaigns.reduce((acc, c) => acc + (c.stats?.sent || 0), 0);
-  const totalOpened = campaigns.reduce((acc, c) => acc + (c.stats?.opened || 0), 0);
-  const totalReplied = campaigns.reduce((acc, c) => acc + (c.stats?.replied || 0), 0);
-  const openRate = totalSent > 0 ? ((totalOpened / totalSent) * 100).toFixed(1) : '0.0';
-  const replyRate = totalSent > 0 ? ((totalReplied / totalSent) * 100).toFixed(1) : '0.0';
+  const analytics = useAnalyticsReport({ workspaceId: currentWorkspace.id, timezone: 'UTC', bucket: 'month' },
+    JSON.stringify(campaigns.map(c => [c.id, c.updatedAt, c.stats])));
+  const totalSent = analytics.data?.totals.sent;
+  const totalReplied = analytics.data?.totals.replied;
 
   const handleToggleStatus = async (c: Campaign, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -286,15 +286,15 @@ export default function CampaignsListView({
             {
               id: 'sent-emails',
               label: isEs ? 'Correos Enviados' : 'Emails Sent',
-              value: totalSent.toLocaleString(),
-              sublabel: `${openRate}% ${isEs ? 'tasa de apertura' : 'open rate'}`,
+                value: totalSent?.toLocaleString() ?? '—',
+                sublabel: analytics.error ? (isEs ? 'Métricas no disponibles' : 'Metrics unavailable') : (isEs ? 'Historial disponible · incluye seguimientos' : 'Available history · includes follow-ups'),
             },
             {
               id: 'reply-rate',
               label: isEs ? 'Respuestas' : 'Replies',
-              value: totalReplied.toLocaleString(),
-              sublabel: `${replyRate}% ${isEs ? 'tasa de respuesta' : 'reply rate'}`,
-              tone: totalReplied > 0 ? 'positive' : 'default',
+                value: totalReplied?.toLocaleString() ?? '—',
+                sublabel: isEs ? 'Contactos únicos por campaña' : 'Unique contacts per campaign',
+                tone: (totalReplied || 0) > 0 ? 'positive' : 'default',
             },
           ]}
         />
@@ -381,11 +381,10 @@ export default function CampaignsListView({
                   {filteredCampaigns.map((camp) => {
                     const leadTotal = countLeads(leadCounts,camp.id);
                     const stepsCount = camp.steps?.length || 0;
-                    const sent = camp.stats?.sent || 0;
-                    const opened = camp.stats?.opened || 0;
-                    const replied = camp.stats?.replied || 0;
-                    const campOpenRate = sent > 0 ? Math.round((opened / sent) * 100) : 0;
-                    const campReplyRate = sent > 0 ? Math.round((replied / sent) * 100) : 0;
+                    const measured = analytics.data?.campaigns.find(row => row.campaign_id === camp.id);
+                    const sent = analytics.data ? measured?.sent || 0 : undefined;
+                    const reached = analytics.data ? measured?.reached || 0 : undefined;
+                    const replied = analytics.data ? measured?.replied || 0 : undefined;
 
                     const linkedAccounts = (camp.senderAccountIds || [])
                       .map((id) => accounts.find((a) => a.id === id))
@@ -459,14 +458,14 @@ export default function CampaignsListView({
                           </div>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap font-mono tabular-nums">
-                          <div className="font-semibold text-[#14213D]">{sent.toLocaleString()}</div>
+                          <div className="font-semibold text-[#14213D]">{sent?.toLocaleString() ?? '—'}</div>
                           <div className="text-[11px] text-[#475D54]">
-                            {campOpenRate}% {isEs ? 'ap.' : 'open'}
+                            {reached ?? '—'} {isEs ? 'contactos alcanzados' : 'contacts reached'}
                           </div>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap font-mono tabular-nums">
-                          <div className="font-semibold text-[#143326]">{replied.toLocaleString()}</div>
-                          <div className="text-[11px] text-[#475D54]">{campReplyRate}%</div>
+                          <div className="font-semibold text-[#143326]">{replied?.toLocaleString() ?? '—'}</div>
+                          <div className="text-[11px] text-[#475D54]">{isEs ? 'contactos únicos' : 'unique contacts'}</div>
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1">

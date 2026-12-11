@@ -593,7 +593,13 @@ export async function POST(req: NextRequest) {
     }
 
     const callerRole = caller.role;
-    const seatQuota = await checkTeamSeatQuota(workspaceId, email, callerRole);
+    const seatQuota = await checkTeamSeatQuota(
+      workspaceId,
+      email,
+      callerRole,
+      roleId,
+      allowedWorkspaceIds
+    );
     if (!seatQuota.allowed) {
       return NextResponse.json(seatQuota, { status: seatQuota.status, headers: NO_STORE_HEADERS });
     }
@@ -785,6 +791,44 @@ export async function PUT(req: NextRequest) {
             { error: 'Forbidden: Workspace access denied', code: 'FORBIDDEN_WORKSPACE_ACCESS' },
             { status: 403, headers: NO_STORE_HEADERS }
           );
+        }
+      }
+
+      if (nextRole === 'viewer') {
+        const existingViewerSet = new Set(
+          existing.roleId === 'viewer'
+            ? [existing.workspaceId, ...(existing.allowedWorkspaceIds || [])]
+            : []
+        );
+        const addedWorkspaces = nextAllowedWorkspaceIds.filter((wId) => !existingViewerSet.has(wId));
+        if (existing.roleId !== 'viewer') {
+          const portalAccess = await checkFeatureAccess(nextWorkspaceId, 'clientPortal');
+          if (!portalAccess.allowed) {
+            return NextResponse.json(portalAccess, { status: portalAccess.status, headers: NO_STORE_HEADERS });
+          }
+        }
+        if (existing.roleId !== 'viewer' || addedWorkspaces.length > 0) {
+          const viewerQuota = await checkTeamSeatQuota(
+            nextWorkspaceId,
+            nextEmail.trim().toLowerCase(),
+            caller.role,
+            'viewer',
+            addedWorkspaces.length > 0 ? addedWorkspaces : nextAllowedWorkspaceIds
+          );
+          if (!viewerQuota.allowed) {
+            return NextResponse.json(viewerQuota, { status: viewerQuota.status, headers: NO_STORE_HEADERS });
+          }
+        }
+      } else if (existing.roleId === 'viewer') {
+        const opQuota = await checkTeamSeatQuota(
+          nextWorkspaceId,
+          existing.email,
+          caller.role,
+          nextRole,
+          nextAllowedWorkspaceIds
+        );
+        if (!opQuota.allowed) {
+          return NextResponse.json(opQuota, { status: opQuota.status, headers: NO_STORE_HEADERS });
         }
       }
     }

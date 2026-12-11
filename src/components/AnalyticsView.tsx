@@ -1,20 +1,16 @@
 'use client';
-
-import {countLeads, type LeadCount} from '@/core/services/leadOverview';
-import React, { useState, useEffect } from 'react';
-import {
-  BarChart3,
-  ShieldCheck,
-  ArrowUpRight,
-  RefreshCw,
-  Info
-} from 'lucide-react';
-import { DismissibleBanner, CollapsibleNotice } from '@/components/ui/Notice';
+import React, { useEffect, useState } from 'react';
+import { BarChart3, RefreshCw } from 'lucide-react';
 import { Campaign, SenderAccount, ROLE_PERMISSIONS, normalizeRole } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 import { useFeedback } from '@/context/FeedbackContext';
 import { MetricStrip } from '@/components/ui/MetricStrip';
+import { CollapsibleNotice } from '@/components/ui/Notice';
+import type { LeadCount } from '@/core/services/leadOverview';
+import { dateInZone, percentage, shiftDate, type AnalyticsBucket, type AnalyticsCounts } from '@/core/services/analytics';
+import { useAnalyticsReport } from './useAnalyticsReport';
+import { AnalyticsHistory, BucketSelect, analyticsLabels, analyticsControl as control } from './AnalyticsHistory';
 
 interface AnalyticsViewProps {
   campaign: Campaign | null;
@@ -24,457 +20,125 @@ interface AnalyticsViewProps {
   accounts?: SenderAccount[];
   onRefreshData?: () => void;
 }
-
 export default function AnalyticsView(props: AnalyticsViewProps) {
-  const { user, currentWorkspace } = useAuth();
-  const isReadOnly = ROLE_PERMISSIONS[normalizeRole(user?.role)].isReadOnly;
-
-  return (
-    <AnalyticsViewContent
-      key={currentWorkspace.id}
-      workspaceId={currentWorkspace.id}
-      isReadOnly={isReadOnly}
-      {...props}
-    />
-  );
+  const { currentWorkspace } = useAuth();
+  return <AnalyticsContent key={currentWorkspace.id} {...props} workspaceId={currentWorkspace.id} />;
 }
-
-interface AnalyticsViewContentProps extends AnalyticsViewProps {
-  workspaceId: string;
-  isReadOnly: boolean;
-}
-
-function AnalyticsViewContent({
-  workspaceId,
-  isReadOnly,
-  campaign,
-  campaigns = [],
-  onSelectCampaign,
-  leadCounts,
-  accounts: propAccounts,
-  onRefreshData
-}: AnalyticsViewContentProps) {
-  const { t, language } = useLanguage();
+function AnalyticsContent({ workspaceId, campaign, campaigns = [], onSelectCampaign, accounts: initialAccounts = [], onRefreshData }: AnalyticsViewProps & { workspaceId: string }) {
+  const { language } = useLanguage();
+  const { user } = useAuth();
   const { showToast } = useFeedback();
-
-  const [accounts, setAccounts] = useState<SenderAccount[]>(propAccounts || []);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [isLocalhost, setIsLocalhost] = useState(false);
-
+  const es = language === 'es';
+  const labels = analyticsLabels[language];
+  const readOnly = ROLE_PERMISSIONS[normalizeRole(user?.role)].isReadOnly;
+  const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+  const [range, setRange] = useState(() => {
+    const today = dateInZone(new Date(), timezone);
+    return { from: shiftDate(today, -29), to: today };
+  });
+  const [preset, setPreset] = useState('30');
+  const [bucket, setBucket] = useState<AnalyticsBucket>('day');
+  const [revision, setRevision] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [accounts, setAccounts] = useState(initialAccounts);
+  const valid = (!range.from && !range.to) || Boolean(range.from && range.to && range.from <= range.to);
+  const { data, error, loading } = useAnalyticsReport({ workspaceId, campaignId: campaign?.id,
+    from: range.from || undefined, to: range.to || undefined, timezone, bucket }, revision, valid);
   useEffect(() => {
-    const timer = setTimeout(() => {
-      if (typeof window !== 'undefined') {
-        const host = window.location.hostname;
-        setIsLocalhost(host === 'localhost' || host === '127.0.0.1');
-      }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-
-    fetch(`/api/accounts?workspaceId=${encodeURIComponent(workspaceId)}`, {
-      cache: 'no-store'
-    })
-      .then((r) => r.json())
-      .then((data) => {
-        if (active && Array.isArray(data)) {
-          setAccounts(data);
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
-  }, [workspaceId]);
-
-  const handleSyncImapAnalytics = async () => {
-    setIsSyncing(true);
-    setSyncMessage(null);
+    const controller = new AbortController();
+    fetch(`/api/accounts?workspaceId=${encodeURIComponent(workspaceId)}`, { cache: 'no-store', signal: controller.signal })
+      .then(r => r.ok ? r.json() : Promise.reject())
+      .then(value => { if (Array.isArray(value) && !controller.signal.aborted) setAccounts(value); }).catch(() => {});
+    return () => controller.abort();
+  }, [workspaceId, revision]);
+  function choosePreset(value: string, zone = timezone) {
+    setPreset(value);
+    if (value === 'custom') return;
+    const today = dateInZone(new Date(), zone);
+    setRange(value === 'all' ? { from: '', to: '' } : { from: shiftDate(today, 1 - Number(value)), to: today });
+    setBucket(value === 'all' ? 'month' : value === '90' ? 'week' : 'day');
+  }
+  async function refresh() {
+    setSyncing(true);
     try {
-      if (isReadOnly) {
-        if (onRefreshData) onRefreshData();
-        const msg =
-          language === 'es'
-            ? 'Métricas actualizadas en modo solo lectura.'
-            : 'Metrics refreshed in read-only mode.';
-        setSyncMessage(msg);
-        showToast({ title: msg, variant: 'info' });
-        return;
-      }
-
-      const res = await fetch(
-        `/api/unibox/sync?workspaceId=${encodeURIComponent(workspaceId)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workspaceId })
-        }
-      );
-      const data = await res.json();
-      if (res.ok) {
-        const bCount = data.bouncedEmails?.length || 0;
-        const rCount = data.repliedEmails?.length || 0;
-        const msg =
-          language === 'es'
-            ? `Sincronizado con Gmail: ${rCount} respuestas y ${bCount} rebotes actualizados.`
-            : `Synced with Gmail: ${rCount} replies and ${bCount} bounces updated.`;
-        setSyncMessage(msg);
-        showToast({
-          title: language === 'es' ? 'Sincronización completada' : 'Sync completed',
-          description: msg,
-          variant: 'success'
+      if (!readOnly) {
+        const response = await fetch(`/api/unibox/sync?workspaceId=${encodeURIComponent(workspaceId)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workspaceId }),
         });
-        if (onRefreshData) onRefreshData();
-      } else {
-        showToast({
-          title: language === 'es' ? 'Error al sincronizar analíticas' : 'Failed to sync analytics',
-          description: data?.error,
-          variant: 'error'
-        });
+        if (!response.ok) throw new Error('Sync failed');
       }
-    } catch (err) {
-      console.error(err);
-      showToast({
-        title: language === 'es' ? 'Error de red al sincronizar IMAP' : 'Network error syncing IMAP',
-        variant: 'error'
-      });
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  // Compute real live metrics from leads & campaign stats (excluding unsubscribed from sent)
-  const id=campaign?.id;
-  const pending=countLeads(leadCounts,id,'pending');
-  const unsubscribedFromLeads=countLeads(leadCounts,id,'unsubscribed');
-  const repliedFromLeads=countLeads(leadCounts,id,'replied');
-  const sentFromLeads=countLeads(leadCounts,id)-pending-unsubscribedFromLeads;
-  const openedFromLeads=countLeads(leadCounts,id,'opened')+repliedFromLeads;
-  const bouncedFromLeads=countLeads(leadCounts,id,'bounced');
-
-  const stats = {
-    sent: Math.max(campaign?.stats?.sent || 0, sentFromLeads),
-    opened: Math.max(campaign?.stats?.opened || 0, openedFromLeads),
-    replied: Math.max(campaign?.stats?.replied || 0, repliedFromLeads),
-    bounced: Math.max(campaign?.stats?.bounced || 0, bouncedFromLeads),
-    opportunities: campaign?.stats?.opportunities || repliedFromLeads
-  };
-
-  const openRate = stats.sent > 0 ? ((stats.opened / stats.sent) * 100).toFixed(1) : '0.0';
-  const replyRate = stats.sent > 0 ? ((stats.replied / stats.sent) * 100).toFixed(1) : '0.0';
-  const bounceRate = stats.sent > 0 ? ((stats.bounced / stats.sent) * 100).toFixed(1) : '0.0';
-
-  return (
-    <div className="flex-1 min-h-0 p-6 space-y-5 overflow-y-auto bg-[#F5F8F6] text-[#14213D]">
-      {/* Header */}
-      <div className="border-b border-[#D6E2DC] pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-base font-bold text-[#14213D] flex items-center gap-2.5">
-            <BarChart3 className="w-5 h-5 text-[#14213D] shrink-0" />
-            <span className="truncate">{t('analytics.title')}</span>
-          </h1>
-          <p className="text-xs text-[#475D54] mt-0.5 truncate">
-            {t('analytics.subtitle')}{' '}
-            {campaign
-              ? `"${campaign.name}"`
-              : language === 'es'
-                ? 'Todas las campañas'
-                : 'All campaigns'}
-            .
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 shrink-0">
-          {campaigns.length > 0 && onSelectCampaign && (
-            <select
-              aria-label={language === 'es' ? 'Filtrar por campaña' : 'Filter by campaign'}
-              value={campaign?.id || ''}
-              onChange={(e) => onSelectCampaign(e.target.value || null)}
-              className="bg-white border border-[#D6E2DC] focus:border-[#0D9E59] rounded-lg px-3 py-2 text-xs text-[#14213D] font-semibold focus:outline-none cursor-pointer max-w-[200px] truncate"
-            >
-              <option value="">
-                {language === 'es' ? 'Todas las campañas' : 'All campaigns'}
-              </option>
-              {campaigns.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            onClick={handleSyncImapAnalytics}
-            disabled={isSyncing}
-            title={
-              isReadOnly
-                ? language === 'es'
-                  ? 'Actualizar métricas de la vista'
-                  : 'Refresh analytics metrics'
-                : language === 'es'
-                  ? 'Sincronizar respuestas y rebotes (IMAP)'
-                  : 'Sync replies and bounces (IMAP)'
-            }
-            className="flex items-center gap-2 bg-[#14213D] hover:bg-[#1D2F54] disabled:opacity-50 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition cursor-pointer shadow-sm whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>
-              {isSyncing
-                ? language === 'es'
-                  ? 'Sincronizando...'
-                  : 'Syncing...'
-                : isReadOnly
-                  ? language === 'es'
-                    ? 'Actualizar Métricas'
-                    : 'Refresh Metrics'
-                  : language === 'es'
-                    ? 'Sincronizar IMAP'
-                    : 'Sync IMAP'}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {syncMessage && (
-        <DismissibleBanner
-          variant="success"
-          onDismiss={() => setSyncMessage(null)}
-          autoDismissMs={6000}
-          closeLabel={language === 'es' ? 'Cerrar aviso' : 'Dismiss'}
-        >
-          {syncMessage}
-        </DismissibleBanner>
-      )}
-
-      {/* Flat MetricStrip (Sendípides Palette) */}
-      <MetricStrip
-        items={[
-          {
-            id: 'analytics-sent',
-            label: t('analytics.emailsSent'),
-            value: stats.sent.toLocaleString(),
-            sublabel: `${pending} ${
-              language === 'es' ? 'pendientes' : 'pending'
-            }${
-              unsubscribedFromLeads > 0
-                ? ` · ${unsubscribedFromLeads} ${language === 'es' ? 'bajas' : 'unsub'}`
-                : ''
-            }`,
-          },
-          {
-            id: 'analytics-open',
-            label: t('analytics.openRate'),
-            value: `${openRate}%`,
-            sublabel: `${stats.opened.toLocaleString()} ${t('analytics.totalOpens')}`,
-            tone: 'positive',
-          },
-          {
-            id: 'analytics-reply',
-            label: t('analytics.replyRate'),
-            value: `${replyRate}%`,
-            sublabel: `${stats.replied} ${t('analytics.prospectsEngaged')}`,
-            tone: stats.replied > 0 ? 'positive' : 'default',
-          },
-          {
-            id: 'analytics-bounced',
-            label: language === 'es' ? 'Correos Rebotados' : 'Bounced Emails',
-            value: stats.bounced,
-            sublabel: `${bounceRate}% ${language === 'es' ? 'tasa de rebote' : 'bounce rate'}`,
-            tone: stats.bounced > 0 ? 'danger' : 'default',
-          },
-        ]}
-      />
-
-      {/* Collapsible Telemetry Tracking Explanation (visible by default) */}
-      <CollapsibleNotice
-        title={
-          language === 'es'
-            ? '¿Cómo funcionan las detecciones de Rebotes, Respuestas y Aperturas?'
-            : 'How do Bounce, Reply, and Open tracking work?'
-        }
-        icon={<Info className="w-4 h-4 text-[#14213D]" aria-hidden="true" />}
-        storageKey="sendipides_notice_analytics_tracking"
-        collapseLabel={language === 'es' ? 'Ocultar' : 'Hide'}
-        expandLabel={language === 'es' ? 'Mostrar' : 'Show'}
-      >
-        <div className="space-y-1.5 text-[11px] text-[#475D54] leading-relaxed">
-          <p>
-            {language === 'es'
-              ? '• Respuestas y Rebotes (IMAP): Se sincronizan automáticamente desde las casillas conectadas del workspace al ejecutar la sincronización IMAP o abrir Unibox, actualizando el estado del contacto a "Respondido" o "Rebotado".'
-              : '• Replies & Bounces (IMAP): Synced directly from your workspace mailboxes during IMAP sync or Unibox visits, automatically updating contact statuses to "Replied" or "Bounced".'}
-          </p>
-          <p>
-            {language === 'es'
-              ? '• Aperturas (Píxel de seguimiento): Cada correo HTML inserta un píxel transparente (/api/track/open) que registra la lectura en tiempo real cuando el cliente de correo del destinatario carga las imágenes.'
-              : '• Opens (Tracking Pixel): Outbound HTML emails include a lightweight tracking pixel (/api/track/open) that logs opens in real time when the recipient email client loads images.'}
-          </p>
-          {isLocalhost && (
-            <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-              {language === 'es'
-                ? '• Diagnóstico en entorno local (localhost): Al enviar desde tu propia PC sin un dominio público en internet, los servidores externos del destinatario no pueden conectarse a localhost para notificar la apertura; el píxel operará automáticamente en tu dominio público desplegado.'
-                : '• Local environment notice (localhost): External recipient mail servers cannot connect back to localhost to trigger /api/track/open; open tracking operates automatically once deployed on a public HTTPS domain.'}
-            </p>
-          )}
+      onRefreshData?.();
+      showToast({ title: es ? 'Sincronización completada' : 'Sync completed', variant: 'success' });
+    } catch {
+      showToast({ title: es ? 'No se completó la sincronización de las casillas' : 'Mailbox sync did not complete', variant: 'error' });
+    } finally { setRevision(value => value + 1); setSyncing(false); }
+  }
+  const item = (key: keyof AnalyticsCounts) => ({ id: key, label: labels[key], value: data!.totals[key].toLocaleString(),
+    sublabel: key === 'sent' ? (es ? 'Incluye seguimientos' : 'Includes follow-ups') : (es ? 'Por contacto y campaña' : 'Per contact and campaign') });
+  return <div className="flex-1 min-h-0 overflow-y-auto bg-[#F5F8F6] p-4 md:p-6 space-y-5 text-[#14213D]">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6E2DC] pb-4">
+      <div><h1 className="flex items-center gap-2 font-bold"><BarChart3 size={20}/>{es ? 'Métricas de campañas' : 'Campaign analytics'}</h1>
+        <p className="text-sm text-[#475D54]">{campaign?.name || (es ? 'Todas las campañas' : 'All campaigns')}</p></div>
+      <button type="button" className="min-h-[44px] rounded-lg px-3 py-2 text-sm bg-[#14213D] text-white flex items-center gap-2 focus-visible:ring-2 focus-visible:ring-[#0D9E59]" disabled={syncing} onClick={refresh}>
+        <RefreshCw size={15} className={syncing ? 'animate-spin' : ''}/>{syncing ? (es ? 'Actualizando…' : 'Refreshing…') : readOnly ? (es ? 'Actualizar' : 'Refresh') : (es ? 'Sincronizar y actualizar' : 'Sync and refresh')}
+      </button>
+    </header>
+    <div className="flex flex-wrap items-end gap-3">
+      <label className="grid gap-1 text-xs">{es ? 'Campaña' : 'Campaign'}<select className={control} value={campaign?.id || ''} onChange={e => onSelectCampaign?.(e.target.value || null)}>
+        <option value="">{es ? 'Todas las campañas' : 'All campaigns'}</option>{campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select></label>
+      <label className="grid gap-1 text-xs">{es ? 'Período' : 'Period'}<select className={control} value={preset} onChange={e => choosePreset(e.target.value)}>
+        <option value="7">{es ? 'Últimos 7 días' : 'Last 7 days'}</option><option value="30">{es ? 'Últimos 30 días' : 'Last 30 days'}</option>
+        <option value="90">{es ? 'Últimos 90 días' : 'Last 90 days'}</option><option value="all">{es ? 'Todo el historial disponible' : 'All available history'}</option><option value="custom">{es ? 'Personalizado' : 'Custom'}</option>
+      </select></label>
+      <label className="grid gap-1 text-xs">{es ? 'Desde' : 'From'}<input type="date" className={control} value={range.from} max={range.to || undefined} onChange={e => { setPreset('custom'); setRange({ ...range, from: e.target.value }); }}/></label>
+      <label className="grid gap-1 text-xs">{es ? 'Hasta (inclusive)' : 'To (inclusive)'}<input type="date" className={control} value={range.to} min={range.from || undefined} onChange={e => { setPreset('custom'); setRange({ ...range, to: e.target.value }); }}/></label>
+      <label className="grid gap-1 text-xs">{es ? 'Zona horaria' : 'Time zone'}<select className={control} value={timezone} onChange={e => { setTimezone(e.target.value); choosePreset(preset, e.target.value); }}>
+        {[...new Set([Intl.DateTimeFormat().resolvedOptions().timeZone, 'America/Buenos_Aires', 'UTC', 'America/New_York', 'Europe/Madrid'])].map(zone => <option key={zone} value={zone}>{zone}</option>)}
+      </select></label>
+    </div>
+    {!valid && <p role="alert" className="text-rose-700">{es ? 'Seleccioná ambas fechas y verificá que Desde sea anterior o igual a Hasta.' : 'Choose both dates, with From on or before To.'}</p>}
+    {loading && <p role="status">{es ? 'Cargando métricas…' : 'Loading analytics…'}</p>}
+    {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-700">
+      {es ? 'No pudimos cargar las métricas. Probá nuevamente; para períodos muy extensos, elegí una agrupación mensual.' : 'Could not load analytics. Try again; for long ranges, choose monthly grouping.'}
+      <button type="button" className={`${control} ml-3`} onClick={() => setRevision(r => r + 1)}>{es ? 'Reintentar' : 'Retry'}</button>
+    </div>}
+    {data && <>
+      <MetricStrip items={(['sent', 'reached', 'opened', 'clicked'] as const).map(item)}/>
+      <MetricStrip items={(['replied', 'bounced', 'unsubscribed'] as const).map(item)}/>
+      <p className="text-xs text-[#475D54]">{es ? 'Actividad registrada en el período. Cada contacto se cuenta una vez por campaña: una misma persona en dos campañas cuenta dos veces en el total.' : 'Activity recorded in this period. Contacts are unique per campaign: the same person in two campaigns counts twice in the total.'}</p>
+      <section className="rounded-xl border border-[#D6E2DC] bg-white p-4 space-y-3">
+        <h2 className="font-semibold text-sm">{es ? 'Tasas sobre contactos del período' : 'Rates for contacts in this period'}</h2>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">{(['opened', 'clicked', 'replied', 'bounced'] as const).map(kind => <div key={kind}>
+          <p className="text-xs text-[#475D54]">{labels[kind]}</p><p className="font-mono tabular-nums text-xl font-bold">{percentage(data.cohort[kind], kind === 'bounced' ? data.cohort.attempted : data.cohort.reached)}</p>
+        </div>)}</div>
+        <p className="text-xs text-[#475D54]">{es
+          ? 'Aperturas, clics y respuestas: contactos con esa interacción después de un envío dentro del período ÷ contactos alcanzados en el período. Rebotes: contactos rebotados ÷ contactos con envío o rebote en el período. Las respuestas a envíos anteriores aparecen en la actividad, pero no en estas tasas.'
+          : 'Opens, clicks and replies: contacts with that interaction after a send within this period ÷ contacts reached in this period. Bounces: bounced contacts ÷ contacts with a send or bounce in this period. Replies to earlier sends appear in activity, but not in these rates.'}</p>
+      </section>
+      <AnalyticsHistory report={data} language={language} bucket={bucket} setBucket={setBucket}/>
+      <CollapsibleNotice title={es ? 'Cómo interpretar los datos' : 'Understanding these numbers'} storageKey="sendipides_analytics_definitions" collapseLabel={es ? 'Ocultar' : 'Hide'} expandLabel={es ? 'Mostrar' : 'Show'}>
+        <div className="space-y-2 text-xs text-[#475D54]">
+          <p>{es ? 'Enviado significa aceptado por el servidor de salida; no confirma llegada a la bandeja principal. Las aperturas miden cargas del píxel y pueden verse afectadas por bloqueos o cargas automáticas. Un clic no equivale a una oportunidad comercial.' : 'Sent means accepted by the outgoing server, not confirmed inbox delivery. Opens measure pixel loads and may be affected by blocking or automatic loading. A click is not a qualified sales opportunity.'}</p>
+          <p>{es ? 'Respuestas y rebotes recibidos se registran al detectarlos en la sincronización IMAP. Aperturas y clics requieren seguimiento habilitado, correo HTML y un dominio público accesible. Se guarda la primera detección de cada tipo por contacto y campaña.' : 'Incoming replies and bounces are dated when detected during IMAP sync. Opens and clicks require tracking enabled, HTML email and a reachable public domain. Only the first observation of each kind per contact and campaign is recorded.'}</p>
+          <p>{es ? 'Registro continuo desde: ' : 'Continuous recording since: '}{new Date(data.coverage.startedAt).toLocaleDateString(language, { timeZone: timezone })}.
+            {' '}{es ? 'El historial anterior puede ser parcial; no se reconstruyen fechas desconocidas.' : 'Earlier history may be partial; unknown dates are not reconstructed.'}</p>
+          {(data.coverage.legacy > 0 || data.coverage.undated > 0) && <p>{es ? `${data.coverage.legacy} registros heredados; ${data.coverage.undated} sin fecha. Los registros sin fecha solo se incluyen en “Todo el historial disponible” y nunca en el gráfico. Los envíos heredados usan la fecha aproximada de reserva; las aperturas heredadas pueden incluir inferencias por clic.` : `${data.coverage.legacy} legacy observations; ${data.coverage.undated} undated. Undated observations appear only in all-history totals, never in the chart. Legacy sends use approximate reservation dates; legacy opens may include clicks inferred as opens.`}</p>}
         </div>
       </CollapsibleNotice>
-
-      {/* Outbound Conversion Funnel */}
-      <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl p-6 space-y-4">
-        <h3 className="text-sm font-bold text-[#14213D] flex items-center gap-2">
-          <ArrowUpRight className="w-4 h-4 text-[#14213D]" />
-          <span>{t('analytics.funnelTitle')}</span>
-        </h3>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-          <div className="bg-[#ECF2EF] p-4 rounded-xl border border-[#D6E2DC] space-y-1.5">
-            <div className="text-xs text-[#475D54] uppercase font-semibold">
-              {t('analytics.stepSent')}
-            </div>
-            <div className="text-xl font-bold text-[#14213D] font-mono tabular-nums">
-              {stats.sent.toLocaleString()}
-            </div>
-            <div className="w-full h-1.5 bg-white rounded-full overflow-hidden">
-              <div className="h-full bg-[#14213D] rounded-full" style={{ width: '100%' }} />
-            </div>
-            <div className="text-[10px] text-[#475D54] font-mono tabular-nums">
-              100% {language === 'es' ? 'Enviados' : 'Sent'}
-            </div>
-          </div>
-
-          <div className="bg-[#E6F6EE]/50 p-4 rounded-xl border border-[#B3E2CA] space-y-1.5">
-            <div className="text-xs text-[#475D54] uppercase font-semibold">
-              {t('analytics.stepOpened')}
-            </div>
-            <div className="text-xl font-bold text-[#14213D] font-mono tabular-nums">
-              {stats.opened.toLocaleString()}
-            </div>
-            <div className="w-full h-1.5 bg-white rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[#475D54] rounded-full"
-                style={{ width: `${Math.min(100, Number(openRate))}%` }}
-              />
-            </div>
-            <div className="text-[10px] text-[#14213D] font-semibold font-mono tabular-nums">
-              {openRate}%
-            </div>
-          </div>
-
-          <div className="bg-[#B3E2CA]/45/35 p-4 rounded-xl border border-[#6E8279]/50 space-y-1.5">
-            <div className="text-xs text-[#475D54] uppercase font-semibold">
-              {t('analytics.stepReplied')}
-            </div>
-            <div className="text-xl font-bold text-[#14213D] font-mono tabular-nums">
-              {stats.replied.toLocaleString()}
-            </div>
-            <div className="w-full h-1.5 bg-white rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[#14213D] rounded-full"
-                style={{ width: `${Math.min(100, Number(replyRate))}%` }}
-              />
-            </div>
-            <div className="text-[10px] text-[#14213D] font-semibold font-mono tabular-nums">
-              {replyRate}%
-            </div>
-          </div>
-
-          <div className="bg-rose-50 p-4 rounded-xl border border-rose-200 space-y-1.5">
-            <div className="text-xs text-rose-700 uppercase font-semibold">
-              {language === 'es' ? 'Rebotados' : 'Bounced'}
-            </div>
-            <div className="text-xl font-bold text-rose-700 font-mono tabular-nums">
-              {stats.bounced.toLocaleString()}
-            </div>
-            <div className="w-full h-1.5 bg-white rounded-full overflow-hidden">
-              <div
-                className="h-full bg-rose-600 rounded-full"
-                style={{ width: `${Math.min(100, Number(bounceRate))}%` }}
-              />
-            </div>
-            <div className="text-[10px] text-rose-700 font-semibold font-mono tabular-nums">
-              {bounceRate}%
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Mailbox Breakdown Table */}
-      <div className="bg-white border border-[#D6E2DC] shadow-sm rounded-xl overflow-hidden p-5 space-y-3">
-        <h3 className="text-sm font-bold text-[#14213D] flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-[#14213D]" />
-          <span>{t('analytics.accountBreakdownTitle')}</span>
-        </h3>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#ECF2EF] text-[#475D54] uppercase tracking-wider text-[10px] border-b border-[#D6E2DC]">
-              <tr>
-                <th className="py-2.5 px-4">{t('analytics.colMailbox')}</th>
-                <th className="py-2.5 px-4">{t('analytics.colDailyLimit')}</th>
-                <th className="py-2.5 px-4">{t('analytics.colSentToday')}</th>
-                <th className="py-2.5 px-4">{t('analytics.colBounceRate')}</th>
-                <th className="py-2.5 px-4">{t('analytics.colHealth')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#D6E2DC] text-[#14213D]">
-              {accounts.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-[#475D54]">
-                    {language === 'es'
-                      ? 'No hay casillas conectadas en este workspace todavía.'
-                      : 'No mailboxes connected in this workspace yet.'}
-                  </td>
-                </tr>
-              ) : (
-                accounts.map((acc) => {
-                  const health = acc.healthScore ?? 98;
-                  const isHealthy = health >= 90;
-                  const totalSent = acc.totalSent || 0;
-                  const accBounceRate =
-                    totalSent > 0
-                      ? (((acc.bounceCount || 0) / totalSent) * 100).toFixed(1)
-                      : '0.0';
-                  return (
-                    <tr key={acc.id} className="hover:bg-[#F5F8F6] transition">
-                      <td className="py-3 px-4 font-mono text-[#14213D] font-medium">
-                        {acc.email}
-                      </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-[#475D54]">
-                        {acc.dailyLimit} / {language === 'es' ? 'día' : 'day'}
-                      </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-[#14213D]">
-                        {acc.sentToday} {language === 'es' ? 'enviados' : 'sent'}
-                      </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-[#475D54]">
-                        {accBounceRate}%
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`w-2 h-2 rounded-full ${
-                              isHealthy ? 'bg-[#0D9E59]' : 'bg-amber-500'
-                            }`}
-                          />
-                          <span
-                            className={`font-bold font-mono tabular-nums ${
-                              isHealthy ? 'text-[#143326]' : 'text-amber-700'
-                            }`}
-                          >
-                            {health}% {isHealthy ? (language === 'es' ? 'Óptimo' : 'Optimal') : ''}
-                          </span>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
+    </>}
+    {!data && <label className="grid gap-1 text-xs max-w-xs">{es ? 'Agrupar historial por' : 'Group history by'}<BucketSelect bucket={bucket} setBucket={setBucket} es={es}/></label>}
+    <section className="rounded-xl border border-[#D6E2DC] bg-white p-4 space-y-3">
+      <h2 className="font-semibold text-sm">{es ? 'Casillas · estado actual del espacio' : 'Mailboxes · current workspace status'}</h2>
+      <p className="text-xs text-[#475D54]">{es ? 'Esta tabla no cambia con el filtro de fechas. La salud es un puntaje interno de diagnóstico y calentamiento, no un porcentaje de entrega.' : 'This table is not date-filtered. Health is an internal diagnostic and warmup score, not a delivery percentage.'}</p>
+      <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-[#ECF2EF] text-[#475D54]"><tr>
+        {[es ? 'Casilla' : 'Mailbox', es ? 'Límite diario' : 'Daily limit', es ? 'Uso de hoy (UTC)' : 'Usage today (UTC)', es ? 'Salud interna' : 'Internal health'].map(label => <th key={label} className="p-3">{label}</th>)}
+      </tr></thead><tbody>{accounts.map(account => <tr key={account.id} className="border-b border-[#D6E2DC]">
+        <td className="p-3">{account.email}</td><td className="p-3 font-mono tabular-nums">{account.dailyLimit}</td>
+        <td className="p-3 font-mono tabular-nums">{account.lastUsedAt && dateInZone(new Date(account.lastUsedAt), 'UTC') === dateInZone(new Date(), 'UTC') ? account.sentToday : 0}</td>
+        <td className="p-3 font-mono tabular-nums">{account.healthScore == null ? (es ? 'Sin datos' : 'No data') : `${account.healthScore}/100`}</td>
+      </tr>)}</tbody></table></div>
+      {accounts.length === 0 && <p className="text-xs text-[#475D54]">{es ? 'No hay casillas conectadas.' : 'No connected mailboxes.'}</p>}
+    </section>
+  </div>;
 }

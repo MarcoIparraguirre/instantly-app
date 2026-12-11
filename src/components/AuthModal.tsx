@@ -546,8 +546,8 @@ export default function AuthModal() {
                   </span>
                   <span className="text-[10px] text-[#475D54] font-mono tabular-nums mt-0.5">
                     {isEs
-                      ? `${TRIAL_QUOTA_CAPS.maxAccounts} casillas · ${TRIAL_QUOTA_CAPS.maxLeads} leads · ${TRIAL_QUOTA_CAPS.credits} créditos · ${TRIAL_QUOTA_CAPS.maxWorkspaces} workspace`
-                      : `${TRIAL_QUOTA_CAPS.maxAccounts} mailboxes · ${TRIAL_QUOTA_CAPS.maxLeads} leads · ${TRIAL_QUOTA_CAPS.credits} credits · ${TRIAL_QUOTA_CAPS.maxWorkspaces} workspace`}
+                      ? `${TRIAL_QUOTA_CAPS.maxAccounts} casillas · ${TRIAL_QUOTA_CAPS.maxLeads} leads · ${TRIAL_QUOTA_CAPS.credits} créditos · ${TRIAL_QUOTA_CAPS.maxWorkspaces} ${Number(TRIAL_QUOTA_CAPS.maxWorkspaces) === 1 ? 'workspace' : 'workspaces'}`
+                      : `${TRIAL_QUOTA_CAPS.maxAccounts} mailboxes · ${TRIAL_QUOTA_CAPS.maxLeads} leads · ${TRIAL_QUOTA_CAPS.credits} credits · ${TRIAL_QUOTA_CAPS.maxWorkspaces} ${Number(TRIAL_QUOTA_CAPS.maxWorkspaces) === 1 ? 'workspace' : 'workspaces'}`}
                   </span>
                 </div>
               </div>
@@ -595,8 +595,8 @@ export default function AuthModal() {
                   <span>
                     {effectiveLimits.isTrial
                       ? isEs
-                        ? 'En la prueba gratuita (base Starter) podés operar 1 workspace. Activá Growth (hasta 3) o Agency (hasta 10) en Facturación.'
-                        : 'Free trial allows 1 workspace. Activate Growth (3) or Agency (10) in Billing.'
+                        ? `En la prueba gratuita puedes operar hasta ${TRIAL_QUOTA_CAPS.maxWorkspaces} workspaces. Activa Growth (hasta ${SAAS_PLANS.growth.maxWorkspaces}) o Agency (hasta ${SAAS_PLANS.agency.maxWorkspaces}) en Facturación.`
+                        : `Free trial allows up to ${TRIAL_QUOTA_CAPS.maxWorkspaces} workspaces. Activate Growth (${SAAS_PLANS.growth.maxWorkspaces}) or Agency (${SAAS_PLANS.agency.maxWorkspaces}) in Billing.`
                       : isEs
                         ? `Alcanzaste el límite de ${effectiveLimits.maxWorkspaces} workspaces de tu plan ${activePlanName}.`
                         : `You reached the ${effectiveLimits.maxWorkspaces} workspace limit for ${activePlanName}.`}
@@ -677,8 +677,8 @@ export default function AuthModal() {
               ) : (
                 <div className="px-3 py-2 rounded-lg bg-[#F5F8F6] border border-[#D6E2DC] text-[11px] text-[#475D54]">
                   {isEs
-                    ? `Hereda la suscripción activa de tu cuenta (${activePlanName} · ${effectiveLimits.maxAccounts >= 999 ? '∞' : effectiveLimits.maxAccounts} casillas/workspace).`
-                    : `Inherits your active subscription (${activePlanName} · ${effectiveLimits.maxAccounts >= 999 ? '∞' : effectiveLimits.maxAccounts} mailboxes/workspace).`}
+                    ? `Hereda la suscripción activa de tu cuenta (${activePlanName} · ${effectiveLimits.maxAccounts >= 999 ? '∞' : effectiveLimits.maxAccounts} casillas en total).`
+                    : `Inherits your active subscription (${activePlanName} · ${effectiveLimits.maxAccounts >= 999 ? '∞' : effectiveLimits.maxAccounts} mailboxes total).`}
                 </div>
               )}
 

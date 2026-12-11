@@ -590,14 +590,27 @@ describe('Scalability, Deliverability Guard, Verifier & Health Suite', () => {
       expect(personalRes.score).toBe(95);
     });
 
-    it('queries external verifier API when EMAIL_VERIFIER_API_KEY is set and falls back gracefully on error', async () => {
+    it('does not call AbstractAPI when only EMAIL_VERIFIER_API_KEY is set, and supports explicit custom URL or MillionVerifier', async () => {
       process.env.EMAIL_VERIFIER_API_KEY = 'verifier-key-123';
+      delete process.env.EMAIL_VERIFIER_API_URL;
+      delete process.env.EMAIL_VERIFIER_PROVIDER;
       vi.spyOn(dns.promises, 'resolveMx').mockResolvedValue([
         { exchange: 'mx.company.com', priority: 10 },
       ]);
 
-      const fetchSpy = vi
-        .spyOn(globalThis, 'fetch')
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      const service = new EmailVerifierService();
+
+      // 1. Key alone makes zero external HTTP calls and stays on zero-cost DNS/MX
+      const localOnly = await service.verifyEmail('founder@acme.com');
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(localOnly.isValid).toBe(true);
+      expect(localOnly.hasMx).toBe(true);
+      expect(localOnly.score).toBe(95);
+
+      // 2. Explicit HTTPS EMAIL_VERIFIER_API_URL queries that endpoint and falls back on error
+      process.env.EMAIL_VERIFIER_API_URL = 'https://verifier.example.com/v1/';
+      fetchSpy
         .mockResolvedValueOnce(
           new Response(
             JSON.stringify({
@@ -611,9 +624,9 @@ describe('Scalability, Deliverability Guard, Verifier & Health Suite', () => {
         )
         .mockRejectedValueOnce(new Error('External verifier timeout'));
 
-      const service = new EmailVerifierService();
       const first = await service.verifyEmail('founder@acme.com');
       expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('https://verifier.example.com/v1/');
       expect(first.isValid).toBe(true);
       expect(first.isCatchAll).toBe(true);
       expect(first.smtpVerified).toBe(true);
@@ -623,6 +636,28 @@ describe('Scalability, Deliverability Guard, Verifier & Health Suite', () => {
       expect(fallback.isValid).toBe(true);
       expect(fallback.hasMx).toBe(true);
       expect(fallback.score).toBe(95);
+
+      // 3. Explicit MillionVerifier provider routes to api.millionverifier.com
+      delete process.env.EMAIL_VERIFIER_API_URL;
+      process.env.EMAIL_VERIFIER_PROVIDER = 'millionverifier';
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            result: 'catch_all',
+            resultcode: 2,
+            subresult: 'catch_all',
+            role: true,
+          }),
+          { status: 200 }
+        )
+      );
+
+      const mvRes = await service.verifyEmail('sales@acme.com');
+      expect(String(fetchSpy.mock.calls[2]?.[0])).toContain('https://api.millionverifier.com/api/v3/');
+      expect(mvRes.isValid).toBe(true);
+      expect(mvRes.isCatchAll).toBe(true);
+      expect(mvRes.isRoleBased).toBe(true);
+      expect(mvRes.score).toBe(70);
     });
 
     it('probes SMTP RCPT TO and detects catch-all domains via net.Socket without real network traffic', async () => {

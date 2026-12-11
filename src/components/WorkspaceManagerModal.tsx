@@ -6,6 +6,7 @@ import {
   Workspace,
   WorkspacePlan,
   SAAS_PLANS,
+  TRIAL_QUOTA_CAPS,
   getEffectiveWorkspaceLimits,
   normalizePlan,
   normalizeRole,
@@ -460,8 +461,8 @@ export default function WorkspaceManagerModal({
             <span>
               {effectiveLimits.isTrial
                 ? isEs
-                  ? 'La prueba gratuita permite 1 workspace. Activá Growth (3) o Agency (10) en Facturación.'
-                  : 'Free trial includes 1 workspace. Upgrade to Growth (3) or Agency (10) in Billing.'
+                  ? `La prueba gratuita permite hasta ${TRIAL_QUOTA_CAPS.maxWorkspaces} workspaces. Activa Growth (${SAAS_PLANS.growth.maxWorkspaces}) o Agency (${SAAS_PLANS.agency.maxWorkspaces}) en Facturación.`
+                  : `Free trial includes up to ${TRIAL_QUOTA_CAPS.maxWorkspaces} workspaces. Upgrade to Growth (${SAAS_PLANS.growth.maxWorkspaces}) or Agency (${SAAS_PLANS.agency.maxWorkspaces}) in Billing.`
                 : isEs
                   ? `Límite de Workspaces alcanzado (${workspaces.length}/${effectiveLimits.maxWorkspaces} en ${activePlanName}).`
                   : `Workspace limit reached (${workspaces.length}/${effectiveLimits.maxWorkspaces} on ${activePlanName}).`}

@@ -6,8 +6,8 @@ import "./globals.css";
 import { Providers } from "./providers";
 
 export const metadata: Metadata = {
-  title: "Sendípides — Cold Email & Deliverability Platform",
-  description: "Plataforma de prospección en frío, secuencias automatizadas y entregabilidad B2B.",
+  title: "Sendípides — Prospección por email para agencias, cliente por cliente",
+  description: "Organiza campañas de prospección por email en espacios separados por cliente, con tus propias casillas, control DNS y portal de solo lectura.",
 };
 
 export default function RootLayout({

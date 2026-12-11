@@ -1,6 +1,7 @@
 import { Lead } from '@/types';
 import { ILeadRepository } from '../interfaces/storage';
 import { IJsonStorageDriver } from './JsonDriver';
+import { LocalAnalyticsStore } from '../services/AnalyticsService';
 
 export const initialLeadsSeed: Lead[] = [
   {
@@ -50,6 +51,18 @@ export class LeadRepository implements ILeadRepository {
   }
 
   saveLeads(leads: Lead[]): void {
+    const previous = new Map(this.getLeads().map(lead => [lead.id, lead]));
+    const analytics = new LocalAnalyticsStore(this.driver);
+    for (const lead of leads) {
+      if (previous.has(lead.id) && previous.get(lead.id)?.status !== lead.status &&
+        (lead.status === 'replied' || lead.status === 'bounced' || lead.status === 'unsubscribed')) {
+        analytics.record({ campaign_id: lead.campaignId, lead_id: lead.id, workspace_id: lead.workspaceId || 'ws-primary',
+          kind: lead.status, event_key: 'unique', occurred_at: new Date().toISOString() });
+      }
+    }
+    const remaining = new Set(leads.map(lead => lead.id));
+    const removed = new Set([...previous.keys()].filter(id => !remaining.has(id)));
+    if (removed.size) analytics.removeLeads(removed);
     const normalized = leads.map(l => ({
       ...l,
       workspaceId: l.workspaceId || 'ws-primary'

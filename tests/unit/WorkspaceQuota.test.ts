@@ -112,11 +112,17 @@ describe('WorkspaceQuotaService & Backend Quota Enforcement', () => {
     expect(trialLimits.maxAccounts).toBe(TRIAL_QUOTA_CAPS.maxAccounts);
     expect(trialLimits.maxLeads).toBe(TRIAL_QUOTA_CAPS.maxLeads);
     expect(trialLimits.credits).toBe(TRIAL_QUOTA_CAPS.credits);
+    expect(TRIAL_QUOTA_CAPS.maxWorkspaces).toBe(2);
+    expect(TRIAL_QUOTA_CAPS.maxLeads).toBe(200);
+    expect(TRIAL_QUOTA_CAPS.credits).toBe(200);
+    expect(TRIAL_QUOTA_CAPS.maxClientViewersPerWorkspace).toBe(0);
     expect(trialLimits.maxWorkspaces).toBe(TRIAL_QUOTA_CAPS.maxWorkspaces);
     expect(trialLimits.maxSeats).toBe(TRIAL_QUOTA_CAPS.maxSeats);
+    expect(trialLimits.maxClientViewersPerWorkspace).toBe(0);
     expect(trialLimits.features.warmup).toBe(true);
     expect(trialLimits.features.crm).toBe(false);
     expect(trialLimits.features.uniboxAi).toBe(false);
+    expect(trialLimits.features.clientPortal).toBe(false);
     expect(trialLimits.features.webhooks).toBe(false);
     expect(trialLimits.features.publicApi).toBe(false);
 
@@ -130,11 +136,27 @@ describe('WorkspaceQuotaService & Backend Quota Enforcement', () => {
     expect(activeLimits.isTrial).toBe(false);
     expect(activeLimits.effectivePlan).toBe('growth');
     expect(activeLimits.maxAccounts).toBe(15);
-    expect(activeLimits.maxLeads).toBe(15000);
-    expect(activeLimits.maxWorkspaces).toBe(3);
+    expect(activeLimits.maxLeads).toBe(10000);
+    expect(activeLimits.credits).toBe(5000);
+    expect(activeLimits.maxWorkspaces).toBe(5);
     expect(activeLimits.maxSeats).toBe(3);
+    expect(activeLimits.maxClientViewersPerWorkspace).toBe(2);
     expect(activeLimits.features.crm).toBe(true);
+    expect(activeLimits.features.clientPortal).toBe(true);
     expect(activeLimits.features.webhooks).toBe(false);
+
+    const agencyLimits = getEffectiveWorkspaceLimits({
+      plan: 'agency',
+      subscriptionStatus: 'active',
+      maxAccounts: SAAS_PLANS.agency.maxAccounts,
+      maxLeads: SAAS_PLANS.agency.maxLeads,
+      credits: SAAS_PLANS.agency.credits,
+    });
+    expect(agencyLimits.maxWorkspaces).toBe(15);
+    expect(agencyLimits.maxAccounts).toBe(50);
+    expect(agencyLimits.maxLeads).toBe(30000);
+    expect(agencyLimits.credits).toBe(15000);
+    expect(agencyLimits.maxClientViewersPerWorkspace).toBe(999);
   });
 
   it('enforces trial mailbox cap on POST /api/accounts and /api/accounts/bulk-import, while allowing existing updates', async () => {
@@ -226,8 +248,8 @@ describe('WorkspaceQuotaService & Backend Quota Enforcement', () => {
       },
     ]);
 
-    // Pre-populate 149 leads
-    for (let i = 0; i < 149; i++) {
+    // Pre-populate 199 leads
+    for (let i = 0; i < 199; i++) {
       state.leads.push({
         id: `l-${i}`,
         workspaceId: 'ws-leads-trial',
@@ -236,7 +258,7 @@ describe('WorkspaceQuotaService & Backend Quota Enforcement', () => {
       });
     }
 
-    // Adding 2 leads exceeds 150 trial cap
+    // Adding 2 leads exceeds 200 trial cap
     const overRes = await postLeads(
       new NextRequest('http://localhost:3000/api/leads', {
         method: 'POST',
@@ -250,7 +272,7 @@ describe('WorkspaceQuotaService & Backend Quota Enforcement', () => {
     const overData = await overRes.json();
     expect(overRes.status).toBe(403);
     expect(overData.code).toBe('QUOTA_EXCEEDED');
-    expect(overData.limit).toBe(150);
+    expect(overData.limit).toBe(200);
 
     // Public API v1 is blocked on trial (requires Agency)
     const blockedV1Res = await postV1Leads(
@@ -269,7 +291,7 @@ describe('WorkspaceQuotaService & Backend Quota Enforcement', () => {
     expect(blockedV1Data.code).toBe('FEATURE_NOT_IN_PLAN');
     expect(blockedV1Data.requiredPlan).toBe('agency');
 
-    // Adding 1 lead via /api/leads fits within 150 trial cap
+    // Adding 1 lead via /api/leads fits within 200 trial cap
     const okRes = await postLeads(
       new NextRequest('http://localhost:3000/api/leads', {
         method: 'POST',
@@ -391,7 +413,7 @@ describe('WorkspaceQuotaService & Backend Quota Enforcement', () => {
     expect(noCreditsData.code).toBe('QUOTA_EXCEEDED');
     expect(noCreditsData.resource).toBe('credits');
 
-    // Trial workspace with stored 15000 credits is still capped at TRIAL_QUOTA_CAPS.credits (100)
+    // Trial workspace with stored 15000 credits is still capped at TRIAL_QUOTA_CAPS.credits (200)
     setFallbackWorkspaces([
       {
         id: 'ws-trial-credits',
@@ -403,17 +425,19 @@ describe('WorkspaceQuotaService & Backend Quota Enforcement', () => {
         credits: 15000,
       },
     ]);
-    const overTrialCreditsRes = await postVerifyLeads(
-      new NextRequest('http://localhost:3000/api/leads/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId: 'ws-trial-credits',
-          emails: Array.from({ length: 100 }, (_, i) => `t${i}@acme.com`),
-        }),
-      })
-    );
-    expect(overTrialCreditsRes.status).toBe(200);
+    for (const batch of [1, 2]) {
+      const trialBatchRes = await postVerifyLeads(
+        new NextRequest('http://localhost:3000/api/leads/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: 'ws-trial-credits',
+            emails: Array.from({ length: 100 }, (_, i) => `t-${batch}-${i}@acme.com`),
+          }),
+        })
+      );
+      expect(trialBatchRes.status).toBe(200);
+    }
 
     const exhaustedTrialCreditsRes = await postVerifyLeads(
       new NextRequest('http://localhost:3000/api/leads/verify', {
@@ -548,10 +572,147 @@ describe('WorkspaceQuotaService & Backend Quota Enforcement', () => {
     );
     expect(growthMultiRes.status).toBe(403);
 
+    const starterPortalCheck = await checkFeatureAccess('ws-starter-active', 'clientPortal');
+    expect(starterPortalCheck.allowed).toBe(false);
+    if (!starterPortalCheck.allowed) {
+      expect(starterPortalCheck.requiredPlan).toBe('growth');
+    }
+
+    const growthPortalCheck = await checkFeatureAccess('ws-growth-active', 'clientPortal');
+    expect(growthPortalCheck.allowed).toBe(true);
+
     // Agency unlocks all Agency features
     for (const feature of ['webhooks', 'publicApi', 'multichannel', 'clientPortal'] as const) {
       const check = await checkFeatureAccess('ws-agency-active', feature);
       expect(check.allowed).toBe(true);
     }
+  });
+
+  it('pools mailboxes, leads, and verification credits across sibling workspaces sharing an agency', async () => {
+    setFallbackWorkspaces([
+      {
+        id: 'ws-pool-1',
+        name: 'Client 1',
+        clientName: 'Client 1',
+        agencyId: 'ag-pooled',
+        plan: 'starter',
+        subscriptionStatus: 'active',
+        maxAccounts: SAAS_PLANS.starter.maxAccounts,
+        maxLeads: SAAS_PLANS.starter.maxLeads,
+        credits: 120,
+      },
+      {
+        id: 'ws-pool-2',
+        name: 'Client 2',
+        clientName: 'Client 2',
+        agencyId: 'ag-pooled',
+        plan: 'starter',
+        subscriptionStatus: 'active',
+        maxAccounts: SAAS_PLANS.starter.maxAccounts,
+        maxLeads: SAAS_PLANS.starter.maxLeads,
+        credits: 120,
+      },
+    ]);
+
+    // 1. Accounts across ws-pool-1 (3) + ws-pool-2 (2) hit Starter total cap (5)
+    for (let i = 1; i <= 3; i++) {
+      state.accounts.push({
+        id: `pool-acc-1-${i}`,
+        workspaceId: 'ws-pool-1',
+        email: `s1-${i}@agency.com`,
+      });
+    }
+    for (let i = 1; i <= 2; i++) {
+      const res = await postAccount(
+        new NextRequest('http://localhost:3000/api/accounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: 'ws-pool-2',
+            email: `s2-${i}@agency.com`,
+            smtpHost: 'smtp.gmail.com',
+          }),
+        })
+      );
+      expect(res.status).toBe(201);
+    }
+    const sixthAccountRes = await postAccount(
+      new NextRequest('http://localhost:3000/api/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-pool-2',
+          email: 's2-overflow@agency.com',
+          smtpHost: 'smtp.gmail.com',
+        }),
+      })
+    );
+    expect(sixthAccountRes.status).toBe(403);
+    expect((await sixthAccountRes.json()).limit).toBe(5);
+
+    // 2. Leads across ws-pool-1 (2499) + ws-pool-2 (1) hit Starter total cap (2500)
+    for (let i = 0; i < 2499; i++) {
+      state.leads.push({
+        id: `pool-lead-${i}`,
+        workspaceId: 'ws-pool-1',
+        campaignId: 'camp-1',
+        email: `lead${i}@client1.com`,
+      });
+    }
+    const okLeadRes = await postLeads(
+      new NextRequest('http://localhost:3000/api/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-pool-2',
+          campaignId: 'camp-2',
+          email: 'last@client2.com',
+        }),
+      })
+    );
+    expect(okLeadRes.status).toBe(201);
+
+    const overflowLeadRes = await postLeads(
+      new NextRequest('http://localhost:3000/api/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-pool-2',
+          campaignId: 'camp-2',
+          email: 'overflow@client2.com',
+        }),
+      })
+    );
+    expect(overflowLeadRes.status).toBe(403);
+    expect((await overflowLeadRes.json()).limit).toBe(2500);
+
+    // 3. Credits consumed in ws-pool-1 deduct from ws-pool-2 shared balance
+    const verify1 = await postVerifyLeads(
+      new NextRequest('http://localhost:3000/api/leads/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-pool-1',
+          emails: Array.from({ length: 100 }, (_, i) => `v1-${i}@client1.com`),
+        }),
+      })
+    );
+    expect(verify1.status).toBe(200);
+
+    const verify2 = await postVerifyLeads(
+      new NextRequest('http://localhost:3000/api/leads/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId: 'ws-pool-2',
+          emails: Array.from({ length: 21 }, (_, i) => `v2-${i}@client2.com`),
+        }),
+      })
+    );
+    const verify2Data = await verify2.json();
+    expect(verify2.status).toBe(403);
+    expect(verify2Data.code).toBe('QUOTA_EXCEEDED');
+    expect(verify2Data.resource).toBe('credits');
+    expect(verify2Data.current).toBe(20);
   });
 });
