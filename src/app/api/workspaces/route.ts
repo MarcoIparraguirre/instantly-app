@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '@/core/supabase/client';
-import { Workspace, SAAS_PLANS, TRIAL_QUOTA_CAPS, normalizePlan, SubscriptionStatus } from '@/types';
+import { Workspace, SAAS_PLANS, TRIAL_DAYS, TRIAL_QUOTA_CAPS, normalizePlan, SubscriptionStatus } from '@/types';
 import { checkWorkspaceCreationQuota } from '@/core/services/WorkspaceQuotaService';
 import {
   CallerIdentity,
@@ -12,7 +12,7 @@ import {
 } from '@/core/security/session';
 import { validateServerSession } from '@/core/security/sessionStore';
 
-const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const TRIAL_DURATION_MS = TRIAL_DAYS * 24 * 60 * 60 * 1000;
 
 interface QueryResult<T = Record<string, unknown>[]> {
   data?: T | null;
@@ -38,7 +38,7 @@ function getErrorMessage(err: unknown): string {
 }
 
 function getDefaultTrialEndsAt(): string {
-  return new Date(Date.now() + SEVEN_DAYS_MS).toISOString();
+  return new Date(Date.now() + TRIAL_DURATION_MS).toISOString();
 }
 
 function getFallbackStore(): Workspace[] {

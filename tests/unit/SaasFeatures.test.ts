@@ -326,7 +326,7 @@ describe('SaaS Features, Billing, Crons, OAuth & Repository Options', () => {
       expect(data.maxAccounts).toBe(SAAS_PLANS.starter.maxAccounts);
       expect(data.maxLeads).toBe(SAAS_PLANS.starter.maxLeads);
       expect(data.credits).toBe(TRIAL_QUOTA_CAPS.credits);
-      expect(Date.parse(data.trialEndsAt)).toBeGreaterThan(Date.now());
+      expect((Date.parse(data.trialEndsAt) - Date.now()) / 86_400_000).toBeCloseTo(12, 3);
 
       const adminReq = new NextRequest('http://localhost:3000/api/workspaces', {
         method: 'POST',

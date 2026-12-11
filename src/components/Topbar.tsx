@@ -32,6 +32,7 @@ import {
   normalizePlan,
   normalizeRole,
   canAccessTab,
+  TRIAL_DAYS,
 } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAdminProfile } from '@/context/AdminProfileContext';
@@ -81,7 +82,7 @@ export default function Topbar({
   const [searchQuery, setSearchQuery] = useState('');
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [trialDaysLeft, setTrialDaysLeft] = useState<number>(7);
+  const [trialDaysLeft, setTrialDaysLeft] = useState<number>(TRIAL_DAYS);
 
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -100,12 +101,12 @@ export default function Topbar({
   useEffect(() => {
     const timer = setTimeout(() => {
       if (!currentWorkspace.trialEndsAt) {
-        setTrialDaysLeft(7);
+        setTrialDaysLeft(TRIAL_DAYS);
         return;
       }
       const diff = new Date(currentWorkspace.trialEndsAt).getTime() - Date.now();
       setTrialDaysLeft(
-        Number.isNaN(diff) ? 7 : Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)))
+        Number.isNaN(diff) ? TRIAL_DAYS : Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)))
       );
     }, 0);
     return () => clearTimeout(timer);
@@ -343,8 +344,8 @@ export default function Topbar({
                     ? 'Gestionar / Crear Workspaces'
                     : 'Manage / Create Workspaces'
                   : language === 'es'
-                    ? 'Iniciar Sesión / Prueba 7 días gratis'
-                    : 'Sign In / 7-Day Free Trial',
+                    ? `Iniciar Sesión / Prueba ${TRIAL_DAYS} días gratis`
+                    : `Sign In / ${TRIAL_DAYS}-Day Free Trial`,
                 desc:
                   language === 'es'
                     ? 'Espacios multi-cliente y configuración de agencia'

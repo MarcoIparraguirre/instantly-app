@@ -30,6 +30,7 @@ import {
   getEffectiveWorkspaceLimits,
   normalizePlan,
   normalizeRole,
+  TRIAL_DAYS,
 } from '@/types';
 
 interface PlanFeatureMeta {
@@ -142,6 +143,12 @@ function getProviderDisplayName(
 }
 
 export default function BillingView() {
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (['plan-starter', 'plan-growth', 'plan-agency'].includes(id)) {
+      document.getElementById(id)?.scrollIntoView({ block: 'center' });
+    }
+  }, []);
   const { user, currentWorkspace, workspaces, visibleWorkspaces, refreshWorkspaces, openAuthModal } =
     useAuth();
   const { language } = useLanguage();
@@ -542,8 +549,8 @@ export default function BillingView() {
             ? `Prueba Gratis • ${daysLeft}d restantes`
             : `Free Trial • ${daysLeft}d left`
           : isEs
-            ? 'Prueba Gratis (7 días)'
-            : '7-Day Free Trial',
+            ? `Prueba Gratis (${TRIAL_DAYS} días)`
+            : `${TRIAL_DAYS}-Day Free Trial`,
       classes: 'bg-amber-50 text-amber-800 border-amber-200',
     };
   })();
@@ -1021,7 +1028,8 @@ export default function BillingView() {
             return (
               <div
                 key={meta.id}
-                className={`relative rounded-xl p-6 flex flex-col justify-between space-y-6 transition bg-white ${
+                id={`plan-${meta.id}`}
+                className={`relative target:ring-2 target:ring-[#0D9E59] rounded-xl p-6 flex flex-col justify-between space-y-6 transition bg-white ${
                   meta.popular
                     ? 'border-2 border-[#14213D] shadow-lg'
                     : 'border border-[#D6E2DC] hover:border-[#6E8279] shadow-sm'

@@ -178,7 +178,7 @@ function checkWorkspaceWriteStatus(ws: Workspace): QuotaCheckResult | null {
         code: 'TRIAL_EXPIRED',
         subscriptionStatus: status,
         error:
-          'Tu prueba gratuita de 7 días finalizó. Activa un plan en Facturación para continuar agregando casillas o leads.',
+          'Tu prueba gratuita finalizó. Activa un plan en Facturación para continuar agregando casillas o leads.',
       };
     }
   }
