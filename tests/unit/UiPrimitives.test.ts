@@ -390,7 +390,7 @@ describe('R2 & R4: Unified Console & Design Consistency Invariants', () => {
       expect(unsubscribeCode).not.toContain(forbidden);
     }
 
-    const landingCode = readWorkspaceFile('src/app/page.tsx');
+    const landingCode = readWorkspaceFile('src/app/[lang]/page.tsx');
     const loginCode = readWorkspaceFile('src/components/LoginGateView.tsx');
     expect(landingCode).toContain('Vectra Systems');
     expect(loginCode).toContain('Vectra Systems');

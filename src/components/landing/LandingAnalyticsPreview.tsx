@@ -25,7 +25,7 @@ export default function LandingAnalyticsPreview({ language }: { language: 'es' |
   const valid = Boolean(from && to && from <= to && from >= '2026-12-01' && to <= '2026-12-07');
   const report = valid ? aggregateAnalytics(sample, { workspaceId: 'example', from, to, timezone: 'UTC', bucket }, '2026-12-01T00:00:00Z') : undefined;
   return <div className="land-analytics-preview" aria-label={es ? 'Muestra interactiva de métricas' : 'Interactive analytics preview'}>
-    <p className="land-analytics-caption">{es ? 'Vista de campaña y portal de solo lectura · Estudio Sur (datos de ejemplo · UTC)' : 'Campaign & read-only client portal view · Estudio Sur (sample data · UTC)'}</p>
+    <p className="land-analytics-caption">{es ? 'Campaña Distribuidores del sur · Estudio Sur (datos de ejemplo · UTC)' : 'Southern distributors campaign · Estudio Sur (sample data · UTC)'}</p>
     <div className="land-analytics-dates">
       <label>{es ? 'Desde' : 'From'}<input type="date" min="2026-12-01" max="2026-12-07" value={from} onChange={e => setFrom(e.target.value)}/></label>
       <label>{es ? 'Hasta (inclusive)' : 'To (inclusive)'}<input type="date" min="2026-12-01" max="2026-12-07" value={to} onChange={e => setTo(e.target.value)}/></label>

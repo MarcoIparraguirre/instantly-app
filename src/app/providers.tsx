@@ -5,9 +5,9 @@ import { LanguageProvider } from '@/context/LanguageContext';
 import { AdminProfileProvider } from '@/context/AdminProfileContext';
 import { FeedbackProvider } from '@/context/FeedbackContext';
 
-export function Providers({ children }: { children: React.ReactNode }) {
+export function Providers({ children, language }: { children: React.ReactNode; language?: 'es' | 'en' }) {
   return (
-    <LanguageProvider>
+    <LanguageProvider initialLanguage={language}>
       <AdminProfileProvider>
         <FeedbackProvider>
           {children}

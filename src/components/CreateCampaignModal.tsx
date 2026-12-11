@@ -1,5 +1,7 @@
 'use client';
 
+import { trackLanding } from '@/components/landing/tracking';
+
 import React, { useState, useEffect, useId } from 'react';
 import { Mail, Plus, X, CheckCircle2, Lightbulb } from 'lucide-react';
 import { Campaign, SenderAccount } from '@/types';
@@ -181,6 +183,7 @@ export default function CreateCampaignModal({
       }
 
       const created: Campaign = await res.json();
+      trackLanding('campaign_created');
       showToast({
         title: isEs ? 'Secuencia creada' : 'Sequence created',
         description: created.name,

@@ -1,0 +1,94 @@
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "¿Qué es Sendípides y para quién está pensado?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Sendípides es un software de prospección por email para agencias que gestionan varios clientes. Permite organizar campañas, casillas conectadas y respuestas en espacios de cliente separados, accesibles desde una cuenta de agencia."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Qué diferencia hay entre mi cuenta de agencia y un espacio de cliente?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Tu cuenta de agencia reúne los espacios que administras y comparte los cupos de tu plan. Cada espacio organiza la operación de un cliente: sus contactos, campañas, casillas y respuestas."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Qué reúne la bandeja de respuestas?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "La bandeja reúne las conversaciones de las casillas conectadas al espacio seleccionado. Al cambiar de cliente, trabajas con las conversaciones de ese espacio."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Necesito mis propias casillas y contactos?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Sí. Para el recorrido de campañas descrito aquí, conectas tus propias cuentas de correo e importas tu lista de contactos. Los límites de casillas indican cuántas puedes conectar; no son cuentas de correo que Sendípides te proporciona."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Los límites son por cliente o por cuenta?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Los límites de casillas, registros de contactos y usuarios operativos se comparten entre los espacios de la cuenta. Los lectores del portal se cuentan por espacio: hasta 2 en Growth y sin límite de plan en Agency."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Qué incluye la prueba gratuita?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "La prueba dura 12 días e incluye hasta 2 espacios, 1 usuario operativo, 2 casillas en total, 200 registros de contactos y 200 créditos de verificación. No requiere tarjeta. El portal de clientes y el acceso de varios operadores no están incluidos."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Mis clientes pueden consultar sus resultados?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Sí, desde Growth puedes dar acceso de solo lectura al espacio del cliente. Growth incluye hasta 2 lectores por espacio y Agency permite lectores sin límite de plan. Estos accesos no consumen los usuarios operativos del equipo. El portal no está incluido en Starter ni en la prueba."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Qué sucede cuando termina la prueba?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No se realiza un cobro automático. Si no activas un plan pago, los envíos se detienen y tus listas, secuencias y configuración quedan guardadas."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Puedo evaluar Sendípides si ya uso otra herramienta?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Puedes usar la prueba con tus propias casillas y una lista de contactos para evaluar la organización por cliente. Si necesitas trasladar secuencias, conversaciones o configuraciones existentes, consulta su alcance con el equipo antes de planificar el cambio."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Puedo recibir ayuda con la primera campaña?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Sí. Al registrarte puedes coordinar una llamada de 15 minutos por WhatsApp para revisar DNS, conectar tus primeras casillas y preparar tu primera secuencia."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "¿Las cifras y conversaciones de la demo son reales?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. La demostración utiliza datos y conversaciones de ejemplo para explicar el funcionamiento. No representan resultados comerciales obtenidos por un cliente."
+      }
+    }
+  ]
+}

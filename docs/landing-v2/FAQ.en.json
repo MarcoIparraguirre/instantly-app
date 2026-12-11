@@ -1,0 +1,94 @@
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What is Sendípides and who is it for?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Sendípides is email outreach software for agencies managing several clients. It organizes campaigns, connected mailboxes and replies in separate client workspaces, accessible from one agency account."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is the difference between my agency account and a client workspace?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Your agency account brings together the workspaces you manage and shares your plan's allowances. Each workspace organizes one client's contacts, campaigns, mailboxes and replies."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What does the inbox bring together?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The inbox brings together conversations from the mailboxes connected to the selected workspace. When you switch clients, you work with that workspace's conversations."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I need my own mailboxes and contacts?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. For the campaign workflow described here, you connect your own email accounts and import your contact list. Mailbox limits describe how many accounts you can connect; they are not email accounts provided by Sendípides."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Are the limits per client or per account?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Mailbox, contact-record and operational-user limits are shared across the account's workspaces. Client portal viewers are counted per workspace: up to 2 on Growth and no plan cap on Agency."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is included in the free trial?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The trial lasts 12 days and includes up to 2 workspaces, 1 operational user, 2 mailboxes in total, 200 contact records and 200 verification credits. No credit card is required. The client portal and access for multiple operators are not included."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can my clients view their results?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Starting on Growth, you can give clients read-only access to their workspace. Growth includes up to 2 viewers per workspace, and Agency has no plan cap on viewers. These viewers do not use your team's operational seats. The portal is not included in Starter or the trial."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What happens when the trial ends?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "There is no automatic charge. If you do not activate a paid plan, sending stops and your lists, sequences and settings remain saved."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I evaluate Sendípides if I already use another tool?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "You can use the trial with your own mailboxes and a contact list to evaluate the client-workspace workflow. If you need to transfer existing sequences, conversations or settings, discuss the scope with the team before planning the switch."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I get help with my first campaign?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. After signing up, you can arrange a 15-minute call via WhatsApp to review DNS, connect your first mailboxes and prepare your first sequence."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Are the demo's figures and conversations real?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The demo uses sample data and conversations to explain the workflow. They do not represent commercial results achieved by a customer."
+      }
+    }
+  ]
+}
