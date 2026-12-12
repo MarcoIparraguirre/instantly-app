@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, Mail, MessageSquare, Menu, Layers, Send, X } from 'lucide-react';
+import { ArrowRight, ArrowUp, ArrowUpRight, Check, ChevronDown, Mail, MessageSquare, Menu, Layers, Send, X } from 'lucide-react';
 import { BrandMark, BrandWordmark } from '@/components/ui/BrandMark';
 import { SAAS_PLANS, TRIAL_DAYS, TRIAL_QUOTA_CAPS as caps } from '@/types';
 import type { Choice } from './Signup';
@@ -12,6 +12,7 @@ import type { FaqItem } from './faq';
 import { landingCopy } from './copy';
 import { trackLanding } from './tracking';
 import SheetBackdrop from '@/app/SheetBackdrop';
+import LandingAssistant from './LandingAssistant';
 
 const Signup = dynamic(() => import('./Signup'));
 const AnalyticsPreview = dynamic(() => import('./LandingAnalyticsPreview'));
@@ -135,7 +136,8 @@ export default function Landing({ language, faq }: { language: LandingLanguage; 
       <section id="preguntas" className="land-section"><div className="land-container land-faq"><div><p className="land-eyebrow">06 / {c.nav[3]}</p><h2>{c.faqTitle}</h2></div><div>{faq.map(item => <details key={item.question}><summary><h3>{item.question}</h3><ChevronDown size={19}/></summary><p>{item.answer}</p></details>)}</div></div></section>
       <section id="empezar" className="land-closing"><div className="land-container"><h2>{c.closingTitle}</h2><p>{c.closingText}</p>{cta('closing')}<p className="land-micro">{c.micro}</p></div></section>
     </main>
-    <footer className="land-footer-panel"><div className="land-footer land-container"><div><a href={`/${language}`} className="land-logo"><BrandMark size="sm"/><BrandWordmark/></a><p>{c.footerText}</p><p className="land-small">{es ? 'Un producto de' : 'A product by'} <a href="https://vectrasystems.com.ar">Vectra Systems</a></p></div><nav aria-label={es ? 'Información legal' : 'Legal information'}><a href={'/legal/' + (es ? 'privacidad' : 'privacy')}>{c.privacy}</a><a href={'/legal/' + (es ? 'terminos' : 'terms')}>{c.terms}</a><a href={wa(c.waTrial)}>{c.contact}</a><Link href="/app" prefetch={false}>{c.login}</Link></nav></div></footer>
+    <footer className="land-footer-panel"><div className="land-footer land-container"><div><a href={`/${language}`} className="land-logo"><BrandMark size="sm"/><BrandWordmark/></a><p>{c.footerText}</p><p className="land-small">{es ? 'Un producto de' : 'A product by'} <a href="https://vectrasystems.com.ar">Vectra Systems</a></p></div><nav aria-label={es ? 'Información legal' : 'Legal information'}><a href={'/legal/' + (es ? 'privacidad' : 'privacy')}>{c.privacy}</a><a href={'/legal/' + (es ? 'terminos' : 'terms')}>{c.terms}</a><a href={wa(c.waTrial)}>{c.contact}</a><Link href="/app" prefetch={false}>{c.login}</Link></nav><a className="land-back-top" href="#inicio">{es ? 'Volver arriba' : 'Back to top'}<ArrowUp size={16} aria-hidden="true"/></a></div></footer>
+    <LandingAssistant language={language}/>
     <noscript><p className="land-container">{es ? 'El contenido está disponible sin JavaScript. Para crear tu cuenta y usar la demostración interactiva, activa JavaScript en tu navegador.' : 'The page content is available without JavaScript. Enable JavaScript to create your account and use the interactive demo.'}</p></noscript>
     {choice && <Signup choice={choice} close={() => { setChoice(null); const url = new URL(window.location.href); url.searchParams.delete('registro'); window.history.replaceState(null, '', url.pathname + url.search + url.hash); window.dispatchEvent(new PopStateEvent('popstate')); }}/ >}
   </div>;

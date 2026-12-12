@@ -20,6 +20,8 @@ describe('Landing rendered for each language', () => {
     const faq = getFaq(language);
     const html = renderToStaticMarkup(<Landing language={language} faq={faq}/>);
     expect(html.match(/<h1\b/g)).toHaveLength(1);
+    expect(html).toContain(`aria-label="${language === 'es' ? 'Asistente de Sendípides' : 'Sendípides assistant'}"`);
+    expect(html).toContain(`href="#inicio">${language === 'es' ? 'Volver arriba' : 'Back to top'}`);
     expect(html).toContain(language === 'es' ? 'Las campañas y respuestas de cada cliente' : 'Each client’s campaigns and replies');
     for (const plan of ['Starter', 'Growth', 'Agency']) expect(html).toContain(`<h3>${plan}</h3>`);
     expect(html.match(/<details/g)?.length).toBeGreaterThanOrEqual(11);

@@ -107,11 +107,11 @@
   .land-v2 .sheet-zoom {
     animation: sheet-zoom-out 850ms 1250ms cubic-bezier(.22, .61, .36, 1) both;
   }
-  .land-v2 > :is(header, main, footer) {
+  .land-v2 > :is(header, main, footer, .landing-assistant) {
     animation: sheet-content-reveal 450ms 2100ms ease-out both;
   }
 
-  .land-v2[data-sheet-skip="true"] > :is(header, main, footer),
+  .land-v2[data-sheet-skip="true"] > :is(header, main, footer, .landing-assistant),
   .land-v2[data-sheet-skip="true"] .sheet-zoom,
   .land-v2[data-sheet-skip="true"] .sheet-zoom i {
     animation: none;
