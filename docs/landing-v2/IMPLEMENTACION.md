@@ -62,3 +62,11 @@ Limitaciones: son eventos reportados por el cliente y registros sujetos a la ret
 4. Los previews de Vercel llevan noindex automáticamente. En otro entorno de pruebas, definir `SITE_NOINDEX=true` antes del build. La app usa noindex sin bloquear su rastreo en robots, para que el crawler pueda leer la directiva.
 
 Vista local de revisión: `http://localhost:3002/es` y `http://localhost:3002/en`. Para reproducir: `npm run build`, después `npm run start -- --port 3002`.
+
+## Fondo animado recuperado
+
+La landing conserva un fondo Evergreen continuo. Las filas y columnas equidistantes se dibujan en orden aleatorio; después la grilla se aleja y aparece el contenido. El fondo sigue al mouse en dirección contraria con aceleración y amortiguación suaves. Cada sección usa una superficie semitransparente.
+
+La secuencia termina en 2,55 segundos y se omite al interactuar, entrar por un ancla o abrir el registro directamente. Con movimiento reducido, el contenido y la grilla aparecen sin animación. El desplazamiento solo responde al mouse en dispositivos con puntero preciso; el bucle se detiene al estabilizarse y al ocultar la pestaña.
+
+Validación del ajuste: build y lint de los archivos modificados aprobados; 13 tests de `LandingV2` aprobados. En navegador se comprobaron el contenido oculto durante el trazado, la escala inicial/final, el desplazamiento progresivo opuesto al mouse, las transparencias y las rutas ES/EN a 390 y 320 px, sin desbordamiento horizontal ni errores de consola.

@@ -616,6 +616,15 @@
   align-items:flex-start;
   gap:24px;
   font-size:14px}
+.land-footer {
+  padding-bottom:calc(82px + env(safe-area-inset-bottom))}
+.land-back-top {
+  display:inline-flex;
+  align-items:center;
+  align-self:flex-start;
+  gap:6px;
+  min-height:44px;
+  white-space:nowrap}
 
 .land-dialog {
   width:min(510px,calc(100% - 32px));
